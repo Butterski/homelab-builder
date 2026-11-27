@@ -49,6 +49,11 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 		}
 		for _, vm := range node.VirtualMachines {
 			serviceCount++
+			if hostsPackages(node) {
+				// A package on a router shares the router's address and is
+				// not part of Docker Compose.
+				continue
+			}
 			if vm.IP == "" {
 				warnings = append(warnings, fmt.Sprintf("%s on %s has no assigned IP", vm.Name, node.Name))
 			}

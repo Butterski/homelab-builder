@@ -90,6 +90,32 @@ describe('catalog mapper', () => {
     ).toBe(150);
   });
 
+  it('places an unmanaged switch without an address of its own', () => {
+    const base: HardwareComponent = {
+      id: 'hw-3',
+      category: 'switch',
+      brand: 'TP-Link',
+      model: 'TL-SG108PE',
+      spec: { ports: '8x GbE PoE', managed: false },
+      price_est: 60,
+      currency: 'EUR',
+      buy_urls: [],
+      image_url: '',
+      approved: true,
+      likes: 0,
+      created_at: '',
+    };
+
+    expect(hardwareComponentToDragData(base).details?.address_mode).toBe('none');
+    // A managed switch, or one the catalog says nothing about, keeps the default.
+    expect(
+      hardwareComponentToDragData({ ...base, spec: { ...base.spec, managed: true } }).details,
+    ).not.toHaveProperty('address_mode');
+    expect(
+      hardwareComponentToDragData({ ...base, spec: { ports: '8x GbE' } }).details,
+    ).not.toHaveProperty('address_mode');
+  });
+
   it('converts services into VM/container defaults', () => {
     const service = makeService({
       id: 'svc-1',

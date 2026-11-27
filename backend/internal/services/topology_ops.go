@@ -142,11 +142,14 @@ var defaultNodeNames = map[string]string{
 	"modem": "Modem", "pdu": "PDU", "power_outlet": "Power Outlet", "cpu": "CPU", nodeTypeConsole: "Console", nodeTypeLANTable: "LAN Table",
 }
 
-// Details keys the canvas and IPAM own; operations may not write them.
+// Details keys the canvas and IPAM own, or only the owner sets (how a device
+// gets its address, the plan of a network); operations may not write them.
+// dhcp_locked is the key address_mode replaced.
 var reservedDetailKeys = map[string]bool{
 	"virtual_network": true, "interfaces": true, "wan_ip": true,
 	"lan_gateway_ip": true, "lan_subnet": true, "rack_position": true,
 	"dhcp_pool": true, "port_config": true, "vlans": true, "port_networks": true, "power_load": true,
+	"address_mode": true, "address_plan": true, "dhcp_locked": true,
 }
 
 var numberDetailKeys = map[string]bool{
@@ -156,7 +159,7 @@ var numberDetailKeys = map[string]bool{
 }
 
 var boolDetailKeys = map[string]bool{
-	"dhcp_enabled": true, "dhcp_locked": true, "routing_enabled": true, "nat_enabled": true,
+	"dhcp_enabled": true, "routing_enabled": true, "nat_enabled": true,
 	"firewall_enabled": true, "hypervisor_enabled": true, "app_host_enabled": true,
 	"storage_enabled": true, "managed": true,
 }
@@ -761,7 +764,9 @@ func setNodeIP(node *NodeDTO, value string) error {
 	}
 	if value == "" {
 		node.IP = ""
-		delete(node.Details, "dhcp_locked")
+		if addressModeOf(node.Details) == addressModeStatic {
+			delete(node.Details, "address_mode")
+		}
 		return nil
 	}
 	if !isIPv4(value) {
@@ -769,7 +774,7 @@ func setNodeIP(node *NodeDTO, value string) error {
 	}
 	node.IP = value
 	if node.Type != "router" {
-		node.Details["dhcp_locked"] = true
+		node.Details["address_mode"] = addressModeStatic
 	}
 	return nil
 }

@@ -24,10 +24,59 @@ func mergeZones(custom map[string]models.ZoneOverride) map[string]ZoneConfig {
 	return zones
 }
 
+// modeOf reads an address mode; "" and unknown values are auto.
+func modeOf(mode string) string {
+	switch mode {
+	case models.ModeStatic, models.ModeDHCP, models.ModeNone:
+		return mode
+	}
+	return models.ModeAuto
+}
+
+// holdsAddress reports whether a node or guest in this mode gets a fixed
+// address. A dhcp or none entity gets none.
+func holdsAddress(mode string) bool {
+	m := modeOf(mode)
+	return m == models.ModeAuto || m == models.ModeStatic
+}
+
+// dhcpGuests counts the guests of a node that take a lease from the pool.
+func dhcpGuests(node *models.NodeDTO) int {
+	count := 0
+	for i := range node.VMs {
+		if modeOf(node.VMs[i].Mode) == models.ModeDHCP {
+			count++
+		}
+	}
+	return count
+}
+
+// sharesHostAddress reports whether the guests of this node type answer on
+// the address of the node itself: services that run on a router.
+func sharesHostAddress(nodeType string) bool {
+	return nodeType == "router"
+}
+
 type allocationDomain struct {
 	nodeIndexes []int
-	allocator   *SubnetAllocator
-	owners      map[uint32]string
+	// gatewayNodes are nodes that are a gateway of this subnet themselves (a
+	// router); they take no address here, but their guests live in it.
+	gatewayNodes []gatewayNode
+	// routers are the indexes of the router entries that share this subnet.
+	routers   []int
+	allocator *SubnetAllocator
+	owners    map[uint32]string
+	subnet    string
+	// plan is the owner's plan for this subnet; the zero value keeps the
+	// defaults.
+	plan      models.NetworkPlan
+	hostStart int
+	hostBlock int
+}
+
+type gatewayNode struct {
+	index     int
+	gatewayIP string
 }
 
 func Allocate(req models.AllocateRequest) models.AllocateResponse {
@@ -57,6 +106,9 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 	routerIndex := make(map[string]int, len(req.Routers))
 	routerDomain := make([]string, len(req.Routers))
 	domainDHCP := make(map[string]bool)
+	// Routers that share a subnet share one plan: the first of them that
+	// carries a plan sets it. Reservations of every one of them are taken.
+	domainPlan := make(map[string]int)
 	globalGateways := make(map[string]string)
 
 	for i := range req.Routers {
@@ -83,6 +135,9 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 		key := fmt.Sprintf("%08x/%08x", network, mask)
 		routerDomain[i] = key
 		domainDHCP[key] = domainDHCP[key] || r.DHCPEnabled
+		if _, set := domainPlan[key]; !set && r.Plan != nil {
+			domainPlan[key] = i
+		}
 		routerIndex[r.ID] = i
 		resp.Routers[i] = models.RouterResult{ID: r.ID, GatewayIP: r.GatewayIP, Subnet: r.Subnet}
 
@@ -107,6 +162,8 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 		}
 	}
 
+	// The walk passes through every networked node, whatever its address
+	// mode: a switch without an address still carries traffic.
 	ownerRouter := make(map[string]int, len(req.Nodes))
 	for ri := range req.Routers {
 		routerID := req.Routers[ri].ID
@@ -137,15 +194,30 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 		}
 	}
 
-	// Lease demand per subnet: devices that exist only as a count on a node.
+	// Lease demand per subnet: devices that exist only as a count on a node,
+	// and nodes and guests that take their address from DHCP.
 	domainDemand := make(map[string]int)
 	for i := range req.Nodes {
-		if req.Nodes[i].DHCPClients <= 0 {
+		node := &req.Nodes[i]
+		ri, reachable := ownerRouter[node.ID]
+		if !reachable {
+			// A gateway's own guests take their leases from its subnet.
+			if gi, isGateway := routerIndex[node.ID]; isGateway {
+				domainDemand[routerDomain[gi]] += dhcpGuests(node)
+			}
 			continue
 		}
-		if ri, reachable := ownerRouter[req.Nodes[i].ID]; reachable {
-			domainDemand[routerDomain[ri]] += req.Nodes[i].DHCPClients
+		key := routerDomain[ri]
+		if node.DHCPClients > 0 {
+			domainDemand[key] += node.DHCPClients
 		}
+		if NonNetworkTypes[node.Type] {
+			continue
+		}
+		if modeOf(node.Mode) == models.ModeDHCP {
+			domainDemand[key]++
+		}
+		domainDemand[key] += dhcpGuests(node)
 	}
 
 	domainByKey := make(map[string]*allocationDomain)
@@ -162,18 +234,35 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 					sa.Network:               "network address",
 					sa.Network + sa.Capacity: "broadcast address",
 				},
+				subnet: r.Subnet,
 			}
 			domainByKey[key] = domain
 			domainOrder = append(domainOrder, key)
+
+			customPool := false
+			if pi, hasPlan := domainPlan[key]; hasPlan {
+				planRouter := req.Routers[pi]
+				domain.plan = *planRouter.Plan
+				if domainDHCP[key] {
+					if problem := applyDHCPRange(sa, domain.plan, planRouter.GatewayIP, r.Subnet); problem != "" {
+						resp.Conflicts = append(resp.Conflicts, models.Issue{NodeID: planRouter.ID, Message: problem})
+					} else {
+						customPool = domain.plan.DHCPStart != ""
+					}
+				}
+			}
 
 			demand := domainDemand[key]
 			switch {
 			case demand > 0 && sa.DHCPStart == 0:
 				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("%d devices expect an address from DHCP, but DHCP is off on this network", demand)})
+			case demand > sa.DHCPPoolSize() && customPool:
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %d devices expect one; widen the DHCP range", sa.DHCPPoolSize(), demand)})
 			case demand > sa.DHCPPoolSize():
 				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %d devices expect one; use a larger subnet such as 255.255.254.0", sa.DHCPPoolSize(), demand)})
 			}
 		}
+		domain.routers = append(domain.routers, ri)
 		if sa := domain.allocator; sa.DHCPStart != 0 {
 			resp.Routers[ri].DHCPStart = sa.FormatIP(sa.DHCPStart)
 			resp.Routers[ri].DHCPEnd = sa.FormatIP(sa.DHCPEnd)
@@ -188,20 +277,46 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 			domain.owners[gateway] = req.Routers[ri].ID
 		}
 	}
+
+	// Reservations are taken before any address of a device or guest.
+	for _, key := range domainOrder {
+		domain := domainByKey[key]
+		for _, ri := range domain.routers {
+			if plan := req.Routers[ri].Plan; plan != nil {
+				reserveAddresses(domain, req.Routers[ri].ID, plan.Reservations, &resp)
+			}
+		}
+	}
+
 	for i := range req.Nodes {
-		ri, reachable := ownerRouter[req.Nodes[i].ID]
+		node := &req.Nodes[i]
+		if gi, isGateway := routerIndex[node.ID]; isGateway {
+			resp.Nodes[i].RouterID = node.ID
+			domain := domainByKey[routerDomain[gi]]
+			domain.gatewayNodes = append(domain.gatewayNodes, gatewayNode{index: i, gatewayIP: req.Routers[gi].GatewayIP})
+			continue
+		}
+		ri, reachable := ownerRouter[node.ID]
 		if !reachable {
-			_, declaredRouter := routerIndex[req.Nodes[i].ID]
-			if req.Nodes[i].Type != "router" && !declaredRouter && !NonNetworkTypes[req.Nodes[i].Type] {
-				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: req.Nodes[i].ID, Message: "node is not reachable from a router"})
+			if node.Type != "router" && !NonNetworkTypes[node.Type] {
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: node.ID, Message: "node is not reachable from a router"})
 			}
 			continue
 		}
+		resp.Nodes[i].RouterID = req.Routers[ri].ID
 		domainByKey[routerDomain[ri]].nodeIndexes = append(domainByKey[routerDomain[ri]].nodeIndexes, i)
 	}
 
 	for _, key := range domainOrder {
 		allocateDomain(domainByKey[key], req.Nodes, zones, &resp)
+	}
+
+	for ri := range req.Routers {
+		domain := domainByKey[routerDomain[ri]]
+		resp.Routers[ri].Capacity = domain.capacity()
+		resp.Routers[ri].Assigned = domain.assigned()
+		resp.Routers[ri].HostStart = domain.hostStart
+		resp.Routers[ri].HostBlock = domain.hostBlock
 	}
 
 	return resp
@@ -211,7 +326,8 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 	sa := domain.allocator
 	hostCount := 0
 	for _, idx := range domain.nodeIndexes {
-		if !NonNetworkTypes[nodes[idx].Type] && GetZone(nodes[idx].Type, zones).CanHostVMs {
+		node := &nodes[idx]
+		if !NonNetworkTypes[node.Type] && holdsAddress(node.Mode) && GetZone(node.Type, zones).CanHostVMs {
 			hostCount++
 		}
 	}
@@ -221,6 +337,10 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 		dhcpReserved = sa.DHCPEnd - sa.DHCPStart + 1
 	}
 	dynamicStep := CalculateDynamicStep(hostCount, sa.Capacity, dhcpReserved)
+	if domain.plan.HostBlock > 0 {
+		dynamicStep = domain.plan.HostBlock
+	}
+	domain.hostBlock = dynamicStep
 	domainZones := make(map[string]ZoneConfig, len(zones))
 	for kind, zone := range zones {
 		if zone.CanHostVMs {
@@ -235,14 +355,29 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 		if NonNetworkTypes[node.Type] {
 			continue
 		}
-		preReserveExisting(node.ID, node.ExistingIP, sa, domain.owners, acceptedExisting, resp)
-		for i := range node.VMs {
-			preReserveExisting(node.VMs[i].ID, node.VMs[i].ExistingIP, sa, domain.owners, acceptedExisting, resp)
+		if holdsAddress(node.Mode) {
+			preReserveExisting(node.ID, node.ExistingIP, sa, domain.owners, acceptedExisting, resp)
 		}
+		for i := range node.VMs {
+			if guestKeepsExisting(node.Type, node.VMs[i].Mode) {
+				preReserveExisting(node.VMs[i].ID, node.VMs[i].ExistingIP, sa, domain.owners, acceptedExisting, resp)
+			}
+		}
+	}
+	for _, gw := range domain.gatewayNodes {
+		node := &nodes[gw.index]
+		for i := range node.VMs {
+			if modeOf(node.VMs[i].Mode) == models.ModeStatic {
+				preReserveExisting(node.VMs[i].ID, node.VMs[i].ExistingIP, sa, domain.owners, acceptedExisting, resp)
+			}
+		}
+		shareHostAddress(sa, node, &resp.Nodes[gw.index], acceptedExisting, gw.gatewayIP)
 	}
 
 	infra := make([]int, 0)
 	hostByType := make(map[string][]int)
+	// Compute hosts without an address of their own have no block.
+	var blockless []int
 	for _, idx := range domain.nodeIndexes {
 		node := &nodes[idx]
 		if NonNetworkTypes[node.Type] {
@@ -250,10 +385,14 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 		}
 		zone := GetZone(node.Type, domainZones)
 		if zone.CanHostVMs {
-			hostByType[node.Type] = append(hostByType[node.Type], idx)
+			if holdsAddress(node.Mode) {
+				hostByType[node.Type] = append(hostByType[node.Type], idx)
+			} else {
+				blockless = append(blockless, idx)
+			}
 		} else {
 			infra = append(infra, idx)
-			if len(node.VMs) > 0 {
+			if len(node.VMs) > 0 && !sharesHostAddress(node.Type) {
 				resp.Conflicts = append(resp.Conflicts, models.Issue{NodeID: node.ID, Message: fmt.Sprintf("%s nodes cannot host virtual machines or services", node.Type)})
 			}
 		}
@@ -262,19 +401,16 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 	for _, idx := range infra {
 		node := &nodes[idx]
 		result := &resp.Nodes[idx]
-		if ip, ok := acceptedExisting[node.ID]; ok {
-			result.AssignedIP = sa.FormatIP(ip)
-			continue
+		if holdsAddress(node.Mode) {
+			if ip, ok := acceptedExisting[node.ID]; ok {
+				result.AssignedIP = sa.FormatIP(ip)
+			} else {
+				domain.allocateInfra(node, result, GetZone(node.Type, domainZones), resp)
+			}
 		}
-		zone := GetZone(node.Type, domainZones)
-		ip := sa.AllocateSlot(zone.BaseOffset)
-		if ip == 0 {
-			resp.Warnings = append(resp.Warnings, models.Issue{NodeID: node.ID, Message: fmt.Sprintf("subnet exhausted for infrastructure type %q", node.Type)})
-			continue
+		if sharesHostAddress(node.Type) {
+			shareHostAddress(sa, node, result, acceptedExisting, result.AssignedIP)
 		}
-		sa.Used[ip] = true
-		domain.owners[ip] = node.ID
-		result.AssignedIP = sa.FormatIP(ip)
 	}
 
 	orderedTypes := append([]string(nil), VMHostTypeOrder...)
@@ -292,9 +428,13 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 	orderedTypes = append(orderedTypes, extraTypes...)
 
 	nextOffset := VMHostStartOffset
+	if domain.plan.HostStart > 0 {
+		nextOffset = domain.plan.HostStart
+	}
 	if sa.IsDHCPReserved(sa.Network + uint32(nextOffset)) {
 		nextOffset = int(sa.DHCPEnd-sa.Network) + 1
 	}
+	domain.hostStart = nextOffset
 
 	for _, kind := range orderedTypes {
 		zone := GetZone(kind, domainZones)
@@ -320,6 +460,9 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 			}
 			for vi := range node.VMs {
 				vm := &node.VMs[vi]
+				if !holdsAddress(vm.Mode) {
+					continue
+				}
 				if ip, ok := acceptedExisting[vm.ID]; ok {
 					result.VMs[vi].AssignedIP = sa.FormatIP(ip)
 					continue
@@ -343,6 +486,165 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 				nextOffset = offset
 			}
 		}
+	}
+
+	// Guests of a host without an address take the next free addresses
+	// after the host blocks.
+	for _, idx := range blockless {
+		node := &nodes[idx]
+		result := &resp.Nodes[idx]
+		for vi := range node.VMs {
+			vm := &node.VMs[vi]
+			if !holdsAddress(vm.Mode) {
+				continue
+			}
+			if ip, ok := acceptedExisting[vm.ID]; ok {
+				result.VMs[vi].AssignedIP = sa.FormatIP(ip)
+				continue
+			}
+			vmIP := sa.AllocateSlot(nextOffset)
+			if vmIP == 0 {
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: vm.ID, Message: fmt.Sprintf("subnet exhausted for a guest of host %s", node.ID)})
+				continue
+			}
+			sa.Used[vmIP] = true
+			domain.owners[vmIP] = vm.ID
+			result.VMs[vi].AssignedIP = sa.FormatIP(vmIP)
+		}
+	}
+}
+
+// allocateInfra gives an infrastructure node its address: the first free one
+// of the owner's range for its type, else the search from its zone offset.
+func (d *allocationDomain) allocateInfra(node *models.NodeDTO, result *models.NodeResult, zone ZoneConfig, resp *models.AllocateResponse) {
+	sa := d.allocator
+	var ip uint32
+	if r, ok := d.plan.Ranges[node.Type]; ok && r.Start >= 1 && (r.End == 0 || r.End >= r.Start) {
+		if r.End == 0 {
+			ip = sa.AllocateSlot(r.Start)
+		} else if ip = allocateInRange(sa, sa.Network+uint32(r.Start), sa.Network+uint32(r.End)); ip == 0 {
+			if ip = sa.AllocateSlot(r.Start); ip != 0 {
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: node.ID, Message: fmt.Sprintf("%s range of %s is full; an address outside it was used", node.Type, d.subnet)})
+			}
+		}
+	} else {
+		ip = sa.AllocateSlot(zone.BaseOffset)
+	}
+	if ip == 0 {
+		resp.Warnings = append(resp.Warnings, models.Issue{NodeID: node.ID, Message: fmt.Sprintf("subnet exhausted for infrastructure type %q", node.Type)})
+		return
+	}
+	sa.Used[ip] = true
+	d.owners[ip] = node.ID
+	result.AssignedIP = sa.FormatIP(ip)
+}
+
+// capacity is the number of usable host addresses of the subnet.
+func (d *allocationDomain) capacity() int {
+	if d.allocator.Capacity <= 1 {
+		return 0
+	}
+	return int(d.allocator.Capacity) - 1
+}
+
+// assigned counts the usable addresses that have an owner: gateways,
+// reservations, devices and guests.
+func (d *allocationDomain) assigned() int {
+	count := 0
+	for ip := range d.owners {
+		if d.allocator.IsUsable(ip) {
+			count++
+		}
+	}
+	return count
+}
+
+// guestKeepsExisting reports whether a guest's existing address is kept. A
+// guest of a router keeps one only when the owner fixed it; otherwise it
+// shares the router's address.
+func guestKeepsExisting(hostType, mode string) bool {
+	if sharesHostAddress(hostType) {
+		return modeOf(mode) == models.ModeStatic
+	}
+	return holdsAddress(mode)
+}
+
+// shareHostAddress places the guests of a router: they answer on the
+// router's address unless the owner fixed one of their own. DHCP and none
+// guests get no address.
+func shareHostAddress(sa *SubnetAllocator, node *models.NodeDTO, result *models.NodeResult, accepted map[string]uint32, hostIP string) {
+	for vi := range node.VMs {
+		vm := &node.VMs[vi]
+		if !holdsAddress(vm.Mode) {
+			continue
+		}
+		if ip, ok := accepted[vm.ID]; ok {
+			result.VMs[vi].AssignedIP = sa.FormatIP(ip)
+			continue
+		}
+		result.VMs[vi].AssignedIP = hostIP
+	}
+}
+
+// applyDHCPRange replaces the computed pool with the owner's range. It
+// returns why the range was refused, or "" when it was applied or not set.
+func applyDHCPRange(sa *SubnetAllocator, plan models.NetworkPlan, gatewayIP, subnet string) string {
+	if plan.DHCPStart == "" && plan.DHCPEnd == "" {
+		return ""
+	}
+	const fallback = "; the computed pool is used"
+	if plan.DHCPStart == "" || plan.DHCPEnd == "" {
+		return "the DHCP range needs both a start and an end" + fallback
+	}
+	if !isValidIPv4(plan.DHCPStart) || !isValidIPv4(plan.DHCPEnd) {
+		return fmt.Sprintf("DHCP range %s - %s is not a pair of IPv4 addresses%s", plan.DHCPStart, plan.DHCPEnd, fallback)
+	}
+	start := ipToUint32(net.ParseIP(plan.DHCPStart))
+	end := ipToUint32(net.ParseIP(plan.DHCPEnd))
+	gateway := ipToUint32(net.ParseIP(gatewayIP))
+	switch {
+	case !sa.IsUsable(start) || !sa.IsUsable(end):
+		return fmt.Sprintf("DHCP range %s - %s is not inside subnet %s%s", plan.DHCPStart, plan.DHCPEnd, subnet, fallback)
+	case start > end:
+		return fmt.Sprintf("DHCP range %s - %s starts after it ends%s", plan.DHCPStart, plan.DHCPEnd, fallback)
+	case gateway >= start && gateway <= end:
+		return fmt.Sprintf("DHCP range %s - %s includes the gateway %s%s", plan.DHCPStart, plan.DHCPEnd, gatewayIP, fallback)
+	}
+	sa.DHCPStart = start
+	sa.DHCPEnd = end
+	return ""
+}
+
+// reserveAddresses takes the owner's reservations of one router. A
+// reservation that cannot be kept is a conflict on the router.
+func reserveAddresses(domain *allocationDomain, routerID string, reservations []models.Reservation, resp *models.AllocateResponse) {
+	sa := domain.allocator
+	for _, reservation := range reservations {
+		owner := "reservation"
+		if label := strings.TrimSpace(reservation.Label); label != "" {
+			owner = fmt.Sprintf("reservation %q", label)
+		}
+		problem := ""
+		ip := ipToUint32(net.ParseIP(reservation.IP))
+		switch previous, used := domain.owners[ip]; {
+		case !isValidIPv4(reservation.IP):
+			problem = fmt.Sprintf("%s: invalid IPv4 address %q", owner, reservation.IP)
+		case !sa.IsUsable(ip):
+			problem = fmt.Sprintf("%s: IP %s is outside subnet %s", owner, reservation.IP, domain.subnet)
+		case sa.IsDHCPReserved(ip):
+			problem = fmt.Sprintf("%s: IP %s is inside the DHCP pool", owner, reservation.IP)
+		case used || sa.Used[ip]:
+			if previous == "" {
+				previous = "another reservation"
+			}
+			problem = fmt.Sprintf("%s: IP %s conflicts with %s", owner, reservation.IP, previous)
+		}
+		if problem != "" {
+			resp.Conflicts = append(resp.Conflicts, models.Issue{NodeID: routerID, Message: problem})
+			continue
+		}
+		sa.Used[ip] = true
+		domain.owners[ip] = owner
 	}
 }
 

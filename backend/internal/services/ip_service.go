@@ -43,15 +43,17 @@ func NewIPService(db *gorm.DB) *IPService {
 // ── hlbIPAM request/response DTOs ──────────────────────────────────────────
 
 type ipamRouter struct {
-	ID          string `json:"id"`
-	GatewayIP   string `json:"gateway_ip,omitempty"`
-	Subnet      string `json:"subnet,omitempty"`
-	DHCPEnabled bool   `json:"dhcp_enabled,omitempty"`
+	ID          string       `json:"id"`
+	GatewayIP   string       `json:"gateway_ip,omitempty"`
+	Subnet      string       `json:"subnet,omitempty"`
+	DHCPEnabled bool         `json:"dhcp_enabled,omitempty"`
+	Plan        *NetworkPlan `json:"plan,omitempty"`
 }
 
 type ipamVM struct {
 	ID         string `json:"id"`
 	ExistingIP string `json:"existing_ip,omitempty"`
+	Mode       string `json:"mode,omitempty"`
 }
 
 type ipamNode struct {
@@ -59,6 +61,7 @@ type ipamNode struct {
 	Type        string   `json:"type"`
 	Connections []string `json:"connections"`
 	ExistingIP  string   `json:"existing_ip,omitempty"`
+	Mode        string   `json:"mode,omitempty"`
 	VMs         []ipamVM `json:"vms,omitempty"`
 	// DHCPClients is the number of leases this node needs for devices that are
 	// not on the canvas: seats at a LAN table, Wi-Fi clients on an access point.
@@ -80,6 +83,8 @@ type ipamNodeResult struct {
 	Type       string         `json:"type"`
 	AssignedIP string         `json:"assigned_ip"`
 	VMs        []ipamVMResult `json:"vms,omitempty"`
+	// RouterID is the network the node belongs to; empty when unreachable.
+	RouterID string `json:"router_id,omitempty"`
 }
 
 type ipamRouterResult struct {
@@ -90,6 +95,12 @@ type ipamRouterResult struct {
 	DHCPEnd     string `json:"dhcp_end,omitempty"`
 	DHCPSize    int    `json:"dhcp_size,omitempty"`
 	DHCPClients int    `json:"dhcp_clients,omitempty"`
+	// Capacity is the number of usable host addresses of the subnet; Assigned
+	// the fixed ones taken. HostStart and HostBlock are the values used.
+	Capacity  int `json:"capacity"`
+	Assigned  int `json:"assigned"`
+	HostStart int `json:"host_start"`
+	HostBlock int `json:"host_block"`
 }
 
 // withDHCPPool writes the address pool hlbIPAM carved for a gateway into its
@@ -156,8 +167,59 @@ func nodeDHCPClients(node models.Node) int {
 }
 
 type ipamResponse struct {
-	Routers []ipamRouterResult `json:"routers"`
-	Nodes   []ipamNodeResult   `json:"nodes"`
+	Routers   []ipamRouterResult `json:"routers"`
+	Nodes     []ipamNodeResult   `json:"nodes"`
+	Conflicts []validationIssue  `json:"conflicts"`
+	Warnings  []validationIssue  `json:"warnings"`
+}
+
+// assignedAddresses indexes the addresses hlbIPAM handed out to nodes and to
+// guests; an empty answer is no address.
+func assignedAddresses(result *ipamResponse) (nodes, guests map[string]string) {
+	nodes = make(map[string]string, len(result.Nodes))
+	guests = make(map[string]string)
+	for _, nr := range result.Nodes {
+		if nr.AssignedIP != "" {
+			nodes[nr.ID] = nr.AssignedIP
+		}
+		for _, vmr := range nr.VMs {
+			if vmr.AssignedIP != "" {
+				guests[vmr.ID] = vmr.AssignedIP
+			}
+		}
+	}
+	return nodes, guests
+}
+
+// gatewayAddresses maps each gateway hlbIPAM confirmed, except router and
+// firewall ports, to its address.
+func gatewayAddresses(plan ipamPlan, result *ipamResponse) map[string]string {
+	out := make(map[string]string, len(result.Routers))
+	for _, rr := range result.Routers {
+		if _, isPort := plan.portByRouterID[rr.ID]; isPort || rr.GatewayIP == "" {
+			continue
+		}
+		out[rr.ID] = rr.GatewayIP
+	}
+	return out
+}
+
+// addressAfter is the address a save stores for a node once hlbIPAM
+// answered: what it assigned, or the gateway address of a router. A static
+// address hlbIPAM gave nothing for stays; any other device without an answer
+// has no address.
+func (p ipamPlan) addressAfter(n models.Node, ipByID, gatewayIPByID map[string]string) string {
+	nid := n.ID.String()
+	address := n.IP
+	if ip, ok := ipByID[nid]; ok {
+		address = ip
+	} else if !nonNetworkTypes[n.Type] && !p.realGatewayIDs[nid] && p.detailsByID[nid].mode() != addressModeStatic {
+		address = ""
+	}
+	if ip, ok := gatewayIPByID[nid]; ok {
+		address = ip
+	}
+	return address
 }
 
 // ─── Non-network types that don't receive IPs ───────────────────────────────
@@ -221,7 +283,7 @@ func loadTopology(db *gorm.DB, buildID uuid.UUID) ([]models.Node, []models.Edge,
 // networkDetails are the node settings that shape address allocation.
 type networkDetails struct {
 	DHCPEnabled    bool   `json:"dhcp_enabled"`
-	DHCPLocked     bool   `json:"dhcp_locked"`
+	AddressMode    string `json:"address_mode"`
 	SubnetMask     string `json:"subnet_mask"`
 	NATEnabled     bool   `json:"nat_enabled"`
 	RoutingEnabled bool   `json:"routing_enabled"`
@@ -229,6 +291,13 @@ type networkDetails struct {
 	PublicIP       string `json:"public_ip"`
 	LANGatewayIP   string `json:"lan_gateway_ip"`
 	LANSubnet      string `json:"lan_subnet"`
+	// AddressPlan is read entry by entry, so one that cannot be read does not
+	// cost the others.
+	AddressPlan map[string]json.RawMessage `json:"address_plan"`
+}
+
+func (d networkDetails) mode() string {
+	return normalizeAddressMode(d.AddressMode)
 }
 
 // ipamPlan is the hlbIPAM request for a stored topology, together with the
@@ -510,6 +579,7 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 			GatewayIP:   n.IP,
 			Subnet:      subnet,
 			DHCPEnabled: details.DHCPEnabled,
+			Plan:        networkPlanOf(details.AddressPlan, addressPlanLAN),
 		})
 	}
 
@@ -529,14 +599,17 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 			GatewayIP:   lanGateway,
 			Subnet:      lanSubnet,
 			DHCPEnabled: details.DHCPEnabled || details.NATEnabled,
+			Plan:        networkPlanOf(details.AddressPlan, addressPlanLAN),
 		})
 	}
 	for _, gateway := range portRouters {
+		owner := portByRouterID[gateway.routerID].nodeID
 		req.Routers = append(req.Routers, ipamRouter{
 			ID:          gateway.routerID,
 			GatewayIP:   gateway.ip,
 			Subnet:      gateway.subnet,
 			DHCPEnabled: gateway.dhcp,
+			Plan:        networkPlanOf(detailsByID[owner].AddressPlan, gateway.handle),
 		})
 	}
 
@@ -544,28 +617,30 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 		nid := n.ID.String()
 		details := detailsByID[nid]
 
-		// Gateways and locked static addresses are kept; devices that are not
-		// on the network own no address.
-		existingIP := ""
+		// Gateways and static addresses are kept; devices that are not on the
+		// network own no address, and neither do those on DHCP or without one.
+		existingIP, mode := "", ""
 		switch {
 		case nonNetworkTypes[n.Type]:
 		case realGatewayIDs[nid]:
 			existingIP = n.IP
-		case details.DHCPLocked:
-			preserveLocked := true
+		case details.mode() == addressModeStatic:
+			preserveStatic := true
 			if _, isNATGateway := natGatewayIDs[nid]; isNATGateway {
-				preserveLocked = false
+				preserveStatic = false
 				for _, neighborID := range adj[nid] {
 					if realGatewayIDs[neighborID] &&
 						ipInGatewaySubnet(n.IP, nodeByID[neighborID].IP, detailsByID[neighborID].SubnetMask) {
-						preserveLocked = true
+						preserveStatic = true
 						break
 					}
 				}
 			}
-			if preserveLocked {
-				existingIP = n.IP
+			if preserveStatic {
+				existingIP, mode = n.IP, addressModeStatic
 			}
+		default:
+			mode = ipamMode(details.mode())
 		}
 
 		req.Nodes = append(req.Nodes, ipamNode{
@@ -573,7 +648,8 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 			Type:        n.Type,
 			Connections: adj[nid],
 			ExistingIP:  existingIP,
-			VMs:         virtualIPAMGuests(n),
+			Mode:        mode,
+			VMs:         virtualIPAMGuests(n, realGatewayIDs[nid]),
 			DHCPClients: nodeDHCPClients(n),
 		})
 	}
@@ -603,29 +679,16 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 		}
 
 		plan := planIPAM(nodes, edges)
-		detailsByID, realGatewayIDs, natGatewayIDs := plan.detailsByID, plan.realGatewayIDs, plan.natGatewayIDs
+		detailsByID, natGatewayIDs := plan.detailsByID, plan.natGatewayIDs
 
 		result, err := s.callIPAM(plan.request)
 		if err != nil {
 			return fmt.Errorf("hlbIPAM call failed: %w", err)
 		}
 
-		// Index what hlbIPAM assigned
-		ipByID := make(map[string]string, len(result.Nodes))
-		vmIPByID := make(map[string]string)
-		for _, nr := range result.Nodes {
-			if nr.AssignedIP != "" {
-				ipByID[nr.ID] = nr.AssignedIP
-			}
-			for _, vmr := range nr.VMs {
-				if vmr.AssignedIP != "" {
-					vmIPByID[vmr.ID] = vmr.AssignedIP
-				}
-			}
-		}
+		ipByID, vmIPByID := assignedAddresses(result)
+		routerIPByID := gatewayAddresses(plan, result)
 
-		// Map router gateway IPs from hlbIPAM response
-		routerIPByID := make(map[string]string, len(result.Routers))
 		type natInterfaceAllocation struct {
 			gatewayIP string
 			subnet    string
@@ -645,9 +708,6 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 				portNetworks[port.nodeID][port.handle] = network
 				continue
 			}
-			if rr.GatewayIP != "" {
-				routerIPByID[rr.ID] = rr.GatewayIP
-			}
 			if nodeID, ok := plan.natNodeByRouterID[rr.ID]; ok {
 				poolByNodeID[nodeID] = rr
 				natLANByNodeID[nodeID] = natInterfaceAllocation{
@@ -662,15 +722,7 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 		// Persist assigned IPs
 		for i := range nodes {
 			nid := nodes[i].ID.String()
-			if ip, ok := ipByID[nid]; ok {
-				nodes[i].IP = ip
-			} else if !nonNetworkTypes[nodes[i].Type] && !realGatewayIDs[nid] && !detailsByID[nid].DHCPLocked {
-				nodes[i].IP = ""
-			}
-			// Also update router gateway IPs from hlbIPAM
-			if ip, ok := routerIPByID[nid]; ok {
-				nodes[i].IP = ip
-			}
+			nodes[i].IP = plan.addressAfter(nodes[i], ipByID, routerIPByID)
 			if _, isNatCapable := natGatewayIDs[nid]; isNatCapable || nodes[i].Type == "server_v2" || nodes[i].Type == "vps" {
 				details, _ := detailsMap(nodes[i].Details)
 

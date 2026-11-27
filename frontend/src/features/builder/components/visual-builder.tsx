@@ -47,6 +47,7 @@ import {
   Gamepad2,
   LayoutGrid,
   Sparkles,
+  Network,
 } from 'lucide-react';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
@@ -104,6 +105,8 @@ import { AssistantPanel } from '../../assistant/components/assistant-panel';
 import { useAssistantStore } from '../../assistant/store/assistant-store';
 import { useAssistantSettings } from '../../settings/api/assistant-settings';
 import { randomUUID } from '../../../lib/uuid';
+import { AddressPlanPanel } from '../../address-plan/components/address-plan-panel';
+import { useAddressPlanPanel } from '../../address-plan/store/address-plan-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
   const x = inset;
@@ -399,6 +402,7 @@ const Flow = React.memo(function Flow() {
   const [runTour, setRunTour] = useState(false);
   const [readinessOpen, setReadinessOpen] = useState(false);
   const [gamePlanOpen, setGamePlanOpen] = useState(false);
+  const openAddressPlan = useAddressPlanPanel(state => state.setOpen);
 
   // Defensive cleanup: strip any scroll locks left behind by Radix dialogs or Joyride
   useEffect(() => {
@@ -1233,7 +1237,7 @@ const Flow = React.memo(function Flow() {
             .hardwareNodes.find(node => node.id === targetNode.id);
           if (!targetHardware || !canNodeHostVMs(targetHardware.type)) {
             toast.error(
-              'Services can only be placed on compute nodes such as servers, NAS devices, PCs, or SBCs.',
+              'Services can only be placed on compute nodes such as servers, NAS devices, PCs, or SBCs, or on a router.',
             );
             return;
           }
@@ -1434,6 +1438,7 @@ const Flow = React.memo(function Flow() {
           onOpenChange={setGamePlanOpen}
           onSelectNode={selectNode}
         />
+        <AddressPlanPanel />
 
         <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           <ReactFlow
@@ -1602,6 +1607,17 @@ const Flow = React.memo(function Flow() {
               >
                 <ClipboardCheck className="size-4" />
                 <span className="builder-action-label ml-2">Readiness</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                onClick={() => openAddressPlan(true)}
+                title="Open the address plan"
+                size="sm"
+                className="builder-control-button h-10 px-3"
+              >
+                <Network className="size-4" />
+                <span className="builder-action-label ml-2">Addresses</span>
               </Button>
 
               {showGamePlan && (

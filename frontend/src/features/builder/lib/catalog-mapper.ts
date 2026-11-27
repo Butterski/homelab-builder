@@ -87,11 +87,13 @@ export function hardwareComponentToDragData(component: HardwareComponent): Bluep
     ...(component.spec || {}),
     ...parseCatalogSpec(component.spec || {}),
   };
+  // An unmanaged switch has no address of its own; it still passes traffic.
+  const unmanaged = type === 'switch' && component.spec?.managed === false;
 
   return {
     type,
     name: `${component.brand} ${component.model}`,
-    details,
+    details: unmanaged ? { ...details, address_mode: 'none' as const } : details,
     power_draw:
       Number((component.spec as Record<string, unknown>)?.tdp_w || 0) ||
       Number(component.power_draw || 0),

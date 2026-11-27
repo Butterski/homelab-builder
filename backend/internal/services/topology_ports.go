@@ -28,8 +28,17 @@ var defaultPortCounts = map[string]int{
 	"firewall": 4, "vps": 2, "modem": 4,
 }
 
-// vmHostNodeTypes can run virtual machines, containers and services.
-var vmHostNodeTypes = map[string]bool{
+// guestHostNodeTypes can run virtual machines, containers and services. A
+// router runs its services as packages on its own address (WireGuard, an ad
+// blocker).
+var guestHostNodeTypes = map[string]bool{
+	"server": true, "server_v2": true, "vps": true, "pc": true,
+	"minipc": true, "sbc": true, "nas": true, "iot": true, "router": true,
+}
+
+// proxmoxHostNodeTypes can be a Proxmox host. A router runs packages, not a
+// hypervisor, so an import never pairs one with a cluster node.
+var proxmoxHostNodeTypes = map[string]bool{
 	"server": true, "server_v2": true, "vps": true, "pc": true,
 	"minipc": true, "sbc": true, "nas": true, "iot": true,
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/google/uuid"
 )
@@ -171,5 +172,87 @@ func TestConfigService_GenerateCompleteExport(t *testing.T) {
 	}
 	if !strings.Contains(entries["proxy/nginx.conf"], "CHANGE_ME_pi-hole_DOMAIN") {
 		t.Error("Nginx config must expose an explicit domain placeholder")
+	}
+}
+
+// A router runs its services as packages on its own address: they are not
+// containers, so no compose file carries them and the export does not ask for
+// an address of their own. Ansible keeps listing what has an address.
+func TestConfigService_RouterPackagesStayOutOfCompose(t *testing.T) {
+	tx := testTx(t)
+	buildSvc := NewBuildService(tx)
+	configSvc := NewConfigService(tx)
+	user := models.User{Email: uuid.NewString() + "@export.test", GoogleID: uuid.NewString()}
+	if err := tx.Create(&user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	game := map[string]any{gaming.InstanceKey: gaming.Instance{Profile: "valheim"}.Details()}
+	build, err := buildSvc.Create(user.ID, SyncGraphInput{
+		Name: "Router packages",
+		Nodes: []NodeDTO{
+			{ID: "router", Type: "router", Name: "Router", IP: "192.168.1.1", VMs: []VMDTO{
+				{ID: "adguard", Type: "container", Name: "AdGuard Home", IP: "192.168.1.1"},
+				{ID: "wireguard", Type: "other", Name: "WireGuard"},
+				{ID: "valheim", Type: "container", Name: "Valheim", Details: game},
+			}},
+			{ID: "server", Type: "server", Name: "Server", IP: "192.168.1.150", VMs: []VMDTO{
+				{ID: "kuma", Type: "container", Name: "Uptime Kuma", IP: "192.168.1.151"},
+			}},
+		},
+		Edges: []EdgeDTO{{Source: "router", Target: "server"}},
+	})
+	if err != nil {
+		t.Fatalf("create build: %v", err)
+	}
+
+	bundle, err := configSvc.GenerateAll(build.ID, user.ID)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if !strings.Contains(bundle.DockerCompose, "  uptime_kuma:\n") {
+		t.Fatalf("the server's container is missing:\n%s", bundle.DockerCompose)
+	}
+	if strings.Contains(bundle.DockerCompose, "adguard_home:") || strings.Contains(bundle.DockerCompose, "ipv4_address: 192.168.1.1\n") {
+		t.Fatalf("a router package became a container:\n%s", bundle.DockerCompose)
+	}
+	if !strings.Contains(bundle.DockerCompose, "# AdGuard Home runs as a package on Router") {
+		t.Fatalf("the compose file should say where the package went:\n%s", bundle.DockerCompose)
+	}
+	if len(bundle.GameCompose) != 0 {
+		t.Fatalf("a router gets no game compose file: %+v", bundle.GameCompose)
+	}
+	if !strings.Contains(bundle.AnsibleInventory, "AdGuard Home ansible_host=192.168.1.1") {
+		t.Fatalf("the inventory still lists the package:\n%s", bundle.AnsibleInventory)
+	}
+
+	archive, _, err := configSvc.GenerateCompleteExport(build.ID, user.ID)
+	if err != nil {
+		t.Fatalf("generate export: %v", err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	for _, file := range reader.File {
+		if strings.HasPrefix(file.Name, "gaming/") && strings.HasSuffix(file.Name, "docker-compose.yml") {
+			t.Fatalf("a router package got a game compose file: %s", file.Name)
+		}
+		if file.Name != "manifest.json" {
+			continue
+		}
+		stream, err := file.Open()
+		if err != nil {
+			t.Fatalf("open manifest: %v", err)
+		}
+		manifest, err := io.ReadAll(stream)
+		_ = stream.Close()
+		if err != nil {
+			t.Fatalf("read manifest: %v", err)
+		}
+		for _, wrong := range []string{"WireGuard on Router has no assigned IP", "WireGuard is not a container", "Valheim on Router"} {
+			if strings.Contains(string(manifest), wrong) {
+				t.Fatalf("manifest warns about a router package (%q):\n%s", wrong, manifest)
+			}
+		}
 	}
 }

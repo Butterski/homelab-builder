@@ -89,6 +89,13 @@ func mappedContainerPort(mapping string) string {
 	return parts[len(parts)-1]
 }
 
+// hostsPackages reports whether a host runs its guests as packages on its own
+// system rather than in containers: a router's WireGuard or ad blocker is not
+// part of any compose file.
+func hostsPackages(node models.Node) bool {
+	return node.Type == "router"
+}
+
 // dockerCompose renders a Docker Compose YAML string for a build loaded with Nodes.VirtualMachines.
 func dockerCompose(build *models.Build) string {
 	composeStr := "services:\n"
@@ -108,6 +115,12 @@ func dockerCompose(build *models.Build) string {
 			}
 		}
 
+		if hostsPackages(node) {
+			for _, vm := range node.VirtualMachines {
+				composeStr += fmt.Sprintf("  # %s runs as a package on %s, not in a container.\n", vm.Name, node.Name)
+			}
+			continue
+		}
 		for _, vm := range node.VirtualMachines {
 			if isGameGuest(vm) {
 				composeStr += fmt.Sprintf("  # %s is a game server: see the game server files for %s.\n", vm.Name, node.Name)
@@ -222,6 +235,9 @@ func dotEnv(build *models.Build) string {
 
 	seen := make(map[string]bool)
 	for _, node := range build.Nodes {
+		if hostsPackages(node) {
+			continue
+		}
 		for _, vm := range node.VirtualMachines {
 			cfg, known := getServiceConfig(vm.Name)
 			if !known {

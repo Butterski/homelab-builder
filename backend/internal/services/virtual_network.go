@@ -121,15 +121,25 @@ func validateVirtualNetworks(nodes []NodeDTO) error {
 	return nil
 }
 
+// requestedVMIP is the static address of a guest, "" unless its mode is static.
 func requestedVMIP(vm models.VirtualMachine) string {
 	var details struct {
-		StaticIP string `json:"static_ip"`
+		StaticIP    string `json:"static_ip"`
+		AddressMode string `json:"address_mode"`
 	}
 	_ = json.Unmarshal(vm.Details, &details)
+	if normalizeAddressMode(details.AddressMode) != addressModeStatic {
+		return ""
+	}
 	return details.StaticIP
 }
 
-func virtualIPAMGuests(node models.Node) []ipamVM {
+// virtualIPAMGuests lists the guests of a host as hlbIPAM takes them. A static
+// guest asks for its static_ip; one on DHCP or without an address asks for
+// none. An auto guest keeps the address it has, except inside a virtual
+// network, where only a static guest asks for one, and on a router, where it
+// shares the router's address.
+func virtualIPAMGuests(node models.Node, onRouter bool) []ipamVM {
 	network, _ := readVirtualNetwork(node.Details)
 	var reached map[string]bool
 	if network != nil {
@@ -140,11 +150,18 @@ func virtualIPAMGuests(node models.Node) []ipamVM {
 		if network != nil && !reached[vm.ID.String()] {
 			continue
 		}
-		ip := vm.IP
-		if network != nil {
-			ip = requestedVMIP(vm)
+		guest := ipamVM{ID: vm.ID.String()}
+		switch mode := storedAddressMode(vm.Details); mode {
+		case addressModeStatic:
+			guest.ExistingIP, guest.Mode = requestedVMIP(vm), mode
+		case addressModeDHCP, addressModeNone:
+			guest.Mode = mode
+		default:
+			if network == nil && !onRouter {
+				guest.ExistingIP = vm.IP
+			}
 		}
-		guests = append(guests, ipamVM{ID: vm.ID.String(), ExistingIP: ip})
+		guests = append(guests, guest)
 	}
 	// Database preload order is not stable. Keep automatic addresses stable across saves.
 	if network != nil {

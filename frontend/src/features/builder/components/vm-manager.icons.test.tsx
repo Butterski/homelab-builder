@@ -11,12 +11,12 @@ const details = {
 };
 const guest = () => useBuilderStore.getState().hardwareNodes[0].vms![0];
 
+// Label and placeholder queries: role queries over the open picker compute the
+// accessible name of every icon button and time out under a full run.
 function chooseIcon(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Icon' }));
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search icons' }), {
-    target: { value: name },
-  });
-  fireEvent.click(screen.getByRole('button', { name }));
+  fireEvent.click(screen.getByLabelText('Icon'));
+  fireEvent.change(screen.getByPlaceholderText('Search icons'), { target: { value: name } });
+  fireEvent.click(screen.getByLabelText(name));
 }
 
 beforeEach(() => {
@@ -32,7 +32,7 @@ it('saves a guest icon without losing guest metadata, cancels a draft, and reset
   fireEvent.click(screen.getByRole('button', { name: 'Edit Game' }));
   chooseIcon('Jellyfin');
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(guest().details).toEqual({ ...details, icon: 'jellyfin', static_ip: '' });
+  expect(guest().details).toEqual({ ...details, icon: 'jellyfin' });
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit Game' }));
   chooseIcon('Proxmox');
@@ -40,8 +40,8 @@ it('saves a guest icon without losing guest metadata, cancels a draft, and reset
   expect(guest().details?.icon).toBe('jellyfin');
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit Game' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Icon' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Use default icon' }));
+  fireEvent.click(screen.getByLabelText('Icon'));
+  fireEvent.click(screen.getByText('Use default icon'));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(guest().details).not.toHaveProperty('icon');
   expect(guest().details).toMatchObject({ disk_gb: 24, notes: details.notes, game: details.game });

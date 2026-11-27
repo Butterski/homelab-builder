@@ -53,6 +53,25 @@ describe('estimateNodeSize', () => {
     expect(pdu.width).toBe(24 * 16);
     expect(estimateNodeSize(device('ups', 'ups')).height).toBeGreaterThanOrEqual(58 + 24 + 52);
   });
+
+  it('lists the services of a router without the parts of a compute host', () => {
+    const router = estimateNodeSize(
+      device('gw', 'router', {
+        vms: [
+          { id: 'a', name: 'WireGuard' },
+          { id: 'b', name: 'adblock-fast' },
+        ] as HardwareNode['vms'],
+      }),
+    );
+    // Header, the address row and the guest list: no virtual network button, no drop hint.
+    expect(router).toEqual({ width: 244, height: 240 });
+  });
+
+  it('leaves room for the address row of a device that has no address', () => {
+    const bare = estimateNodeSize(device('sw', 'switch'));
+    const unmanaged = estimateNodeSize(device('sw', 'switch', { details: { address_mode: 'none' } }));
+    expect(unmanaged.height).toBeGreaterThan(bare.height);
+  });
 });
 
 describe('buildLayoutGraph', () => {

@@ -1,5 +1,6 @@
 import type { Position } from '@xyflow/react';
 import type { ThemeSettings } from '../lib/theme-registry';
+import type { AddressMode } from '../lib/address-mode';
 
 export interface ServiceRequirement {
   id: string;
@@ -162,7 +163,10 @@ export interface HardwareSpec {
   blueprint_id?: string;
   blueprint_visibility?: string;
   dhcp_enabled?: boolean;
-  dhcp_locked?: boolean;
+  /** How the device gets its address; absent is auto. Routers have none. */
+  address_mode?: AddressMode;
+  /** Gateways only: the owner's plan per network, keyed by "lan" or a port handle. */
+  address_plan?: Record<string, NetworkPlan>;
   rack_size?: number; // Total U capacity of a rack (e.g. 24, 42)
   rack_units?: number; // How many U this device occupies (e.g. 1, 2, 4)
   rack_position?: number; // U-slot position within the rack (0-indexed from top)
@@ -218,6 +222,28 @@ export interface HardwareSpec {
   vlans?: VlanDef[]; // Switch: the VLANs its ports may carry
   /** Derived by IPAM on routers and firewalls for every port that is a gateway. */
   port_networks?: Record<string, PortNetwork>;
+}
+
+/** Offsets from the network address, inclusive; an end of 0 is open-ended. */
+export interface RoleRange {
+  start: number;
+  end: number;
+}
+
+/** An address the owner keeps free for something outside the build. */
+export interface AddressReservation {
+  ip: string;
+  label: string;
+}
+
+/** The owner's settings for one network; anything absent keeps the default. */
+export interface NetworkPlan {
+  ranges?: Record<string, RoleRange>;
+  host_start?: number;
+  host_block?: number;
+  dhcp_start?: string;
+  dhcp_end?: string;
+  reservations?: AddressReservation[];
 }
 
 /** What a port of a router or firewall is for. */

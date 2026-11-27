@@ -191,6 +191,9 @@ func GameComposeFiles(build *models.Build) []GameComposeFile {
 	sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 
 	for _, node := range nodes {
+		if hostsPackages(node) {
+			continue
+		}
 		servers := []gaming.ComposeServer{}
 		vms := append([]models.VirtualMachine(nil), node.VirtualMachines...)
 		sort.SliceStable(vms, func(i, j int) bool { return vms[i].Name < vms[j].Name })

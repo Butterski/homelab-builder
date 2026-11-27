@@ -234,6 +234,30 @@ func (h *BuildHandler) ValidateNetwork(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json", result)
 }
 
+// AddressPlan answers GET /builds/:id/address-plan: every network of the
+// build with its plan, every address, and what the address manager found.
+// Owner only, with a session; share links never reach it.
+func (h *BuildHandler) AddressPlan(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	id, ok := uuidParam(c, "id")
+	if !ok {
+		return
+	}
+	if _, ok := h.ownedBuild(c, id, userID); !ok {
+		return
+	}
+	plan, err := h.ipService.AddressPlan(id)
+	if err != nil {
+		log.Printf("Address plan of build %s failed: %v", id, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read the address plan"})
+		return
+	}
+	c.JSON(http.StatusOK, plan)
+}
+
 func (h *BuildHandler) Share(c *gin.Context) {
 	userID, ok := currentUser(c)
 	if !ok {

@@ -5,19 +5,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
-import {
-  X,
-  Trash2,
-  AlertCircle,
-  Wand2,
-  AlertTriangle,
-  Lock,
-  Unlock,
-  ChevronDown,
-  Save,
-} from 'lucide-react';
+import { X, Trash2, AlertCircle, Wand2, AlertTriangle, ChevronDown, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BuilderTag, HardwareNode, HardwareSpec } from '../../../types';
+import { ADDRESS_MODES, addressModeOf, type AddressMode } from '../../../lib/address-mode';
 import { VMManager } from './vm-manager';
 import { InternalComponentManager } from './internal-component-manager';
 import { GamingNodeFields } from '../../gaming/components/gaming-node-fields';
@@ -32,6 +23,7 @@ import {
   nodeHasStorage,
   isNetworkNode,
   isFloorNode,
+  isComputeNode,
 } from '../../../lib/hardware-config';
 import { getHostLoad } from '../lib/resource-usage';
 import { getNodePortCount, parsePortCount } from '../lib/port-count';
@@ -55,9 +47,17 @@ function sizeField(gb: number): { value: string; unit: 'GB' | 'TB' } {
 type FieldErrors = { ip?: string; mask?: string; gateway?: string; macAddress?: string };
 
 /** What is wrong with the network fields of the form; empty when they can be saved. */
-function fieldErrors(fields: { ip: string; mask: string; gateway: string; macAddress: string }) {
+function fieldErrors(fields: {
+  ip: string;
+  mask: string;
+  gateway: string;
+  macAddress: string;
+  addressMode: AddressMode;
+}) {
   const errors: FieldErrors = {};
   if (fields.ip && !IP_REGEX.test(fields.ip)) errors.ip = 'Invalid IPv4';
+  // The server refuses a static device without its address.
+  if (fields.addressMode === 'static' && !fields.ip.trim()) errors.ip = 'Type the address';
   if (fields.mask && !IP_REGEX.test(fields.mask)) errors.mask = 'Invalid mask';
   if (fields.gateway && !IP_REGEX.test(fields.gateway)) errors.gateway = 'Invalid gateway';
   if (fields.macAddress && !/^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/.test(fields.macAddress))
@@ -72,7 +72,7 @@ type PanelForm = {
   mask: string;
   gateway: string;
   dhcpEnabled: boolean;
-  dhcpLocked: boolean;
+  addressMode: AddressMode;
   model: string;
   cpu: string;
   ram: string;
@@ -110,7 +110,7 @@ function formOf(node: HardwareNode): PanelForm {
     mask: node.subnet_mask || '',
     gateway: node.gateway || '',
     dhcpEnabled: details?.dhcp_enabled ?? (node.type === 'router' || node.type === 'firewall'),
-    dhcpLocked: details?.dhcp_locked ?? false,
+    addressMode: addressModeOf(details),
     model: details?.model || '',
     cpu: details?.cpu?.toString() || '',
     ram: ramField.value,
@@ -167,7 +167,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
   const [mask, setMask] = useState('');
   const [gateway, setGateway] = useState('');
   const [dhcpEnabled, setDhcpEnabled] = useState(false);
-  const [dhcpLocked, setDhcpLocked] = useState(false);
+  const [addressMode, setAddressMode] = useState<AddressMode>('auto');
   const [model, setModel] = useState('');
   const [cpu, setCpu] = useState('');
   const [ram, setRam] = useState('');
@@ -285,7 +285,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
       setMask(form.mask);
       setGateway(form.gateway);
       setDhcpEnabled(form.dhcpEnabled);
-      setDhcpLocked(form.dhcpLocked);
+      setAddressMode(form.addressMode);
       setModel(form.model);
       setCpu(form.cpu);
       setRam(form.ram);
@@ -321,13 +321,13 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
   useEffect(() => {
     if (!selectedId || !selectedType) return;
     const timer = setTimeout(() => {
-      const nextErrors = fieldErrors({ ip, mask, gateway, macAddress });
+      const nextErrors = fieldErrors({ ip, mask, gateway, macAddress, addressMode });
       setErrors(nextErrors);
       if (Object.keys(nextErrors).length > 0) return;
       const current = useBuilderStore.getState().hardwareNodes.find(node => node.id === selectedId);
       if (!current) return;
       const form: PanelForm = {
-        name, ip, macAddress, mask, gateway, dhcpEnabled, dhcpLocked, model, cpu, ram, ramUnit,
+        name, ip, macAddress, mask, gateway, dhcpEnabled, addressMode, model, cpu, ram, ramUnit,
         storage, storageUnit, hypervisorEnabled, appHostEnabled, storageEnabled, routingEnabled,
         natEnabled, firewallEnabled, networkZone, publicIP, provider, region, notes,
       };
@@ -360,7 +360,13 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
       if (edited('dhcpEnabled') || canProvideDHCP !== providesDHCP(selectedType, saved)) {
         write('dhcp_enabled', canProvideDHCP ? dhcpEnabled : undefined);
       }
-      if (edited('dhcpLocked')) write('dhcp_locked', dhcpLocked);
+      // Absent is auto, so auto removes the key. Routers have no mode.
+      if (edited('addressMode')) {
+        write(
+          'address_mode',
+          selectedType === 'router' || addressMode === 'auto' ? undefined : addressMode,
+        );
+      }
       if (edited('cpu')) write('cpu', parseNum(cpu));
       if (edited('ram', 'ramUnit')) {
         const value = parseNum(ram);
@@ -405,7 +411,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
     mask,
     gateway,
     dhcpEnabled,
-    dhcpLocked,
+    addressMode,
     model,
     cpu,
     ram,
@@ -448,9 +454,10 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
     );
   };
 
-  const handleIpChange = (val: string) => {
-    setIp(val);
-    setDhcpLocked(val.trim() !== '');
+  // Static keeps the address the device has now; DHCP and None give it up.
+  const handleAddressModeChange = (mode: AddressMode) => {
+    setAddressMode(mode);
+    if (mode === 'dhcp' || mode === 'none') setIp('');
   };
 
   // The port count is saved at once, never below the highest cabled port, and
@@ -477,6 +484,18 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
   const isInRack = !!selectedNode.parent_id;
   const supportsVMs = canNodeHostVMs(selectedNode.type);
   const isNetworked = isNetworkNode(selectedNode.type);
+  // A router's address is the gateway of its network: it has no mode, and the owner types it.
+  const hasAddressMode = isNetworked && selectedNode.type !== 'router';
+  const ipEditable = !hasAddressMode || addressMode === 'static';
+  const ipPlaceholder = !hasAddressMode
+    ? '192.168.1.1'
+    : addressMode === 'static'
+      ? 'Static IP'
+      : addressMode === 'dhcp'
+        ? 'Lease from DHCP'
+        : addressMode === 'none'
+          ? 'No address'
+          : 'auto from router';
 
   const upgradeLegacyServer = () => {
     updateHardware(selectedNode.id, {
@@ -508,7 +527,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
     ramWarning,
     storageWarning,
   } = getHostLoad(selectedNode.details, selectedNode.vms, selectedNode.internal_components);
-  const hasWarning = cpuWarning || ramWarning || storageWarning;
+  // A router runs its services on what it has; only compute hosts are sized against their guests.
+  const hasWarning = isComputeNode(selectedNode.type) && (cpuWarning || ramWarning || storageWarning);
   const rackChildren = isRack ? hardwareNodes.filter(n => n.parent_id === selectedNode.id) : [];
 
   return (
@@ -933,6 +953,26 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                   <div className="pb-3 space-y-4">
                     {/* IP Address */}
                     <div className="space-y-2">
+                      {hasAddressMode && (
+                        <div className="space-y-1">
+                          <Label htmlFor="address-mode">Address mode</Label>
+                          <select
+                            id="address-mode"
+                            value={addressMode}
+                            onChange={e => handleAddressModeChange(e.target.value as AddressMode)}
+                            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                          >
+                            {ADDRESS_MODES.map(mode => (
+                              <option key={mode.value} value={mode.value}>
+                                {mode.label}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="text-[10px] text-muted-foreground">
+                            {ADDRESS_MODES.find(mode => mode.value === addressMode)?.hint}
+                          </p>
+                        </div>
+                      )}
                       <div className="flex justify-between items-center">
                         <Label htmlFor="ip">IP Address</Label>
                         <div className="flex items-center gap-1">
@@ -942,7 +982,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                               {errors.ip}
                             </span>
                           )}
-                          {!isGatewayCapable && (
+                          {!isGatewayCapable && addressMode === 'auto' && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -954,39 +994,20 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                           )}
                         </div>
                       </div>
-                      <div className="flex gap-2 items-center">
-                        <Input
-                          id="ip"
-                          value={ip}
-                          onChange={e => handleIpChange(e.target.value)}
-                          placeholder={
-                            isGatewayCapable
-                              ? '192.168.1.1'
-                              : dhcpLocked
-                                ? 'Static IP'
-                                : 'auto from router'
-                          }
-                          className={
-                            errors.ip ? 'border-destructive focus-visible:ring-destructive' : ''
-                          }
-                        />
-                        <Button
-                          variant="outline"
-                          size="icon"
-                          className={`size-9 shrink-0 transition-colors ${dhcpLocked ? 'bg-primary/10 text-primary border-primary/30 hover:bg-primary/20 hover:text-primary' : 'text-muted-foreground'}`}
-                          onClick={() => setDhcpLocked(!dhcpLocked)}
-                          title={
-                            dhcpLocked ? 'IP is Locked (Static)' : 'IP is Auto-Assigned (DHCP)'
-                          }
-                        >
-                          {dhcpLocked ? <Lock className="size-4" /> : <Unlock className="size-4" />}
-                        </Button>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        {dhcpLocked
-                          ? 'This IP is locked and will not be overwritten by Auto Assign.'
-                          : 'This IP can be overwritten by Auto Assign if DHCP is enabled.'}
-                      </p>
+                      <Input
+                        id="ip"
+                        value={ip}
+                        onChange={e => setIp(e.target.value)}
+                        readOnly={!ipEditable}
+                        placeholder={ipPlaceholder}
+                        className={
+                          errors.ip
+                            ? 'border-destructive focus-visible:ring-destructive'
+                            : ipEditable
+                              ? ''
+                              : 'text-muted-foreground'
+                        }
+                      />
                     </div>
 
                     {/* MAC Address */}
@@ -1260,7 +1281,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
             <InternalComponentManager nodeId={selectedNode.id} />
           )}
 
-          {/* VM Manager (servers, PCs, NAS) */}
+          {/* VM Manager (servers, PCs, NAS, and the services of a router) */}
           {supportsVMs && (
             <div className="border-t pt-4">
               {hasWarning && (

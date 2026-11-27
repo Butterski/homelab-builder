@@ -22,8 +22,12 @@ func newIPAMStub(t *testing.T, db *gorm.DB) *IPService {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/validate" {
+		switch r.URL.Path {
+		case "/api/v1/validate":
 			_, _ = w.Write([]byte(`{"valid":true,"errors":[],"warnings":[]}`))
+			return
+		case "/api/v1/zones":
+			_, _ = w.Write([]byte(`{"zones":{"switch":{"base_offset":10,"step":1,"can_host_vms":false},"nas":{"base_offset":100,"step":10,"can_host_vms":true}},"host_start":100}`))
 			return
 		}
 		var req ipamRequest
@@ -32,24 +36,41 @@ func newIPAMStub(t *testing.T, db *gorm.DB) *IPService {
 			return
 		}
 		resp := ipamResponse{}
+		gateways := map[string]string{}
 		for _, router := range req.Routers {
 			gateway := router.GatewayIP
 			if gateway == "" {
 				gateway = "192.168.1.1"
 			}
-			resp.Routers = append(resp.Routers, ipamRouterResult{ID: router.ID, GatewayIP: gateway, Subnet: gateway + "/24"})
+			gateways[router.ID] = gateway
+			resp.Routers = append(resp.Routers, ipamRouterResult{ID: router.ID, GatewayIP: gateway, Subnet: gateway + "/24", Capacity: 253, Assigned: 1})
 		}
 		for i, node := range req.Nodes {
 			result := ipamNodeResult{ID: node.ID, Type: node.Type}
+			_, isRouter := gateways[node.ID]
 			switch {
+			case node.Mode == addressModeDHCP || node.Mode == addressModeNone:
 			case node.ExistingIP != "":
 				result.AssignedIP = node.ExistingIP
 			case !nonNetworkTypes[node.Type] && len(node.Connections) > 0:
 				result.AssignedIP = fmt.Sprintf("192.168.1.%d", 10+i)
 			}
+			if isRouter {
+				result.RouterID = node.ID
+			} else if result.AssignedIP != "" && len(req.Routers) > 0 {
+				result.RouterID = req.Routers[0].ID
+			}
 			for j, vm := range node.VMs {
+				// Like hlbIPAM: a router's auto guest shares the router's
+				// address; dhcp and none guests get none.
 				address := vm.ExistingIP
-				if address == "" {
+				switch {
+				case vm.Mode == addressModeDHCP || vm.Mode == addressModeNone:
+					address = ""
+				case address != "":
+				case isRouter:
+					address = gateways[node.ID]
+				default:
 					address = fmt.Sprintf("192.168.1.%d", 100+i*10+j)
 				}
 				result.VMs = append(result.VMs, ipamVMResult{ID: vm.ID, AssignedIP: address})

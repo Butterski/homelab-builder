@@ -169,6 +169,9 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 	if err := validateWiringDetails(input.Nodes); err != nil {
 		return err
 	}
+	if err := validateAddressSettings(input.Nodes); err != nil {
+		return err
+	}
 	if err := validateEdgeEndpoints(input.Nodes, input.Edges); err != nil {
 		return err
 	}
@@ -341,7 +344,6 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		"disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true,
 		nodeTypeConsole: true, nodeTypeLANTable: true,
 	}
-	vmHostTypes := map[string]bool{"server": true, "server_v2": true, "vps": true, "pc": true, "minipc": true, "sbc": true, "nas": true, "iot": true}
 	vmIDs := make(map[string]struct{})
 	// A message names a device as the user sees it; the id stands in only for
 	// a device without a name.
@@ -364,7 +366,7 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		if !knownNodeTypes[node.Type] {
 			issues = append(issues, fmt.Sprintf("%s has unsupported type %q", nameOf(node.ID), node.Type))
 		}
-		if len(node.VMs) > 0 && !vmHostTypes[node.Type] {
+		if len(node.VMs) > 0 && !guestHostNodeTypes[node.Type] {
 			issues = append(issues, fmt.Sprintf("%s: %s nodes cannot host virtual machines or services", nameOf(node.ID), node.Type))
 		}
 		issues = append(issues, gamingNodeIssues(node)...)

@@ -131,7 +131,7 @@ func detailFloat(details map[string]any, key string) float64 {
 func plannedHosts(input SyncGraphInput) []proxmox.PlannedHost {
 	hosts := []proxmox.PlannedHost{}
 	for _, node := range input.Nodes {
-		if !vmHostNodeTypes[node.Type] {
+		if !proxmoxHostNodeTypes[node.Type] {
 			continue
 		}
 		host := proxmox.PlannedHost{
@@ -196,7 +196,7 @@ func (s *ProxmoxImportService) prepare(userID, integrationID uuid.UUID, buildID 
 func (state *importState) suggestionCandidates() []proxmox.Candidate {
 	candidates := []proxmox.Candidate{}
 	for _, row := range state.items {
-		if row.Kind != inventory.KindDevice || !vmHostNodeTypes[row.Type] ||
+		if row.Kind != inventory.KindDevice || !proxmoxHostNodeTypes[row.Type] ||
 			row.Status == inventory.StatusSold || row.Status == inventory.StatusBroken {
 			continue
 		}
@@ -490,7 +490,7 @@ func (state *importState) newHostDetails(node proxmox.Node) (nodeType string, de
 	if row, linked := state.linked[node.Name]; linked {
 		item := InventoryItemOf(row)
 		details = item.NodeDetails(row.ID.String())
-		if vmHostNodeTypes[row.Type] {
+		if proxmoxHostNodeTypes[row.Type] {
 			nodeType = row.Type
 		}
 		if len(item.MacAddresses) > 0 {

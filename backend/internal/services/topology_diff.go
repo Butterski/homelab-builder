@@ -120,10 +120,11 @@ type AddressChange struct {
 	After  string `json:"after"`
 }
 
-// Details keys IPAM or the canvas derive; they never count as a proposed change.
+// Details keys IPAM or the canvas derive never count as a proposed change;
+// address_mode is reported as a field of its own.
 var derivedDetailKeys = map[string]bool{
 	"wan_ip": true, "lan_gateway_ip": true, "lan_subnet": true, "interfaces": true,
-	"virtual_network": true, "dhcp_locked": true, "rack_position": true,
+	"virtual_network": true, "address_mode": true, "rack_position": true,
 	"dhcp_pool": true, "port_networks": true, "power_load": true,
 }
 
@@ -314,9 +315,9 @@ func nodeChanges(before, after models.Node, names map[string]string) []FieldChan
 
 	beforeDetails, _ := detailsMap(before.Details)
 	afterDetails, _ := detailsMap(after.Details)
-	// A static address shows up as a lock; report it as one readable field.
-	if beforeLocked, afterLocked := detailBool(beforeDetails, "dhcp_locked"), detailBool(afterDetails, "dhcp_locked"); beforeLocked != afterLocked {
-		changes = append(changes, FieldChange{Field: "static_ip", Before: beforeLocked, After: afterLocked})
+	// How a device gets its address is reported as one readable field.
+	if beforeMode, afterMode := addressModeOf(beforeDetails), addressModeOf(afterDetails); beforeMode != afterMode {
+		changes = append(changes, FieldChange{Field: "address_mode", Before: beforeMode, After: afterMode})
 	}
 	keys := map[string]bool{}
 	for key := range beforeDetails {

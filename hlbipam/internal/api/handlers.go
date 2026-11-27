@@ -13,6 +13,7 @@ import (
 func RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/allocate", handleRequest(core.Allocate))
 	mux.HandleFunc("POST /api/v1/validate", handleRequest(core.Validate))
+	mux.HandleFunc("GET /api/v1/zones", handleZones)
 	mux.HandleFunc("GET /health", handleHealth)
 }
 
@@ -31,6 +32,12 @@ func handleRequest[T any](run func(models.AllocateRequest) T) http.HandlerFunc {
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleZones answers with the default zones the allocator starts from, so
+// the address plan can show them.
+func handleZones(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, core.DefaultZones())
 }
 
 func decodeBody(r *http.Request, dst interface{}) error {

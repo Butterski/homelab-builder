@@ -74,11 +74,11 @@ describe('NodePropertiesPanel on the builder store', () => {
 
   it('keeps the chosen icon through the form write and removes only the icon on reset', () => {
     act(() => useBuilderStore.getState().selectNode('nas'));
-    fireEvent.click(screen.getByRole('button', { name: 'Icon' }));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search icons' }), {
-      target: { value: 'proxmox' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Proxmox' }));
+    // Label and placeholder queries: role queries over the open picker compute
+    // the accessible name of every icon button and time out under a full run.
+    fireEvent.click(screen.getByLabelText('Icon'));
+    fireEvent.change(screen.getByPlaceholderText('Search icons'), { target: { value: 'proxmox' } });
+    fireEvent.click(screen.getByLabelText('Proxmox'));
     act(() => vi.advanceTimersByTime(1000));
     expect(stored()?.details).toEqual({ ...nas.details, icon: 'proxmox' });
 
@@ -86,9 +86,63 @@ describe('NodePropertiesPanel on the builder store', () => {
     act(() => vi.advanceTimersByTime(1000));
     expect(stored()).toMatchObject({ name: 'Backup NAS', details: { icon: 'proxmox' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Icon' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Use default icon' }));
+    fireEvent.click(screen.getByLabelText('Icon'));
+    fireEvent.click(screen.getByText('Use default icon'));
     act(() => vi.advanceTimersByTime(1000));
     expect(stored()?.details).toEqual(nas.details);
+  });
+
+  it('keeps the current address when a device is made static', () => {
+    act(() => useBuilderStore.getState().selectNode('nas'));
+    fireEvent.change(screen.getByLabelText('Address mode'), { target: { value: 'static' } });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(stored()?.ip).toBe('192.168.1.100');
+    expect(stored()?.details).toEqual({ ...nas.details, address_mode: 'static' });
+  });
+
+  it('lets the address be typed in static mode only', () => {
+    act(() => useBuilderStore.getState().selectNode('nas'));
+    const ip = screen.getByLabelText('IP Address');
+    expect(ip).toHaveAttribute('readonly');
+
+    fireEvent.change(screen.getByLabelText('Address mode'), { target: { value: 'static' } });
+    expect(ip).not.toHaveAttribute('readonly');
+    fireEvent.change(ip, { target: { value: '192.168.1.40' } });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(stored()).toMatchObject({ ip: '192.168.1.40', details: { address_mode: 'static' } });
+  });
+
+  it('gives up the address for DHCP, and auto removes the mode again', () => {
+    act(() => useBuilderStore.getState().selectNode('nas'));
+    fireEvent.change(screen.getByLabelText('Address mode'), { target: { value: 'dhcp' } });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(stored()?.ip).toBe('');
+    expect(stored()?.details).toEqual({ ...nas.details, address_mode: 'dhcp' });
+
+    fireEvent.change(screen.getByLabelText('Address mode'), { target: { value: 'auto' } });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(stored()?.details).toEqual(nas.details);
+  });
+
+  it('leaves a device with a mode as it is when it is only selected', () => {
+    const camera: HardwareNode = {
+      id: 'camera', type: 'iot', name: 'Camera', x: 0, y: 0, details: { address_mode: 'none' },
+    };
+    act(() => useBuilderStore.setState({ hardwareNodes: [nas, router, camera] }));
+    act(() => useBuilderStore.getState().selectNode('camera'));
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(stored('camera')).toBe(camera);
+    expect(screen.getByLabelText('Address mode')).toHaveValue('none');
+  });
+
+  it('has no address mode for a router', () => {
+    act(() => useBuilderStore.getState().selectNode('router'));
+
+    expect(screen.queryByLabelText('Address mode')).toBeNull();
+    expect(screen.getByLabelText('IP Address')).not.toHaveAttribute('readonly');
   });
 });

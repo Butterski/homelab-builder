@@ -388,7 +388,7 @@ func TestImport_ANewBuildIsWrittenDirectly(t *testing.T) {
 		t.Fatalf("router: %+v", router)
 	}
 	host := nodeNamed(build, "pve01")
-	if host == nil || host.IP != "192.168.10.10" || !detailBool(detailsOf(t, host.Details), "dhcp_locked") {
+	if host == nil || host.IP != "192.168.10.10" || detailsOf(t, host.Details)["address_mode"] != "static" {
 		t.Fatalf("the host keeps its real address: %+v", host)
 	}
 	assistant := guestNamed(host, "homeassistant")

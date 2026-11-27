@@ -148,6 +148,77 @@ describe('HardwareNode gaming cards', () => {
   });
 });
 
+describe('HardwareNode address modes and router services', () => {
+  const card = (data: Record<string, unknown>) => (
+    <HardwareNode
+      id="node-1"
+      selected={false}
+      data={{ vms: [], internal_components: [], onOpenVirtualNetwork: () => {}, ...data } as never}
+      dragging={false}
+      draggable
+      selectable
+      deletable
+      zIndex={1}
+      type="hardware"
+      positionAbsoluteX={0}
+      positionAbsoluteY={0}
+      isConnectable
+    />
+  );
+
+  it('names the mode of a device that has no fixed address', () => {
+    const { unmount } = render(
+      card({ label: 'TV', type: 'iot', details: { address_mode: 'dhcp' } }),
+    );
+    expect(screen.getByText('DHCP')).toBeInTheDocument();
+    expect(screen.queryByText('unassigned')).not.toBeInTheDocument();
+    unmount();
+
+    render(card({ label: 'Desk Switch', type: 'switch', details: { address_mode: 'none' } }));
+    expect(screen.getByText('No address')).toBeInTheDocument();
+  });
+
+  it('names the mode of a guest that has no fixed address', () => {
+    render(
+      card({
+        label: 'Server',
+        type: 'server_v2',
+        ip: '192.168.1.100',
+        details: {},
+        vms: [
+          { id: 'a', name: 'Plex', type: 'vm', status: 'running', details: { address_mode: 'dhcp' } },
+          { id: 'b', name: 'Bridge', type: 'vm', status: 'running', details: { address_mode: 'none' } },
+        ],
+      }),
+    );
+
+    expect(screen.getByText('DHCP')).toBeInTheDocument();
+    expect(screen.getByText('No address')).toBeInTheDocument();
+    expect(screen.queryByText('no IP')).not.toBeInTheDocument();
+  });
+
+  it('lists the services of a router without the parts of a compute host', () => {
+    render(
+      card({
+        label: 'Router',
+        type: 'router',
+        ip: '192.168.1.1',
+        // Specs from the catalog are no capacity for guests.
+        details: { ram: 1, storage: 1 },
+        vms: [
+          { id: 'wg', name: 'WireGuard', type: 'container', status: 'running', ip: '192.168.1.1', ram_mb: 4096 },
+          { id: 'ab', name: 'adblock-fast', type: 'container', status: 'running', ip: '192.168.1.1' },
+        ],
+      }),
+    );
+
+    expect(screen.getByText('2 services')).toBeInTheDocument();
+    expect(screen.getByText('WireGuard')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Open virtual network/ })).not.toBeInTheDocument();
+    expect(document.querySelector('.hardware-node-danger')).toBeNull();
+  });
+});
+
 describe('HardwareNode handles', () => {
   const card = (data: Record<string, unknown>) => (
     <HardwareNode

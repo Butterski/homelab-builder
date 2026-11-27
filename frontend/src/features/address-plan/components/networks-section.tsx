@@ -1,0 +1,90 @@
+import { useState } from 'react';
+import type { AddressPlan, PlanIssue } from '../api/address-plan';
+import { IssueList } from './issue-list';
+import { NetworkEditor } from './network-editor';
+
+/** Every network of the build, and the settings of the one picked. */
+export function NetworksSection({
+  plan,
+  issues,
+  locked,
+}: {
+  plan: AddressPlan;
+  issues: Map<string, PlanIssue[]>;
+  locked: boolean;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected =
+    plan.networks.find(network => network.id === selectedId) ?? plan.networks[0] ?? null;
+
+  if (!selected) {
+    return (
+      <p className="app-empty-state text-sm text-muted-foreground">
+        There is no network yet. Add a router and connect devices to it.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="app-table-scroll">
+        <table className="app-table min-w-[48rem]">
+          <thead>
+            <tr>
+              <th scope="col">Network</th>
+              <th scope="col">Subnet</th>
+              <th scope="col">Gateway</th>
+              <th scope="col">DHCP</th>
+              <th scope="col">Pool</th>
+              <th scope="col" className="is-end">
+                Capacity
+              </th>
+              <th scope="col" className="is-end">
+                Assigned
+              </th>
+              <th scope="col" className="is-end">
+                Free
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.networks.map(network => (
+              <tr key={network.id}>
+                <th scope="row">
+                  <button
+                    type="button"
+                    className="app-link text-left"
+                    aria-pressed={network.id === selected.id}
+                    onClick={() => setSelectedId(network.id)}
+                  >
+                    {network.name}
+                  </button>
+                  <IssueList issues={issues.get(network.id)} />
+                </th>
+                <td className="is-figure">{network.subnet || '-'}</td>
+                <td className="is-figure">{network.gateway || '-'}</td>
+                <td>{network.dhcp_enabled ? 'On' : 'Off'}</td>
+                <td className="is-figure">
+                  {network.dhcp_pool
+                    ? `${network.dhcp_pool.start} - ${network.dhcp_pool.end}`
+                    : '-'}
+                </td>
+                <td className="is-figure is-end">{network.capacity}</td>
+                <td className="is-figure is-end">{network.assigned}</td>
+                <td className="is-figure is-end">{network.free}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <NetworkEditor
+        key={selected.id}
+        network={selected}
+        zones={plan.zones}
+        issues={issues.get(selected.id)}
+        locked={locked}
+      />
+    </div>
+  );
+}

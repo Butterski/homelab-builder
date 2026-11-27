@@ -301,13 +301,16 @@ export default function ConfigGeneratorPage() {
   }, []);
 
   // The web services placed on the canvas. Game servers are not web apps:
-  // they have their own tab and no proxy labels.
+  // they have their own tab and no proxy labels. What runs on a router is a
+  // package of the router, not a container.
   const allServices = useMemo(
     () =>
       hardwareNodes.flatMap(node =>
-        (node.vms ?? []).filter(
-          vm => !vm.details?.game && (vm.type === 'container' || vm.type === 'vm'),
-        ),
+        node.type === 'router'
+          ? []
+          : (node.vms ?? []).filter(
+              vm => !vm.details?.game && (vm.type === 'container' || vm.type === 'vm'),
+            ),
       ),
     [hardwareNodes],
   );

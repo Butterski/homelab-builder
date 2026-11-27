@@ -206,6 +206,61 @@ describe('buildSetupPlan', () => {
     expect(section(plan, 'network').warning).toContain('no router');
   });
 
+  it('does not wait for an address on a device that takes a lease or has none', () => {
+    const { nodes, links, services } = homelab();
+    const plan = buildSetupPlan({
+      nodes: [
+        ...nodes,
+        node({ id: 'tv', type: 'iot', name: 'TV', details: { address_mode: 'dhcp' } }),
+        node({ id: 'dumb', type: 'switch', name: 'Desk Switch', details: { address_mode: 'none' } }),
+      ],
+      links,
+      services,
+    });
+
+    expect(section(plan, 'network').warning).toBeUndefined();
+  });
+
+  it('installs the services of a router on the router, not on a host of their own', () => {
+    const { nodes, links, services } = homelab();
+    const withPackages = nodes.map(entry =>
+      entry.id === 'router'
+        ? {
+            ...entry,
+            vms: [
+              // An auto guest of a router shares the router's address.
+              guest({ id: 'svc-wg', name: 'WireGuard', ip: '192.168.10.1' }),
+              guest({ id: 'svc-adblock', name: 'adblock-fast', ip: '192.168.10.1' }),
+              guest({
+                id: 'svc-dns',
+                name: 'AdGuard Home',
+                type: 'other',
+                ip: '192.168.10.2',
+                details: { address_mode: 'static', static_ip: '192.168.10.2' },
+              }),
+            ],
+          }
+        : entry,
+    );
+    const plan = buildSetupPlan({ nodes: withPackages, links, services });
+    const network = section(plan, 'network');
+
+    expect(plan.some(entry => entry.id === 'host:router')).toBe(false);
+    expect(network.steps.filter(step => step.id.startsWith('router-service:'))).toEqual([
+      {
+        id: 'router-service:svc-adblock',
+        text: 'Install adblock-fast on Lab Router.',
+      },
+      {
+        id: 'router-service:svc-dns',
+        text: 'Install AdGuard Home on Lab Router and give it the address 192.168.10.2.',
+      },
+      { id: 'router-service:svc-wg', text: 'Install WireGuard on Lab Router.' },
+    ]);
+    // Docker is for the hosts: the router is not told to start containers.
+    expect(texts(section(plan, 'services')).join(' ')).not.toContain('Lab Router (');
+  });
+
   it('gives each host its own steps, with its address and its gateway', () => {
     const host = section(buildSetupPlan(homelab()), 'host:mini');
 

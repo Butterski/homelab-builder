@@ -161,6 +161,7 @@ func IPAMStub(t testing.TB) string {
 	type guest struct {
 		ID         string `json:"id"`
 		ExistingIP string `json:"existing_ip,omitempty"`
+		Mode       string `json:"mode,omitempty"`
 		AssignedIP string `json:"assigned_ip,omitempty"`
 	}
 	type request struct {
@@ -173,13 +174,19 @@ func IPAMStub(t testing.TB) string {
 			Type        string   `json:"type"`
 			Connections []string `json:"connections"`
 			ExistingIP  string   `json:"existing_ip"`
+			Mode        string   `json:"mode"`
 			VMs         []guest  `json:"vms"`
 		} `json:"nodes"`
 	}
+	addressless := map[string]bool{"dhcp": true, "none": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/validate" {
+		switch r.URL.Path {
+		case "/api/v1/validate":
 			_, _ = w.Write([]byte(`{"valid":true,"errors":[],"warnings":[]}`))
+			return
+		case "/api/v1/zones":
+			_, _ = w.Write([]byte(`{"zones":{"switch":{"base_offset":10,"step":1,"can_host_vms":false},"nas":{"base_offset":100,"step":10,"can_host_vms":true}},"host_start":100}`))
 			return
 		}
 		var req request
@@ -188,28 +195,47 @@ func IPAMStub(t testing.TB) string {
 			return
 		}
 		routers := []map[string]any{}
+		gateways := map[string]string{}
 		for _, router := range req.Routers {
 			gateway := router.GatewayIP
 			if gateway == "" {
 				gateway = "192.168.1.1"
 			}
-			routers = append(routers, map[string]any{"id": router.ID, "gateway_ip": gateway, "subnet": gateway + "/24"})
+			gateways[router.ID] = gateway
+			routers = append(routers, map[string]any{"id": router.ID, "gateway_ip": gateway, "subnet": gateway + "/24", "capacity": 253, "assigned": 1})
 		}
 		nodes := []map[string]any{}
 		for i, node := range req.Nodes {
+			_, isRouter := gateways[node.ID]
 			assigned := node.ExistingIP
-			if assigned == "" && !offline[node.Type] && len(node.Connections) > 0 {
+			if addressless[node.Mode] {
+				assigned = ""
+			} else if assigned == "" && !offline[node.Type] && len(node.Connections) > 0 {
 				assigned = fmt.Sprintf("192.168.1.%d", 10+i)
+			}
+			network := ""
+			if isRouter {
+				network = node.ID
+			} else if assigned != "" && len(req.Routers) > 0 {
+				network = req.Routers[0].ID
 			}
 			guests := []guest{}
 			for j, vm := range node.VMs {
+				// Like hlbIPAM: a router's auto guest shares the router's
+				// address; dhcp and none guests get none.
 				address := vm.ExistingIP
-				if address == "" {
+				switch {
+				case addressless[vm.Mode]:
+					address = ""
+				case address != "":
+				case isRouter:
+					address = gateways[node.ID]
+				default:
 					address = fmt.Sprintf("192.168.1.%d", 100+i*10+j)
 				}
 				guests = append(guests, guest{ID: vm.ID, AssignedIP: address})
 			}
-			nodes = append(nodes, map[string]any{"id": node.ID, "type": node.Type, "assigned_ip": assigned, "vms": guests})
+			nodes = append(nodes, map[string]any{"id": node.ID, "type": node.Type, "assigned_ip": assigned, "router_id": network, "vms": guests})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"routers": routers, "nodes": nodes})
 	}))

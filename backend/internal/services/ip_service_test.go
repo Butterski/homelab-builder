@@ -242,7 +242,7 @@ func TestCalculateNetwork_NATServerWANStaysInParent24(t *testing.T) {
 	setDetails(t, tx, &server, map[string]any{
 		"nat_enabled":  true,
 		"dhcp_enabled": true,
-		"dhcp_locked":  true,
+		"address_mode": "static",
 	})
 	pc := createNode(t, tx, buildID, "pc", "PC", "")
 

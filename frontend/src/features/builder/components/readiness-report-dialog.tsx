@@ -29,6 +29,7 @@ import { formatMemory } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import type { HardwareNode, HardwareNodeValidationIssue } from '../../../types';
 import { isComputeNode, isNetworkNode } from '../../../lib/hardware-config';
+import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
 
 type ReadinessReportDialogProps = {
@@ -211,7 +212,10 @@ function computeReadinessReport(
   const adjacency = buildAdjacency(networkNodeIds, networkEdges);
   const reachable = reachableFromGateways(gatewayIds, adjacency);
   const orphanNodes = networkNodes.filter(node => !gatewayIds.includes(node.id) && !reachable.has(node.id));
-  const missingIPNodes = networkNodes.filter(node => !node.ip);
+  // A device on DHCP or without an address is not waiting for one.
+  const missingIPNodes = networkNodes.filter(
+    node => !node.ip && (node.type === 'router' || addressModeLabel(addressModeOf(node.details)) === null),
+  );
   const hasCycle = graphHasCycle(networkNodeIds, networkEdges);
   const vmCount = hardwareNodes.reduce((count, node) => count + (node.vms?.length || 0), 0);
   const hasPowerProtection = hardwareNodes.some(node => node.type === 'ups' || node.type === 'pdu');

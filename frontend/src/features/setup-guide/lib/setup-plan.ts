@@ -1,4 +1,5 @@
 import { isNetworkNode, isWifiAssociation } from '../../../lib/hardware-config';
+import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { hardwareTypeName as typeName } from '../../../lib/hardware-taxonomy';
 import { formatMemory, plural } from '../../../lib/format';
 import type {
@@ -104,7 +105,9 @@ export function linksFromEdges(edges: FlowEdge[]): SetupLink[] {
 const HOST_TYPES = new Set<HardwareType>(['server', 'server_v2', 'minipc', 'sbc', 'nas', 'vps']);
 
 const guestsOf = (node: HardwareNode): VirtualMachine[] => node.vms ?? [];
-const isHost = (node: HardwareNode) => guestsOf(node).length > 0 || HOST_TYPES.has(node.type);
+/** A router runs its services as packages: it never gets a host section of its own. */
+const isHost = (node: HardwareNode) =>
+  node.type !== 'router' && (guestsOf(node).length > 0 || HOST_TYPES.has(node.type));
 
 // ─── Addresses ───────────────────────────────────────────────────────────────
 
@@ -358,6 +361,7 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
   const addressed = nodes
     .filter(node => node.type !== 'router' && isNetworkNode(node.type) && node.ip)
     .sort((a, b) => compareAddresses(a.ip, b.ip) || byName(a, b));
+  // A device on DHCP or without an address is not waiting for one.
   const missing = nodes
     .filter(
       node =>
@@ -365,7 +369,8 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
         !node.ip &&
         node.type !== 'router' &&
         node.type !== 'modem' &&
-        node.type !== 'vps',
+        node.type !== 'vps' &&
+        addressModeLabel(addressModeOf(node.details)) === null,
     )
     .sort(byName);
 
@@ -384,6 +389,14 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
         text:
           `Set the DHCP range of ${router.name}: ${pool.start} to ${pool.end}, ${plural(pool.size, 'address', 'addresses')}` +
           (pool.clients ? ` for ${plural(pool.clients, 'expected device')}.` : '.'),
+      });
+    }
+    // What runs on the router is a package installed on it, not a machine of its own.
+    for (const guest of [...guestsOf(router)].sort(byName)) {
+      const own = guest.ip && guest.ip !== router.ip ? guest.ip : undefined;
+      steps.push({
+        id: `router-service:${guest.id}`,
+        text: `Install ${guest.name} on ${router.name}${own ? ` and give it the address ${own}` : ''}.`,
       });
     }
   }
@@ -583,7 +596,7 @@ function hostSection(
         cells: [
           { text: guest.name, ...(docs ? { href: docs } : {}) },
           { text: RUNS_AS[guest.type] ?? guest.type },
-          { text: guest.ip ?? '', figure: true },
+          { text: addressModeLabel(addressModeOf(guest.details)) ?? guest.ip ?? '', figure: true },
           { text: guest.cpu_cores ? String(guest.cpu_cores) : '', figure: true },
           { text: guest.ram_mb ? formatMemory(guest.ram_mb) : '', figure: true },
         ],
@@ -633,7 +646,10 @@ const DNS_FILTERS = ['pi-hole', 'pihole', 'adguard home'];
 const REVERSE_PROXIES = ['nginx proxy manager', 'traefik', 'caddy'];
 
 function servicesSection(nodes: HardwareNode[], routers: HardwareNode[]): SetupSection | null {
-  const hosts = nodes.filter(node => guestsOf(node).some(guest => guest.type === 'container'));
+  // Router services are installed in the network section, not with Docker.
+  const hosts = nodes.filter(
+    node => node.type !== 'router' && guestsOf(node).some(guest => guest.type === 'container'),
+  );
   if (hosts.length === 0) return null;
   const router = routers[0];
   const steps: SetupStep[] = [
@@ -654,7 +670,7 @@ function servicesSection(nodes: HardwareNode[], routers: HardwareNode[]): SetupS
       code: 'docker compose up -d\ndocker compose ps',
     });
   }
-  for (const host of nodes) {
+  for (const host of nodes.filter(node => node.type !== 'router')) {
     for (const guest of guestsOf(host)) {
       const name = guest.name.toLowerCase();
       const address = reachableAt(guest, host);

@@ -156,7 +156,7 @@ func TestVirtualNetworkAllocationAndDisconnect(t *testing.T) {
 		t.Fatalf("connected=%q isolated=%q", connected.IP, isolated.IP)
 	}
 	input.Revision = build.Revision
-	input.Nodes[1].VMs[0].Details = map[string]any{"static_ip": "192.168.1.220"}
+	input.Nodes[1].VMs[0].Details = map[string]any{"static_ip": "192.168.1.220", "address_mode": "static"}
 	build, err = svc.UpdateAndCalculate(build.ID, user.ID, input, ipam)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +177,7 @@ func TestVirtualNetworkAllocationAndDisconnect(t *testing.T) {
 	}
 
 	input.Nodes[1].VMs[0].Details["static_ip"] = ""
+	delete(input.Nodes[1].VMs[0].Details, "address_mode")
 	input.Nodes[1].VMs[0].IP = connected.IP
 	input.Nodes[1].Details["virtual_network"].(map[string]any)["edges"] = []any{}
 	if _, err := svc.UpdateAndCalculate(build.ID, user.ID, input, ipam); err != nil {

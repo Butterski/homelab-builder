@@ -31,6 +31,7 @@ import { useAuth } from '../features/auth/hooks/use-auth';
 import { useBuilderStore } from '../features/builder/store/builder-store';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
+import { useAddressPlanPanel } from '../features/address-plan/store/address-plan-panel';
 
 type CommandAction = {
   id: string;
@@ -70,6 +71,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const validateNetwork = useBuilderStore(s => s.validateNetwork);
   // Arranging the canvas is only offered where it can be watched.
   const onCanvas = canvasLoaded && location.pathname.startsWith('/builder/');
+  const openAddressPlan = useAddressPlanPanel(s => s.setOpen);
 
   const commands = useMemo<CommandAction[]>(() => {
     const go = (path: string) => () => {
@@ -255,6 +257,21 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           });
         },
       },
+      {
+        id: 'address-plan',
+        group: 'builder',
+        label: 'Open address plan',
+        hint: onCanvas ? 'Address modes, ranges and reservations' : 'Open the canvas first',
+        icon: Network,
+        keywords: ['ip', 'address', 'dhcp', 'static', 'subnet', 'reservation', 'range', 'ipam'],
+        // The panel belongs to the canvas, which mounts it.
+        disabled: !onCanvas,
+        run: () => {
+          if (!onCanvas) return;
+          onOpenChange(false);
+          openAddressPlan(true);
+        },
+      },
       ...LAYOUT_STYLES.map(
         (style): CommandAction => ({
           id: `polish-${style.id}`,
@@ -274,7 +291,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     );
 
     return items;
-  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, projectName, reassignAllIPs, user, validateNetwork]);
+  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, projectName, reassignAllIPs, user, validateNetwork]);
 
   const runCommand = (action: CommandAction) => {
     if (action.disabled) return;

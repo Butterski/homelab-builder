@@ -112,6 +112,13 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		if err != nil {
 			log.Printf("Warning: converting cables saved before power wiring: %v", err)
 		}
+		modes, err := services.ConvertLegacyAddressModes(db)
+		if modes.Builds > 0 {
+			log.Printf("Address settings saved before address modes: %d builds, %d devices, %d guests converted", modes.Builds, modes.Nodes, modes.Guests)
+		}
+		if err != nil {
+			log.Printf("Warning: converting address settings saved before address modes: %v", err)
+		}
 
 		authService := services.NewAuthService(db)
 		serviceService := services.NewServiceService(db)
@@ -283,6 +290,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.POST("/builds/:id/unshare", buildHandler.Unshare)
 			protected.PATCH("/builds/:id/share", buildHandler.SetShareEditable)
 			protected.POST("/builds/:id/validate-network", buildHandler.ValidateNetwork)
+			protected.GET("/builds/:id/address-plan", buildHandler.AddressPlan)
 			protected.POST("/builds/:id/generate-config", configHandler.GenerateConfig)
 			protected.GET("/builds/:id/export-bundle", configHandler.DownloadBundle)
 			protected.GET("/builds/:id/gaming-report", gamingHandler.Report)

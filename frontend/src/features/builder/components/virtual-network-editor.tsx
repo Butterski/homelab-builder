@@ -25,6 +25,7 @@ import {
 import { VMManager } from './vm-manager';
 import { randomUUID } from '../../../lib/uuid';
 import { BrandIcon } from '../../icons/components/brand-icon';
+import { addressModeLabel, addressModeOf, isIPv4Address } from '../../../lib/address-mode';
 
 function VirtualNode({ data, selected }: NodeProps) {
   return (
@@ -117,7 +118,7 @@ function Editor({ hostId }: { hostId: string }) {
           icon: vm.details?.icon,
           subtitle: !reached.has(vm.id)
             ? 'Disconnected from uplink'
-            : vm.ip || 'Awaiting IP assignment',
+            : addressModeLabel(addressModeOf(vm.details)) ?? (vm.ip || 'Awaiting IP assignment'),
         },
       })),
     ].map(node => ({
@@ -329,16 +330,24 @@ function Editor({ hostId }: { hostId: string }) {
               onSubmit={event => {
                 event.preventDefault();
                 const ip = staticIP.trim();
-                if (
-                  ip &&
-                  (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) ||
-                    ip.split('.').some(part => Number(part) > 255))
-                ) {
+                if (ip && !isIPv4Address(ip)) {
                   toast.error('Enter an IPv4 address');
                   return;
                 }
+                // A typed address makes the guest static; clearing it hands a
+                // static guest back to the plan. DHCP and None stay as they are.
+                const details: Record<string, unknown> = { ...selectedVM.details };
+                delete details.static_ip;
+                const mode = addressModeOf(selectedVM.details);
+                if (ip) {
+                  details.address_mode = 'static';
+                  details.static_ip = ip;
+                } else if (mode === 'static') {
+                  delete details.address_mode;
+                }
                 updateVM(hostId, selectedVM.id, {
-                  details: { ...selectedVM.details, static_ip: ip },
+                  details,
+                  ...(ip ? { ip } : {}),
                 });
                 void save();
               }}

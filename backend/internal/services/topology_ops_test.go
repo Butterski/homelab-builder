@@ -436,17 +436,17 @@ func TestApplyOps_NodeIPRules(t *testing.T) {
 		TopologyOp{Op: "update_node", Node: f.server, IP: strPtr("10.0.0.50")},
 	)
 	router := findNode(t, result.Input, f.router)
-	if router.IP != "10.0.0.1" || router.Details["dhcp_locked"] != nil {
+	if router.IP != "10.0.0.1" || router.Details["address_mode"] != nil {
 		t.Fatalf("router gateway not set cleanly: %+v", router)
 	}
 	server := findNode(t, result.Input, f.server)
-	if server.IP != "10.0.0.50" || server.Details["dhcp_locked"] != true {
+	if server.IP != "10.0.0.50" || server.Details["address_mode"] != "static" {
 		t.Fatalf("static address must lock the device: %+v", server)
 	}
 
 	released := mustApply(t, result.Input, TopologyOp{Op: "update_node", Node: f.server, IP: strPtr("")})
 	server = findNode(t, released.Input, f.server)
-	if server.IP != "" || server.Details["dhcp_locked"] != nil {
+	if server.IP != "" || server.Details["address_mode"] != nil {
 		t.Fatalf("empty ip must release the address: %+v", server)
 	}
 
@@ -873,5 +873,36 @@ func TestApplyOps_LayoutSpreadsUnconnectedNodes(t *testing.T) {
 	router, sw, pc := findNode(t, result.Input, result.Refs["r"]), findNode(t, result.Input, result.Refs["s"]), findNode(t, result.Input, result.Refs["a"])
 	if !(router.Y < sw.Y && sw.Y < pc.Y) {
 		t.Fatalf("downstream devices should sit below upstream ones: router %v, switch %v, pc %v", router.Y, sw.Y, pc.Y)
+	}
+}
+
+// A router runs services as packages; static_ip makes a guest static and ""
+// makes it automatic again; the owner's address settings stay out of reach.
+func TestApplyOps_RouterGuestsAndAddressModes(t *testing.T) {
+	f := newOpsFixture()
+	result := mustApply(t, f.base,
+		TopologyOp{Op: "add_vm", Ref: "wg", Host: f.router, Name: strPtr("WireGuard"), Type: "other"},
+		TopologyOp{Op: "add_vm", Ref: "dns", Host: f.server, Name: strPtr("DNS"), StaticIP: strPtr("192.168.1.53")},
+	)
+	router := findNode(t, result.Input, f.router)
+	if len(router.VMs) != 1 || router.VMs[0].Name != "WireGuard" {
+		t.Fatalf("the router should run WireGuard: %+v", router.VMs)
+	}
+	dns := findNode(t, result.Input, f.server).VMs[0]
+	if dns.Details["address_mode"] != "static" || dns.Details["static_ip"] != "192.168.1.53" {
+		t.Fatalf("static_ip must make the guest static: %+v", dns.Details)
+	}
+
+	released := mustApply(t, result.Input, TopologyOp{Op: "update_vm", VM: result.Refs["dns"], StaticIP: strPtr("")})
+	dns = findNode(t, released.Input, f.server).VMs[0]
+	if _, has := dns.Details["address_mode"]; has || dns.Details["static_ip"] != nil || dns.IP != "" {
+		t.Fatalf("an empty static_ip must make the guest automatic: %+v", dns)
+	}
+
+	for _, key := range []string{"address_mode", "address_plan", "dhcp_locked"} {
+		opErr := applyError(t, f.base, ApplyOptions{}, TopologyOp{Op: "update_node", Node: f.server, Details: map[string]any{key: "static"}})
+		if !strings.Contains(opErr.Message, "cannot be set") {
+			t.Fatalf("details.%s should be the owner's: %+v", key, opErr)
+		}
 	}
 }

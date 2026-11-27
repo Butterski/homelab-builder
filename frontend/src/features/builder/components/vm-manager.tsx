@@ -12,6 +12,13 @@ import { GameServerSettings } from '../../gaming/components/game-server-settings
 import { randomUUID } from '../../../lib/uuid';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { IconPicker } from '../../icons/components/icon-picker';
+import {
+  ADDRESS_MODES,
+  addressModeLabel,
+  addressModeOf,
+  isIPv4Address,
+  type AddressMode,
+} from '../../../lib/address-mode';
 
 const VM_TYPE_ICONS: Record<VMType, React.ElementType> = {
   vm: Cpu,
@@ -31,7 +38,12 @@ interface Props {
 }
 
 /** The form state of a guest. The disk size is kept as typed; empty means not set. */
-type VMDraft = Partial<VirtualMachine> & { disk_gb?: string; notes?: string; icon?: string };
+type VMDraft = Partial<VirtualMachine> & {
+  disk_gb?: string;
+  notes?: string;
+  icon?: string;
+  address_mode?: AddressMode;
+};
 
 const EMPTY_VM_DRAFT: VMDraft = {
   type: 'container',
@@ -39,12 +51,41 @@ const EMPTY_VM_DRAFT: VMDraft = {
   name: '',
   os: '',
   ip: '',
+  address_mode: 'auto',
   mac_address: '',
   cpu_cores: 1,
   ram_mb: 512,
   disk_gb: '',
   notes: '',
 };
+
+/** Whether the address part of a draft can be saved: a static guest needs its address. */
+const addressReady = (draft: VMDraft) =>
+  draft.address_mode !== 'static' || isIPv4Address(draft.ip ?? '');
+
+/**
+ * The address of a guest and its details as the draft sets them. A static
+ * guest keeps its address in `static_ip` and `ip`; the other modes have none
+ * of their own, and an auto guest keeps the address it was given until the
+ * next save hands it one again.
+ */
+function withAddress(
+  details: Record<string, unknown> | undefined,
+  draft: VMDraft,
+): { ip?: string; details: Record<string, unknown> } {
+  const mode = draft.address_mode ?? 'auto';
+  const next = { ...details };
+  delete next.static_ip;
+  delete next.address_mode;
+  if (mode === 'static') {
+    const ip = (draft.ip ?? '').trim();
+    next.address_mode = 'static';
+    next.static_ip = ip;
+    return { ip, details: next };
+  }
+  if (mode !== 'auto') next.address_mode = mode;
+  return { ip: mode === 'auto' ? draft.ip || undefined : undefined, details: next };
+}
 
 interface VMFormFieldsProps {
   draft: VMDraft;
@@ -54,6 +95,7 @@ interface VMFormFieldsProps {
 
 /** Shared field set of the add and edit forms. */
 function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
+  const mode = draft.address_mode ?? 'auto';
   return (
     <>
       <div className="grid grid-cols-2 gap-2">
@@ -84,7 +126,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
         value={draft.icon}
         onChange={icon => setDraft(p => ({ ...p, icon }))}
       />
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <div>
           <Label className="text-[10px]">OS / Image</Label>
           <Input
@@ -92,15 +134,6 @@ function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
             placeholder="Ubuntu 22.04"
             value={draft.os}
             onChange={e => setDraft(p => ({ ...p, os: e.target.value }))}
-          />
-        </div>
-        <div>
-          <Label className="text-[10px]">IP (auto if blank)</Label>
-          <Input
-            className="h-7 text-xs"
-            placeholder="auto"
-            value={draft.ip}
-            onChange={e => setDraft(p => ({ ...p, ip: e.target.value }))}
           />
         </div>
         <div>
@@ -112,6 +145,48 @@ function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
             onChange={e => setDraft(p => ({ ...p, mac_address: e.target.value }))}
           />
         </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <Label className="text-[10px]">Address</Label>
+          <select
+            aria-label="Address mode"
+            className="w-full h-7 text-xs rounded-md border bg-background px-2"
+            value={mode}
+            onChange={e => {
+              const next = e.target.value as AddressMode;
+              setDraft(p => ({
+                ...p,
+                address_mode: next,
+                ip: next === 'dhcp' || next === 'none' ? '' : p.ip,
+              }));
+            }}
+          >
+            {ADDRESS_MODES.map(option => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <Label className="text-[10px]">IP</Label>
+          <Input
+            aria-label="IP address"
+            className={`h-7 text-xs ${mode === 'static' ? '' : 'text-muted-foreground'}`}
+            placeholder={
+              mode === 'static' ? '192.168.1.50' : (addressModeLabel(mode) ?? 'auto')
+            }
+            readOnly={mode !== 'static'}
+            value={draft.ip}
+            onChange={e => setDraft(p => ({ ...p, ip: e.target.value }))}
+          />
+        </div>
+        <p className="col-span-2 text-[10px] text-muted-foreground">
+          {mode === 'static' && !addressReady(draft)
+            ? 'Type a valid IPv4 address.'
+            : ADDRESS_MODES.find(option => option.value === mode)?.hint}
+        </p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
@@ -185,19 +260,22 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
   const handleAdd = () => {
     const disk = Number(newVM.disk_gb) || 0;
     const notes = newVM.notes?.trim() ?? '';
-    if (!newVM.name?.trim()) return;
+    if (!newVM.name?.trim() || !addressReady(newVM)) return;
+    const address = withAddress(
+      {
+        ...(disk > 0 && { disk_gb: disk }),
+        ...(notes ? { notes } : {}),
+        ...(newVM.icon ? { icon: newVM.icon } : {}),
+      },
+      newVM,
+    );
     addVM(nodeId, {
       id: randomUUID(),
       name: newVM.name!,
       type: (newVM.type as VMType) || 'container',
       status: (newVM.status as VirtualMachine['status']) || 'running',
-      ip: newVM.ip || undefined,
-      details: {
-        static_ip: newVM.ip || '',
-        ...(disk > 0 && { disk_gb: disk }),
-        ...(notes ? { notes } : {}),
-        ...(newVM.icon ? { icon: newVM.icon } : {}),
-      },
+      ip: address.ip,
+      details: address.details,
       mac_address: newVM.mac_address || undefined,
       os: newVM.os || undefined,
       cpu_cores: newVM.cpu_cores,
@@ -217,12 +295,17 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
   };
 
   const startEditing = (vm: VirtualMachine) => {
+    const staticIP = typeof vm.details?.static_ip === 'string' ? vm.details.static_ip : '';
+    // A guest stored before address modes keeps the address it pinned.
+    const mode =
+      vm.details?.address_mode === undefined && staticIP ? 'static' : addressModeOf(vm.details);
     setEditingVmId(vm.id);
     setEditVM({
       name: vm.name,
       type: vm.type,
       os: vm.os || '',
-      ip: node?.details?.virtual_network ? String(vm.details?.static_ip || '') : vm.ip || '',
+      ip: mode === 'static' ? staticIP || vm.ip || '' : vm.ip || '',
+      address_mode: mode,
       mac_address: vm.mac_address || '',
       cpu_cores: vm.cpu_cores || 1,
       ram_mb: vm.ram_mb || 512,
@@ -233,11 +316,9 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
   };
 
   const saveEdit = () => {
-    if (!editingVmId || !editVM.name?.trim()) return;
-    const details: Record<string, unknown> = {
-      ...vms.find(vm => vm.id === editingVmId)?.details,
-      static_ip: editVM.ip || '',
-    };
+    if (!editingVmId || !editVM.name?.trim() || !addressReady(editVM)) return;
+    const address = withAddress(vms.find(vm => vm.id === editingVmId)?.details, editVM);
+    const details = address.details;
     const disk = Number(editVM.disk_gb) || 0;
     const notes = editVM.notes?.trim() ?? '';
     if (disk > 0) details.disk_gb = disk;
@@ -250,7 +331,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       name: editVM.name!,
       type: (editVM.type as VMType) || 'container',
       os: editVM.os || undefined,
-      ip: editVM.ip || undefined,
+      ip: address.ip,
       details,
       mac_address: editVM.mac_address || undefined,
       cpu_cores: editVM.cpu_cores,
@@ -286,7 +367,12 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <VMFormFields draft={newVM} setDraft={setNewVM} namePlaceholder="e.g. nginx" />
           <div className="flex gap-2 pt-1">
-            <Button size="sm" className="h-7 text-xs flex-1" onClick={handleAdd}>
+            <Button
+              size="sm"
+              className="h-7 text-xs flex-1"
+              onClick={handleAdd}
+              disabled={!addressReady(newVM)}
+            >
               Add{' '}
               {newVM.type === 'vm'
                 ? 'VM'
@@ -317,6 +403,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
 
       {vms.map(vm => {
         const Icon = VM_TYPE_ICONS[vm.type] || Box;
+        const modeLabel = addressModeLabel(addressModeOf(vm.details));
         const isEditing = editingVmId === vm.id;
 
         if (isEditing) {
@@ -327,7 +414,12 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
             >
               <VMFormFields draft={editVM} setDraft={setEditVM} />
               <div className="flex gap-2 pt-1">
-                <Button size="sm" className="h-7 text-xs flex-1" onClick={saveEdit}>
+                <Button
+                  size="sm"
+                  className="h-7 text-xs flex-1"
+                  onClick={saveEdit}
+                  disabled={!addressReady(editVM)}
+                >
                   <Check className="size-3 mr-1" /> Save
                 </Button>
                 <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={cancelEdit}>
@@ -357,10 +449,10 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
               </div>
               {vm.os && <p className="text-[10px] text-muted-foreground">{vm.os}</p>}
               <div className="flex items-center gap-2 mt-1">
-                {vm.ip && (
+                {(modeLabel ?? vm.ip) && (
                   <span className="flex items-center gap-0.5 text-[10px] text-primary font-mono">
                     <Wifi className="size-2.5" />
-                    {vm.ip}
+                    {modeLabel ?? vm.ip}
                   </span>
                 )}
                 {vm.cpu_cores && (

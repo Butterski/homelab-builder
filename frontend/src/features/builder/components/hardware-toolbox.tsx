@@ -866,7 +866,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   const addServiceToSelectedHost = (service: (typeof availableServices)[number]) => {
     const host = hardwareNodes.find(node => node.id === selectedNodeId);
     if (!host || !canNodeHostVMs(host.type)) {
-      toast.error('Select a compute node on the canvas before adding a service.');
+      toast.error('Select a compute node or a router on the canvas before adding a service.');
       return;
     }
     addVM(host.id, {
@@ -1100,7 +1100,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
               {activeTab === 'services' && (
                 <div className="space-y-2">
                   <p className="text-[10px] text-muted-foreground mb-2">
-                    Drag a service, or select a compute node and use its add button
+                    Drag a service onto a compute node or a router, or select one and use its add button
                   </p>
 
                   <div className="relative mb-3">
@@ -1223,8 +1223,8 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                                       <button
                                         type="button"
                                         className="flex size-7 items-center justify-center rounded hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                                        aria-label={`Add ${svc.name} to selected compute node`}
-                                        title="Add to selected compute node"
+                                        aria-label={`Add ${svc.name} to the selected host`}
+                                        title="Add to the selected compute node or router"
                                         onClick={() => addServiceToSelectedHost(svc)}
                                       >
                                         <Plus className="size-3.5 text-primary" />

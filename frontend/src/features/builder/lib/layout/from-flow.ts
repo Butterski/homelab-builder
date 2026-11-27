@@ -1,11 +1,12 @@
 import type { Edge, Node } from '@xyflow/react';
 import {
-  canNodeHostVMs,
   hasNetworkPorts,
+  isComputeNode,
   isNetworkNode,
   isPowerSource,
   nodeHasDynamicPorts,
 } from '../../../../lib/hardware-config';
+import { addressModeLabel, addressModeOf } from '../../../../lib/address-mode';
 import type { HardwareNode } from '../../../../types';
 import { RACK_WIDTH_PX, rackHeightPx } from '../../components/rack-node-constants';
 import { getNodePortCount } from '../port-count';
@@ -67,7 +68,11 @@ export function estimateNodeSize(node: HardwareNode): { width: number; height: n
   const width = byPorts > PORTS_WIDEN_FROM ? Math.max(base, byPorts) : base;
 
   const networked = isNetworkNode(node.type);
-  const compute = canNodeHostVMs(node.type);
+  // A router hosts services but is no compute host: no pool, load, virtual network or drop hint.
+  const compute = isComputeNode(node.type);
+  // The card names a mode that has no address (DHCP, None) where an address would stand.
+  const addressLabel =
+    networked && node.type !== 'router' ? addressModeLabel(addressModeOf(details)) : null;
   const hasBody =
     compute ||
     !networked ||
@@ -77,7 +82,8 @@ export function estimateNodeSize(node: HardwareNode): { width: number; height: n
     !!details.cpu ||
     !!details.ram ||
     !!details.storage ||
-    !!node.ip;
+    !!node.ip ||
+    !!addressLabel;
 
   let height = 58; // header: name, type pill, status light
   if (hasBody) {

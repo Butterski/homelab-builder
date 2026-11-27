@@ -24,8 +24,8 @@ func (ed *topologyEditor) addVM(op TopologyOp) (TopologyOp, error) {
 		return op, err
 	}
 	host := &ed.graph.Nodes[ed.nodeIndex(hostID)]
-	if !vmHostNodeTypes[host.Type] {
-		return op, fmt.Errorf("%q is a %s and cannot run VMs or services; use a server, mini PC, PC, NAS, SBC, VPS or IoT host", host.Name, host.Type)
+	if !guestHostNodeTypes[host.Type] {
+		return op, fmt.Errorf("%q is a %s and cannot run VMs or services; use a server, mini PC, PC, NAS, SBC, VPS, IoT host or router", host.Name, host.Type)
 	}
 	if len(host.VMs) >= maxVMsPerNode {
 		return op, fmt.Errorf("%q already runs %d VMs and services", host.Name, maxVMsPerNode)
@@ -247,12 +247,16 @@ func applyVMFields(vm *VMDTO, op TopologyOp) error {
 		static := strings.TrimSpace(*op.StaticIP)
 		if static == "" {
 			delete(vm.Details, "static_ip")
+			if addressModeOf(vm.Details) == addressModeStatic {
+				delete(vm.Details, "address_mode")
+			}
 			vm.IP = ""
 		} else {
 			if !isIPv4(static) {
 				return fmt.Errorf("static_ip %q is not an IPv4 address", static)
 			}
 			vm.Details["static_ip"] = static
+			vm.Details["address_mode"] = addressModeStatic
 			vm.IP = static
 		}
 	}

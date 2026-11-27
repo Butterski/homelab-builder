@@ -1,5 +1,7 @@
 package core
 
+import "github.com/Butterski/hlbipam/internal/models"
+
 type ZoneConfig struct {
 	BaseOffset int
 	Step       int
@@ -57,6 +59,16 @@ func GetZone(deviceType string, zones map[string]ZoneConfig) ZoneConfig {
 }
 
 const VMHostStartOffset = 100
+
+// DefaultZones lists the default allocation zone of every device type and
+// the default offset of the compute-host blocks.
+func DefaultZones() models.ZonesResponse {
+	zones := make(map[string]models.ZoneOverride, len(DefaultDeviceZones))
+	for kind, zone := range DefaultDeviceZones {
+		zones[kind] = models.ZoneOverride{BaseOffset: zone.BaseOffset, Step: zone.Step, CanHostVMs: zone.CanHostVMs}
+	}
+	return models.ZonesResponse{Zones: zones, HostStart: VMHostStartOffset}
+}
 
 func CalculateDynamicStep(vmHostCount int, capacity uint32, dhcpReserved uint32) int {
 	if vmHostCount <= 0 {

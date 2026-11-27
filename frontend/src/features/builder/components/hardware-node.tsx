@@ -37,10 +37,10 @@ import {
   isComputeNode,
   nodeHasDynamicPorts,
   isNetworkNode,
-  canNodeHostVMs,
   hasNetworkPorts,
   isPowerSource,
 } from '../../../lib/hardware-config';
+import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { useBuilderStore } from '../store/builder-store';
 import { getHostLoad } from '../lib/resource-usage';
 import { getNodePortCount } from '../lib/port-count';
@@ -266,6 +266,7 @@ const VM_TYPE_COLOR: Record<string, string> = {
 function VmChip({ vm }: { vm: VirtualMachine }) {
   const Icon = VM_TYPE_ICON[vm.type] ?? Box;
   const colorClass = VM_TYPE_COLOR[vm.type] ?? 'bg-gray-500/10 text-gray-400 border-gray-500/30';
+  const modeLabel = addressModeLabel(addressModeOf(vm.details));
 
   return (
     <div
@@ -281,8 +282,8 @@ function VmChip({ vm }: { vm: VirtualMachine }) {
         <div className="truncate font-semibold max-w-28" title={vm.name}>
           {vm.name}
         </div>
-        <div className={cn('text-[9px]', vm.ip ? 'opacity-90' : 'opacity-40 italic')}>
-          {vm.ip || 'no IP'}
+        <div className={cn('text-[9px]', vm.ip && !modeLabel ? 'opacity-90' : 'opacity-40 italic')}>
+          {modeLabel ?? (vm.ip || 'no IP')}
         </div>
       </div>
       <div
@@ -376,6 +377,11 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const lanGatewayIP = details.lan_gateway_ip || lanInterface?.ip;
   const lanSubnet = details.lan_subnet || lanInterface?.subnet;
   const isDualHomedGateway = !!(natEnabled || routingEnabled) && !!lanGatewayIP;
+  // A router has no address mode: its address is the gateway of its network.
+  const addressLabel =
+    isNetworkNode(nodeData.type) && nodeData.type !== 'router'
+      ? addressModeLabel(addressModeOf(details))
+      : null;
 
   // While a proposal is reviewed the node shows the state of the build as proposed.
   const validationIssues = useBuilderStore(
@@ -429,6 +435,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     return parts.join(' · ');
   };
 
+  // A router's services run on what the router has: only compute hosts carry a load.
   const {
     usedCpu,
     usedRamMb: usedRam,
@@ -439,7 +446,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     cpuWarning,
     ramWarning,
     storageWarning,
-  } = getHostLoad(nodeData.details, vms, components);
+  } = getHostLoad(nodeData.details, isCompute ? vms : [], components);
   const hasResourceWarning = cpuWarning || ramWarning || storageWarning;
 
   const cpuUsageRatio = totalCpu > 0 ? usedCpu / totalCpu : 0;
@@ -524,7 +531,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const dynamicMinWidth =
     (nodeHasDynamicPorts(nodeData.type) ? numPorts * 16 : 0) + (isSource ? powerOutputs * 16 : 0);
   const shouldShowBody =
-    canNodeHostVMs(nodeData.type) ||
+    isCompute ||
     nodeData.details?.model ||
     !isNetworkNode(nodeData.type) ||
     hasComponents ||
@@ -533,7 +540,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     nodeData.details?.ram ||
     nodeData.details?.storage ||
     nodeData.details?.notes ||
-    (isNetworkNode(nodeData.type) && !!nodeData.ip);
+    (isNetworkNode(nodeData.type) && (!!nodeData.ip || !!addressLabel));
 
   const hasSpecs = !!(
     nodeData.details?.cpu ||
@@ -742,10 +749,14 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                     <span
                       className={cn(
                         'node-telemetry-value font-mono',
-                        wanIP ? 'text-foreground' : 'italic opacity-45 text-muted-foreground',
+                        addressLabel
+                          ? 'text-muted-foreground'
+                          : wanIP
+                            ? 'text-foreground'
+                            : 'italic opacity-45 text-muted-foreground',
                       )}
                     >
-                      {wanIP || 'unassigned'}
+                      {addressLabel ?? (wanIP || 'unassigned')}
                     </span>
                   </div>
                 )}
@@ -923,7 +934,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
               </div>
             )}
 
-            {canNodeHostVMs(nodeData.type) && nodeData.onOpenVirtualNetwork && (
+            {isCompute && nodeData.onOpenVirtualNetwork && (
               <button
                 type="button"
                 className="nodrag nopan flex w-full items-center gap-2 rounded-md border border-border px-2 py-2 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary"
@@ -942,7 +953,10 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
             {hasVMs && (
               <div className="node-section space-y-1.5 pt-2 border-t border-border/70">
                 <p className="node-section-title">
-                  {vms.length} container{vms.length !== 1 ? 's' : ''}
+                  {vms.length}{' '}
+                  {nodeData.type === 'router'
+                    ? `service${vms.length !== 1 ? 's' : ''}`
+                    : `container${vms.length !== 1 ? 's' : ''}`}
                 </p>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
                   {vms.map(vm => (

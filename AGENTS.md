@@ -46,6 +46,8 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **Canvas (1.3)**: Polish arranges the canvas with a layout engine of its own (`features/builder/lib/layout`); an LLM proposal is reviewed on the live canvas, not on a copy
 - **Inventory**: the hardware a user owns belongs to the account, not to a build. An owned device dragged onto the canvas is that machine: it keeps its link to the item
 - **Proxmox import**: a read-only connection to Proxmox VE, or a pasted export, says what really runs on that hardware. What differs from a build becomes a proposal the owner reviews; nothing is imported by itself
+- **Address plan**: every networked device and guest has an address mode (Auto, Static, DHCP, None), and every network an owner plan (role ranges, host blocks, DHCP range, reservations). Nothing set means the same addresses as before. Owner only: LLMs can read it, never change it (see [Address Plan](#address-plan))
+- **Routers host services**: a `router` may carry guests, meant as packages on the router itself (WireGuard, adblock on OpenWrt). An auto guest answers on the router's address
 - **App pages**: every screen outside the canvas follows one design contract, `frontend/DESIGN.md` (see [App Pages](#app-pages))
 - **What's new (1.4)**: once per account per release, a dialog with the release notes and what an upgrade changed in the user's builds; "Show me" takes the user to the feature in their own project (see [What's New](#whats-new))
 - **Infrastructure**: Docker Compose (postgres + backend + hlbipam + frontend)
@@ -97,6 +99,7 @@ homelab-builder/
 ├── frontend/
 │   ├── src/
 │   │   ├── features/           # domain-sliced feature modules
+│   │   │   ├── address-plan/   # the Address plan panel: devices, networks, role ranges, DHCP range, reservations
 │   │   │   ├── admin/          # admin dashboard & management
 │   │   │   ├── assistant/      # in-app chat panel (SSE client, store, components)
 │   │   │   ├── auth/           # authentication (Google OAuth, profile)
@@ -173,7 +176,7 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 |---|---|
 | `context.go` | `currentUser` and `uuidParam`: the caller and a UUID path parameter; each writes its own 401 / 400 |
 | `auth.go` | Google OAuth login, dev login, get current user, update preferences |
-| `build_handler.go` | Build CRUD, rename, duplicate, share links, topology save, validate-network |
+| `build_handler.go` | Build CRUD, rename, duplicate, share links, topology save, validate-network, `GET /builds/:id/address-plan` (owner, session only) |
 | `hardware_handler.go` | Public hardware catalog, favorites, community submission + admin CRUD, bulk import, approve |
 | `hardware_blueprint_handler.go` | Hardware blueprints: own list, create, import/export, share code, submit for review; admin moderation |
 | `services.go` | Service catalog, own services and their submission to the community, admin create |
@@ -206,6 +209,8 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 | `topology_gaming.go` | Rules for `console` and `lan_table`, the Wi-Fi association rule, table defaults, the `set_plan` operation, DHCP demand per node |
 | `hardware_seed.go`, `default_service_seed.go`, `catalog_seed.go` | Startup seed of the hardware catalog (`hardware_seed.json`) and the service catalog; `SeedCatalog` runs both |
 | `legacy_power_cables.go` | Startup conversion of cables saved before power wiring: a non-power edge with a UPS, PDU or outlet at one end becomes a power cable (`ConvertLegacyPowerCables`); see [Power](#power) |
+| `address_plan.go` | Address modes, network plans: save validation (`validateAddressSettings`), the plan hlbIPAM gets per network, `IPService.AddressPlan` for the panel (computed on the stored build, writes nothing) |
+| `legacy_address_modes.go` | Startup conversion (`ConvertLegacyAddressModes`): `dhcp_locked: true` becomes `address_mode: "static"`, a guest with a `static_ip` and no mode becomes static; changed builds get a new revision |
 | `auth_service.go` | Google OAuth token verification, JWT issuance |
 | `hardware_service.go` | Hardware catalog queries + admin operations |
 | `recommendation_service.go` | Hardware tiers for a set of services (the assistant's `recommend_hardware` tool) |
@@ -259,6 +264,8 @@ hlbipam/
 The backend communicates with HLBIPAM via `IPAM_URL` (default: `http://hlbipam:8081`).
 
 A node may announce `dhcp_clients`: devices behind it that will ask for a lease (the seats of a `lan_table`, the Wi-Fi devices of an access point). The allocator adds them up per subnet, sizes the DHCP pool for the sum with a quarter of headroom (`DHCPHeadroom`), and returns the pool with each router result (`dhcp_start`, `dhcp_end`, `dhcp_size`, `dhcp_clients`). It warns when the demand does not fit the subnet or DHCP is off. With no demand the pool is the same as before 1.3.
+
+Since the address plan, a node and a guest carry a `mode` (`auto`, `static`, `dhcp`, `none`; empty is auto) and a router a `plan` (role ranges per type, `host_start`, `host_block`, a custom DHCP range, reservations). `static` uses `existing_ip`; `dhcp` takes no address and adds one lease to its network's demand; `none` takes no address but still carries traffic, so devices behind an unmanaged switch are still reached. A router node's own guests belong to its network: an auto guest shares the gateway address. Every reachable node comes back with `router_id`, and every router result with `capacity`, `assigned`, `host_start` and `host_block`. `GET /api/v1/zones` returns the default zones for the panel. No modes and no plan give exactly the addresses of before (`address_plan_test.go` pins it).
 
 ---
 
@@ -692,6 +699,7 @@ feature/
 | `inventory/` | What the user owns: the panel beside the canvas, the inventory page (a table grouped by where things are kept), the item form, the "Physical machine" block of a device |
 | `integrations/` | Proxmox: connecting, matching hosts to the inventory, comparing a project with what runs, importing the differences as a proposal |
 | `whats-new/` | The What's new dialog: release notes as data, what an upgrade changed in the user's builds, "Show me" into the user's own project |
+| `address-plan/` | The Address plan panel: every device and guest with its network, mode and address; networks with subnet, gateway, DHCP and use; role ranges, host blocks, DHCP range and reservations per network |
 
 ### Routing (App.tsx)
 
@@ -743,7 +751,7 @@ Each node type maps to a fixed IP offset block within a `/24` subnet:
 
 | Type | Base Octet | Block Size | VM-capable |
 |---|---|---|---|
-| router | 1 | 1 | No |
+| router | 1 | 1 | Packages only: an auto guest shares the router's address |
 | switch | 10 | 1 | No |
 | access_point | 20 | 1 | No |
 | console | 30 | 1 | No |
@@ -794,6 +802,25 @@ The server and the test helpers enable the `pgcrypto` extension for it. Postgres
 Nodes, guests and edges are read in a fixed order (`loadTopology`). `syncGraph` rewrites every row on a save, and without the order two saves of the same graph could hand the same addresses to different nodes.
 
 DHCP demand: a `lan_table` sends its seats and an access point its `wifi_clients` as `dhcp_clients`. hlbIPAM sizes the pool of the subnet for them and returns it; the backend stores it as `details.dhcp_pool` on the gateway. See [Gaming Builds](#gaming-builds).
+
+### Address Plan
+
+The owner decides how each device gets its address, and how each network hands them out. Defaults are today's behaviour, so a build nobody touched keeps its addresses.
+
+- **Address mode** (`details.address_mode` on a node or a guest): `auto` (absent: the role slot or host block), `static` (a node's `ip`, a guest's `details.static_ip`), `dhcp` (no fixed address, one lease more in the pool), `none` (no address, still passes traffic: an unmanaged switch, a bridged modem). A router has no mode; its address is its network's gateway. A `static_ip` without `address_mode: "static"` is not a request (pitfall 45).
+- **Network plan** (`details.address_plan[key]` on the gateway; key `lan` for a router's LAN or a NAT LAN, the port handle for a port network): `ranges` per infrastructure type (offsets, `end: 0` open), `host_start`, `host_block`, `dhcp_start`/`dhcp_end`, `reservations` `{ip, label}`. Limits in `address_plan.go`, the same checks in `features/address-plan/lib/plan-rules.ts`.
+- **Owner only.** The change-set engine refuses `address_mode`, `address_plan` and `dhcp_locked` in `details`. Its `static_ip` field still pins an address and sets static mode, as before.
+- **The panel** (`features/address-plan/`, "Addresses" in the canvas header, "Open address plan" in the command palette) reads `GET /builds/:id/address-plan` per revision and writes through `updateHardware` / `updateVM`, so autosave saves it like any edit. Writing is off during a review.
+- A catalog switch whose spec says `managed: false` is placed with mode `none`.
+
+Change these together:
+
+| Rule | Backend | hlbIPAM | Frontend |
+|---|---|---|---|
+| Address mode values and what static reads | `address_plan.go` (`normalizeAddressMode`, `storedAddressMode`), `virtual_network.go` (`requestedVMIP`) | `models.go` mode constants | `lib/address-mode.ts` |
+| Network plan shape and limits | `address_plan.go` (`validateAddressSettings`) | `allocator.go` | `features/address-plan/lib/plan-rules.ts` |
+| Which node types host guests | `topology_ports.go` (`guestHostNodeTypes`; `proxmoxHostNodeTypes` stays without router), `build_service.go` | router guests in `allocator.go` | `lib/hardware-config.ts` (`canHostVMs`) |
+| Router guests are packages, not containers | `config_service.go`, `export_service.go`, `gaming_service.go` | - | `setup-guide/lib/setup-plan.ts` (a step in the network section, no host section) |
 
 ---
 
@@ -893,6 +920,8 @@ hasPrefix(s, prefix string) bool
 | `internal/services/legacy_power_cables_test.go` | `services` | Cables stored before power wiring: refused before, power cables after, the build saves again; direction, sockets, dropped cables, loops; a second run changes nothing |
 | `internal/services/whats_new_service_test.go` | `services` | A new account starts at the running release; seen is recorded, never moves back, marks only the account's own notices; a notice whose build is gone offers nothing to open |
 | `hlbipam/internal/core/validator_test.go` | `core` | IPAM validator tests |
+| `hlbipam/internal/core/address_plan_test.go`, `internal/api/handlers_test.go` | `core`, `api` | No modes and no plan keep today's addresses; none keeps devices behind it reached; dhcp grows the pool; ranges, a full range and its fallback; host start and block; custom DHCP range; reservations and clashes; router guests in every mode; `router_id`; the zones endpoint |
+| `internal/services/address_plan_test.go`, `legacy_address_modes_test.go`, `internal/handlers/address_plan_handler_test.go` | `services`, `handlers` | What a save refuses; what hlbIPAM is sent; saving with modes and router guests; the panel's endpoint (owner only); the startup conversion of `dhcp_locked` and a guest's `static_ip`, run twice |
 | `frontend/src/features/builder/store/builder-store.test.ts` | - | The save path, both kinds of conflict, a reload that keeps what was measured, what the browser remembers, deleting devices and racks |
 | `frontend/src/features/builder/store/autosave.test.ts` | - | Fake timers: the wait, retries, no save when in sync, during a review or before the canvas is loaded |
 | `frontend/src/features/builder/store/builder-store.layout.test.ts` | - | Polish as one undo step; `measured` and rack contents kept; nothing moves during a review |
@@ -917,6 +946,8 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/features/inventory/**/*.test.ts(x)` | - | Items as nodes and components, what a canvas uses, state, spare memory for a host; placing; the panel; the inventory page and the item form |
 | `frontend/src/features/integrations/**/*.test.ts(x)` | - | What an import does unless told otherwise, and counts; the Proxmox dialog: connection, certificate trust, hosts, compare, import |
 | `frontend/src/features/whats-new/**/*.test.ts(x)` | - | Which releases an account is shown (never seen, older, equal, several); the dialog opens by itself only for something new, posts seen once, lists converted and removed cables with why, and Show opens the build; the account menu opens it |
+| `frontend/src/features/address-plan/**/*.test.ts(x)` | - | The panel on the real store: the plan loads with its issues, a mode change, a reservation, a range, reset, nothing writable during a review; the plan limits |
+| `frontend/src/features/builder/components/vm-manager.address-mode.test.tsx` | - | A guest's mode: static keeps its address, DHCP gives it up, auto removes the mode; a guest added without an address of its own |
 | `frontend/src/features/builder/store/builder-store.pending-focus.test.ts` | - | A pending focus survives opening another build, waits for it to be ready, keeps the ids that exist, finds devices by type and selects the first |
 | `frontend/src/features/builder/lib/planner/planner.test.ts`, `lib/connection-rules.test.ts` | - | Plan builders for the three kinds; canvas connection rules, power cables included |
 | `frontend/src/features/builder/lib/power-ports.test.ts`, `lib/port-config.test.ts` | - | Power handle counts, geometry and orientation; port count against cabled ports, address checks, the VLAN colour of a cable |
@@ -1227,6 +1258,10 @@ Take one value with a selector and several with `useShallow`; in a cable use `us
 ### 44. A release is announced in two places
 
 The version is in `frontend/package.json` and `backend/internal/version/version.go` (a test keeps them equal), and the notes of a release are an entry in `RELEASES` (`features/whats-new/lib/releases.ts`). Move the version without adding notes and the What's new dialog shows nothing for it; add notes without moving the version and nobody is shown them. A startup step that changes users' builds writes a `UserNotice` for each build it changed, so the owner is told what happened and why.
+
+### 45. Only `address_mode: "static"` pins an address
+
+A node's `ip` and a guest's `static_ip` are requests only when the mode is `static`. Before the address plan, `details.dhcp_locked` pinned a node and any non-empty `static_ip` pinned a guest; `ConvertLegacyAddressModes` rewrites stored builds at startup, and the code reads nothing else. Whatever writes a fixed address (the properties form, the guest form, the virtual network editor, the panel, the change-set engine's `static_ip`, the Proxmox import) sets the mode with it, and whatever clears it puts the mode back to auto. A `static_ip` written alone is ignored on the next save.
 
 ---
 
