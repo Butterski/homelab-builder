@@ -23,6 +23,59 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.5.0',
+    title: "What's new in 1.5",
+    lead: 'Addresses you decide, versions you can go back to, and configs for the router you have.',
+    entries: [
+      {
+        id: 'address-plan',
+        title: 'Address plan',
+        body: 'Every device and guest gets its address the way you choose: automatic, static, by DHCP, or none, for an unmanaged switch or a bridged modem. Each network takes ranges per device type, a DHCP range of your own and reservations. A project you leave alone keeps the addresses it had. Open it with Addresses in the canvas header.',
+        show: { kind: 'canvas', types: ['router'] },
+      },
+      {
+        id: 'router-services',
+        title: 'Services on the router',
+        body: 'A router can carry services such as WireGuard or an ad blocker on OpenWrt. They answer on the router\'s own address and are set up as steps of the network in the Setup Guide.',
+        show: { kind: 'canvas', types: ['router'] },
+      },
+      {
+        id: 'versions',
+        title: 'Version history',
+        body: 'A version of the project is kept every 15 minutes while you work, before a proposal is applied and before a restore, and you can save named versions of your own. Compare any two on the canvas, and restore one with History in the canvas header; Ctrl+Z takes a restore back.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'network-configs',
+        title: 'Configs for your router and DNS',
+        body: 'The Config Generator writes the address plan as files for OpenWrt, MikroTik, Pi-hole, AdGuard Home, OPNsense and pfSense, and as a hosts file, with the local domain of the project. The export bundle carries them under `network/`.',
+        show: { kind: 'route', to: '/generate' },
+      },
+      {
+        id: 'traffic',
+        title: 'Traffic between networks',
+        body: 'Traffic in the canvas header sets which network may reach which, and on what ports. The checks warn about a game server whose ports are closed, a network that cannot reach its DNS server, and a DMZ open to the whole LAN.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'assistant',
+        title: 'An assistant that asks',
+        body: 'The assistant asks you a question when it should not guess, reads a message you send while it works, and draws its proposal on the canvas while it writes it. Apply only the changes you want, or let small, safe proposals apply by themselves.',
+      },
+      {
+        id: 'icons',
+        title: 'Icons for your services',
+        body: 'Pick the icon of a guest from a searchable set of brand icons, from Jellyfin to Home Assistant.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'large-builds',
+        title: 'Large builds',
+        body: 'A project of a thousand devices opens and saves in a few seconds. Zoomed out, devices are drawn as plain cards with their names, and every page loads a quarter of the code it used to.',
+      },
+    ],
+  },
+  {
     version: '1.4.0',
     title: "What's new in 1.4",
     lead: 'Power, ports and the hardware you own are now part of a plan.',
