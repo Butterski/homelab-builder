@@ -4,7 +4,6 @@ import {
   ReactFlow,
   Controls,
   useReactFlow,
-  useUpdateNodeInternals,
   ViewportPortal,
   type NodeTypes,
   type Node as ReactFlowNode,
@@ -48,6 +47,8 @@ import {
   LayoutGrid,
   Sparkles,
   Network,
+  History,
+  ShieldCheck,
 } from 'lucide-react';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
@@ -102,11 +103,20 @@ import { SidePanelShell } from './side-panel-shell';
 import { useProposals } from '../hooks/use-proposals';
 import { AssistantActivityPill } from '../../assistant/components/activity-pill';
 import { AssistantPanel } from '../../assistant/components/assistant-panel';
-import { useAssistantStore } from '../../assistant/store/assistant-store';
+import { useAssistantStore, type ChatProposal } from '../../assistant/store/assistant-store';
+import type { DraftEvent } from '../../assistant/api/chat';
+import { saveCanvasForAssistant } from '../../assistant/lib/save-canvas';
 import { useAssistantSettings } from '../../settings/api/assistant-settings';
 import { randomUUID } from '../../../lib/uuid';
 import { AddressPlanPanel } from '../../address-plan/components/address-plan-panel';
 import { useAddressPlanPanel } from '../../address-plan/store/address-plan-panel';
+import { HistoryDialog } from '../../versions/components/history-dialog';
+import { VersionCompareBar } from '../../versions/components/version-compare-bar';
+import { VersionComparePanel } from '../../versions/components/version-compare-panel';
+import { useBatchedNodeInternals } from '../lib/node-internals';
+import { useHistoryPanel } from '../../versions/store/history-panel';
+import { TrafficPanel } from '../../traffic/components/traffic-panel';
+import { useTrafficPanel } from '../../traffic/store/traffic-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
   const x = inset;
@@ -403,6 +413,8 @@ const Flow = React.memo(function Flow() {
   const [readinessOpen, setReadinessOpen] = useState(false);
   const [gamePlanOpen, setGamePlanOpen] = useState(false);
   const openAddressPlan = useAddressPlanPanel(state => state.setOpen);
+  const openHistory = useHistoryPanel(state => state.setOpen);
+  const openTraffic = useTrafficPanel(state => state.setOpen);
 
   // Defensive cleanup: strip any scroll locks left behind by Radix dialogs or Joyride
   useEffect(() => {
@@ -505,6 +517,8 @@ const Flow = React.memo(function Flow() {
   const previewId = useBuilderStore(state => state.proposalPreview?.proposal.id);
   const applyPreviewNodeChanges = useBuilderStore(state => state.applyPreviewNodeChanges);
   const reviewingProposal = previewNodes !== undefined;
+  // Two versions compared: drawn like a review, with its own bar and list.
+  const comparingVersions = useBuilderStore(state => !!state.proposalPreview?.comparison);
   const canvasNodes = previewNodes ?? nodes;
   const canvasEdges = previewEdges ?? edges;
   const canvasHardware = previewHardware ?? hardwareNodes;
@@ -537,10 +551,47 @@ const Flow = React.memo(function Flow() {
   );
 
   // The card in the chat says at once what was done with its proposal.
-  const applyReviewed = useCallback(async () => {
-    const proposalId = useBuilderStore.getState().proposalPreview?.proposal.id;
-    if (proposalId && (await proposals.apply())) noteProposal(proposalId, 'applied');
-  }, [proposals, noteProposal]);
+  const applyReviewed = useCallback(
+    async (exclude?: number[]) => {
+      const proposalId = useBuilderStore.getState().proposalPreview?.proposal.id;
+      if (proposalId && (await proposals.apply(exclude))) noteProposal(proposalId, 'applied');
+    },
+    [proposals, noteProposal],
+  );
+  // What the assistant just suggested goes straight onto the canvas: applied,
+  // when the owner turned auto-apply on and the server agrees, or for review.
+  const { applyAutomatically, refreshSyncState, openReview } = proposals;
+  const onAssistantProposal = useCallback(
+    async (proposal: ChatProposal) => {
+      void refreshSyncState();
+      if (!proposal.auto_apply) {
+        void openReview(proposal.id);
+        return;
+      }
+      if (await applyAutomatically(proposal.id)) noteProposal(proposal.id, 'applied');
+    },
+    [refreshSyncState, openReview, applyAutomatically, noteProposal],
+  );
+  // The proposal the assistant is writing is drawn as it grows.
+  const onAssistantDraft = useCallback(
+    (draft: DraftEvent) => useBuilderStore.getState().showDraftPreview(draft),
+    [],
+  );
+  const onAssistantDraftEnd = useCallback(() => useBuilderStore.getState().endDraftPreview(), []);
+  // "Revise" on one change of a chat proposal asks the assistant in the chat.
+  const reviseProposal = useCallback(
+    (label: string, text: string) => {
+      setChangesShownFor(null);
+      void useAssistantStore.getState().send(`About “${label}” in your proposal: ${text}`, {
+        selection: [],
+        prepare: saveCanvasForAssistant,
+        onProposal: proposal => void onAssistantProposal(proposal),
+        onDraft: onAssistantDraft,
+        onDraftEnd: onAssistantDraftEnd,
+      });
+    },
+    [onAssistantProposal, onAssistantDraft, onAssistantDraftEnd],
+  );
   const rejectReviewed = useCallback(
     async (reason: string) => {
       const proposalId = useBuilderStore.getState().proposalPreview?.proposal.id;
@@ -852,7 +903,6 @@ const Flow = React.memo(function Flow() {
 
   // An import from an integration ends in a proposal: it is shown at once,
   // like one the assistant made in this session.
-  const { refreshSyncState, openReview } = proposals;
   const reviewImported = useCallback(
     (proposalId: string) => {
       void refreshSyncState();
@@ -963,7 +1013,7 @@ const Flow = React.memo(function Flow() {
     return () => window.clearTimeout(timer);
   }, [buildReady, cards, focusPending, id]);
 
-  const updateNodeInternals = useUpdateNodeInternals();
+  const updateNodeInternals = useBatchedNodeInternals();
 
   const prevPortsRef = useRef<Map<string, string>>(new Map());
   // Cards whose power handles changed since Effect 2 last ran.
@@ -1015,7 +1065,7 @@ const Flow = React.memo(function Flow() {
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
-          portNodeIds.forEach(nid => updateNodeInternals(nid));
+          updateNodeInternals(portNodeIds);
         });
       });
     });
@@ -1439,6 +1489,8 @@ const Flow = React.memo(function Flow() {
           onSelectNode={selectNode}
         />
         <AddressPlanPanel />
+        <HistoryDialog />
+        <TrafficPanel />
 
         <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           <ReactFlow
@@ -1620,6 +1672,28 @@ const Flow = React.memo(function Flow() {
                 <span className="builder-action-label ml-2">Addresses</span>
               </Button>
 
+              <Button
+                variant="outline"
+                onClick={() => openHistory(true)}
+                title="Open the version history"
+                size="sm"
+                className="builder-control-button h-10 px-3"
+              >
+                <History className="size-4" />
+                <span className="builder-action-label ml-2">History</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                onClick={() => openTraffic(true)}
+                title="Open the traffic matrix"
+                size="sm"
+                className="builder-control-button h-10 px-3"
+              >
+                <ShieldCheck className="size-4" />
+                <span className="builder-action-label ml-2">Traffic</span>
+              </Button>
+
               {showGamePlan && (
                 <Button
                   variant="outline"
@@ -1780,10 +1854,11 @@ const Flow = React.memo(function Flow() {
               onReview={() => void proposals.openReview(proposals.pending!.id)}
             />
           )}
-          {reviewingProposal && (
+          {comparingVersions && <VersionCompareBar onShowDetails={() => setSideTab('changes')} />}
+          {reviewingProposal && !comparingVersions && (
             <ProposalReviewBar
               busy={reviewBusy}
-              onApply={() => void applyReviewed()}
+              onApply={exclude => void applyReviewed(exclude)}
               onReject={reason => void rejectReviewed(reason)}
               onClose={proposals.closeReview}
               onShowChanges={() => setSideTab('changes')}
@@ -1800,7 +1875,7 @@ const Flow = React.memo(function Flow() {
                 {(
                   [
                     ['chat', 'Assistant'],
-                    ['changes', `Changes (${previewTotal ?? 0})`],
+                    ['changes', comparingVersions ? 'Compare' : `Changes (${previewTotal ?? 0})`],
                   ] as const
                 ).map(([tab, label]) => (
                   <button
@@ -1830,11 +1905,9 @@ const Flow = React.memo(function Flow() {
                   buildId={id!}
                   openingProposal={proposals.busy === 'open'}
                   onReview={proposalId => void proposals.openReview(proposalId)}
-                  onProposal={proposal => {
-                    // What the assistant just suggested goes straight onto the canvas.
-                    void proposals.refreshSyncState();
-                    void proposals.openReview(proposal.id);
-                  }}
+                  onProposal={proposal => void onAssistantProposal(proposal)}
+                  onDraft={onAssistantDraft}
+                  onDraftEnd={onAssistantDraftEnd}
                   reviewBusy={reviewBusy}
                   onApply={() => void applyReviewed()}
                   onReject={reason => void rejectReviewed(reason)}
@@ -1848,12 +1921,17 @@ const Flow = React.memo(function Flow() {
                 role={showAssistant ? 'tabpanel' : undefined}
                 className={showAssistant && sideTab !== 'changes' ? 'hidden' : 'min-h-0 flex-1'}
               >
-                <ProposalReviewPanel
-                  busy={reviewBusy}
-                  onApply={() => void applyReviewed()}
-                  onReject={reason => void rejectReviewed(reason)}
-                  onClose={proposals.closeReview}
-                />
+                {comparingVersions ? (
+                  <VersionComparePanel />
+                ) : (
+                  <ProposalReviewPanel
+                    busy={reviewBusy}
+                    onApply={exclude => void applyReviewed(exclude)}
+                    onReject={reason => void rejectReviewed(reason)}
+                    onClose={proposals.closeReview}
+                    onRevise={showAssistant ? reviseProposal : undefined}
+                  />
+                )}
               </div>
             )}
           </SidePanelShell>

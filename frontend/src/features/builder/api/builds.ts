@@ -9,6 +9,7 @@ import type {
   VirtualMachine,
 } from '../../../types';
 import type { ValidationReport } from './proposals';
+import type { TrafficRule } from '../../traffic/api/traffic';
 
 let topologyQueue: Promise<void> = Promise.resolve();
 
@@ -33,6 +34,10 @@ export type BuildSettings = {
   setupDone?: string[];
   /** Reusable tags for this project; assigned tag IDs live in node details. */
   tags?: BuilderTag[];
+  /** DNS domain of the network files ("home.arpa" when unset). */
+  local_domain?: string;
+  /** Which networks may reach which; absent until the owner sets a rule. */
+  traffic?: { rules: TrafficRule[] };
   [key: string]: unknown;
 };
 
@@ -142,12 +147,23 @@ export type GameComposeFile = {
   services: number;
 };
 
+/** DNS records, DHCP reservations and firewall rules for one router or DNS server. */
+export type NetworkConfigFile = {
+  target: 'hosts' | 'openwrt' | 'mikrotik' | 'pihole' | 'adguard' | 'opnsense' | 'pfsense';
+  title: string;
+  /** Where the file sits in the export bundle, e.g. "network/mikrotik.rsc". */
+  path: string;
+  content: string;
+};
+
 export type ConfigBundle = {
   docker_compose: string;
   env: string;
   ansible_inventory: string;
   nginx: string;
   game_compose?: GameComposeFile[];
+  /** Empty when the address plan could not be calculated. */
+  network?: NetworkConfigFile[];
 };
 
 export type TopologyUpdateResponse = {

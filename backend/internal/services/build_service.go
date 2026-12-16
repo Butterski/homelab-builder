@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -29,6 +30,9 @@ func NewBuildService(db *gorm.DB) *BuildService {
 }
 
 func (s *BuildService) Create(userID uuid.UUID, input SyncGraphInput) (*models.Build, error) {
+	if err := validateBuildSettings(input.Settings); err != nil {
+		return nil, err
+	}
 	settingsJSON, _ := json.Marshal(input.Settings)
 
 	build := &models.Build{
@@ -113,6 +117,13 @@ func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input Sy
 	if input.Revision != build.Revision {
 		return fmt.Errorf("%w: expected %d, received %d", ErrBuildRevisionConflict, build.Revision, input.Revision)
 	}
+	if err := validateBuildSettings(input.Settings); err != nil {
+		return err
+	}
+	// The build as it was before this save, at most every few minutes.
+	if err := s.maybeCheckpointTx(tx, build.ID); err != nil {
+		return err
+	}
 
 	settingsJSON, _ := json.Marshal(input.Settings)
 	build.Name = input.Name
@@ -190,7 +201,14 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 		}
 	}
 
-	// 2. Insert Nodes
+	// Rows are written in a few statements instead of one per row. Each row
+	// gets its own creation time, one microsecond apart in input order: the
+	// topology is read back in that order (loadTopology), and the addresses
+	// depend on it.
+	clock := newRowClock()
+	nodes := make([]models.Node, 0, len(input.Nodes))
+	var guests []models.VirtualMachine
+	var components []models.NodeComponent
 	for _, n := range input.Nodes {
 		uid := idMap[n.ID]
 		if n.Details == nil {
@@ -215,26 +233,23 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 			IP:         n.IP,
 			MacAddress: n.MacAddress,
 			Details:    detailsJSON,
+			CreatedAt:  clock.next(),
 		}
+		node.UpdatedAt = node.CreatedAt
 		if n.ParentID != nil && *n.ParentID != "" {
 			if parentID, ok := idMap[*n.ParentID]; ok {
 				node.ParentID = &parentID
 			}
 		}
+		nodes = append(nodes, node)
 
-		if err := tx.Create(&node).Error; err != nil {
-			return err
-		}
-
-		// 2.1 VMs
 		for _, vm := range n.VMs {
 			vmUID := uuid.New()
 			if parsed, err := uuid.Parse(vm.ID); err == nil {
 				vmUID = parsed
 			}
 			vmDetails, _ := json.Marshal(vm.Details)
-
-			vModel := models.VirtualMachine{
+			guest := models.VirtualMachine{
 				ID:         vmUID,
 				NodeID:     uid,
 				Name:       vm.Name,
@@ -246,74 +261,118 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 				RAMMB:      vm.RAMMB,
 				Status:     vm.Status,
 				Details:    vmDetails,
+				CreatedAt:  clock.next(),
 			}
-			if err := tx.Create(&vModel).Error; err != nil {
-				return err
-			}
+			guest.UpdatedAt = guest.CreatedAt
+			guests = append(guests, guest)
 		}
 
-		// 2.2 Internal Components
 		for _, comp := range n.InternalComponents {
 			compUID := uuid.New()
 			if parsed, err := uuid.Parse(comp.ID); err == nil {
 				compUID = parsed
 			}
 			compDetailsJSON, _ := json.Marshal(comp.Details)
-			cModel := models.NodeComponent{
+			component := models.NodeComponent{
 				ID:        compUID,
 				NodeID:    uid,
 				Type:      comp.Type,
 				Name:      comp.Name,
 				PowerDraw: comp.PowerDraw,
 				Details:   compDetailsJSON,
+				CreatedAt: clock.next(),
 			}
-			if err := tx.Create(&cModel).Error; err != nil {
-				return err
-			}
+			component.UpdatedAt = component.CreatedAt
+			components = append(components, component)
 		}
 	}
 
-	// 3. Insert Edges
+	edges := make([]models.Edge, 0, len(input.Edges))
 	for _, le := range input.Edges {
 		sourceUUID, ok1 := idMap[le.Source]
 		targetUUID, ok2 := idMap[le.Target]
-
-		if ok1 && ok2 {
-			edge := models.Edge{
-				BuildID:          buildID,
-				SourceNodeID:     sourceUUID,
-				SourceHandle:     le.SourceHandle,
-				TargetNodeID:     targetUUID,
-				TargetHandle:     le.TargetHandle,
-				Type:             defaultString(le.Type, "ethernet"),
-				Speed:            le.Speed,
-				Subnet:           le.Subnet,
-				WirelessStandard: le.WirelessStandard,
-				Direction:        defaultString(le.Direction, "auto"),
-			}
-			if err := tx.Create(&edge).Error; err != nil {
-				return err
-			}
+		if !ok1 || !ok2 {
+			continue
 		}
+		edge := models.Edge{
+			ID:               uuid.New(),
+			BuildID:          buildID,
+			SourceNodeID:     sourceUUID,
+			SourceHandle:     le.SourceHandle,
+			TargetNodeID:     targetUUID,
+			TargetHandle:     le.TargetHandle,
+			Type:             defaultString(le.Type, "ethernet"),
+			Speed:            le.Speed,
+			Subnet:           le.Subnet,
+			WirelessStandard: le.WirelessStandard,
+			Direction:        defaultString(le.Direction, "auto"),
+			CreatedAt:        clock.next(),
+		}
+		edges = append(edges, edge)
 	}
 
-	// 4. Insert Service Instances
+	var instances []models.ServiceInstance
 	for _, ls := range input.Services {
 		catalogID, err := uuid.Parse(ls.ID)
-		if err == nil {
-			svc := models.ServiceInstance{
-				BuildID:          buildID,
-				CatalogServiceID: catalogID,
-				Name:             ls.Name,
-				Status:           "stopped",
-			}
-			if err := tx.Create(&svc).Error; err != nil {
-				return err
-			}
+		if err != nil {
+			continue
 		}
+		instances = append(instances, models.ServiceInstance{
+			BuildID:          buildID,
+			CatalogServiceID: catalogID,
+			Name:             ls.Name,
+			Status:           "stopped",
+		})
 	}
 
+	// Rack children point at their rack in the same statement, which Postgres
+	// checks once the statement ends; the node batch is large enough for any
+	// build the canvas can hold.
+	insert := tx.Omit(clause.Associations)
+	if len(nodes) > 0 {
+		if err := insert.CreateInBatches(nodes, nodeInsertBatch).Error; err != nil {
+			return err
+		}
+	}
+	if len(guests) > 0 {
+		if err := insert.CreateInBatches(guests, rowInsertBatch).Error; err != nil {
+			return err
+		}
+	}
+	if len(components) > 0 {
+		if err := insert.CreateInBatches(components, rowInsertBatch).Error; err != nil {
+			return err
+		}
+	}
+	if len(edges) > 0 {
+		if err := insert.CreateInBatches(edges, rowInsertBatch).Error; err != nil {
+			return err
+		}
+	}
+	if len(instances) > 0 {
+		if err := insert.CreateInBatches(instances, rowInsertBatch).Error; err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+const (
+	// nodeInsertBatch keeps every node of a build in one INSERT (about 13
+	// parameters a row, under Postgres' 65535).
+	nodeInsertBatch = 4000
+	rowInsertBatch  = 2000
+)
+
+// rowClock hands out strictly increasing creation times, a microsecond
+// apart: the resolution Postgres keeps.
+type rowClock struct{ at time.Time }
+
+func newRowClock() *rowClock { return &rowClock{at: time.Now().Truncate(time.Microsecond)} }
+
+func (c *rowClock) next() time.Time {
+	c.at = c.at.Add(time.Microsecond)
+	return c.at
 }
 
 // deleteGraph removes every topology row of a build, children first, so it

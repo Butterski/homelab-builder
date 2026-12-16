@@ -117,6 +117,10 @@ type ApplyOptions struct {
 	UserID  uuid.UUID
 	// AllowLoops mirrors the builder's "ignore network loops" preference.
 	AllowLoops bool
+	// Draft skips the checks of the whole result (virtual networks, cable
+	// ends), for a proposal that is still being written. Every operation is
+	// still applied and checked as usual.
+	Draft bool
 }
 
 // AppliedTopology is the outcome of ApplyTopologyOps.
@@ -220,6 +224,9 @@ func ApplyTopologyOps(base SyncGraphInput, ops []TopologyOp, opts ApplyOptions) 
 	// been rearranged, and a spot that was free then can be taken now.
 	placeNodes(editor.graph.Nodes, editor.graph.Edges, editor.pending)
 
+	if opts.Draft {
+		return &AppliedTopology{Input: editor.graph, Resolved: resolved, Refs: editor.refs}, nil
+	}
 	if err := validateVirtualNetworks(editor.graph.Nodes); err != nil {
 		return nil, &OpError{Index: -1, Message: err.Error()}
 	}

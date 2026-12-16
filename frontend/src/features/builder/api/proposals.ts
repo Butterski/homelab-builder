@@ -108,6 +108,25 @@ export type ProposalSummary = {
   resolved_at?: string;
 };
 
+/** One operation of a proposal, as the review lists it to be ticked off. */
+export type ProposalOp = {
+  index: number;
+  op: string;
+  /** Plain text built from names the model wrote: "Add nas \"Backup NAS\"". */
+  label: string;
+  /** null when the server has none to list (a Go nil slice). */
+  node_ids: string[] | null;
+  /** Operations this one needs: it refers to what they create, or reconnects what they cut. */
+  depends_on: number[] | null;
+};
+
+/** What applying a proposal without some of its operations would do. */
+export type SubsetPreview = {
+  excluded: number[];
+  diff: ProposalDiff;
+  preview: { build: Build; validation?: ValidationReport };
+};
+
 /** A full proposal: what would change and the build as it would look. */
 export type Proposal = {
   id: string;
@@ -121,6 +140,10 @@ export type Proposal = {
   applied_revision?: number;
   diff: ProposalDiff;
   preview?: { build: Build; validation?: ValidationReport };
+  /** Its operations, when it was read on its own. */
+  op_list?: ProposalOp[];
+  /** Operations that were left out when it was applied. */
+  excluded_ops?: number[];
   created_at: string;
   resolved_at?: string;
 };
@@ -136,11 +159,44 @@ export const proposalApi = {
   syncState: (buildId: string) => api.get<SyncState>(`/api/builds/${buildId}/sync-state`),
   get: (buildId: string, proposalId: string) =>
     api.get<Proposal>(`/api/builds/${buildId}/proposals/${proposalId}`),
-  apply: (buildId: string, proposalId: string) =>
-    api.post<TopologyUpdateResponse>(`/api/builds/${buildId}/proposals/${proposalId}/apply`, {}),
+  /**
+   * `exclude` leaves those operations out (and what depends on them, which the
+   * caller has already added); `auto` applies a chat proposal without review,
+   * which the server allows only when the owner turned it on for the build.
+   */
+  apply: (buildId: string, proposalId: string, body?: { exclude?: number[]; auto?: boolean }) =>
+    api.post<TopologyUpdateResponse>(`/api/builds/${buildId}/proposals/${proposalId}/apply`, body ?? {}),
+  previewSubset: (buildId: string, proposalId: string, exclude: number[]) =>
+    api.post<SubsetPreview>(`/api/builds/${buildId}/proposals/${proposalId}/preview`, { exclude }),
   reject: (buildId: string, proposalId: string, reason: string) =>
     api.post<ProposalSummary>(`/api/builds/${buildId}/proposals/${proposalId}/reject`, { reason }),
 };
+
+/**
+ * The operations left out when `exclude` is: those, and every operation that
+ * depends on one of them, however indirectly. Sorted, each once. The server
+ * computes the same (proposal_ops.go: DependencyClosure).
+ */
+export function dependencyClosure(list: ProposalOp[], exclude: number[]): number[] {
+  const dependants = new Map<number, number[]>();
+  for (const op of list) {
+    for (const needed of op.depends_on ?? []) {
+      const known = dependants.get(needed);
+      if (known) known.push(op.index);
+      else dependants.set(needed, [op.index]);
+    }
+  }
+  const out = new Set(exclude);
+  const queue = [...exclude];
+  while (queue.length > 0) {
+    for (const next of dependants.get(queue.pop()!) ?? []) {
+      if (out.has(next)) continue;
+      out.add(next);
+      queue.push(next);
+    }
+  }
+  return [...out].sort((a, b) => a - b);
+}
 
 const SYNC_STATE_INTERVAL_MS = 4000;
 

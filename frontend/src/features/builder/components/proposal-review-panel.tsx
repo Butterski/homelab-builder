@@ -1,21 +1,35 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { formatDistanceToNow } from 'date-fns';
-import { AlertTriangle, Check, CircleAlert, Loader2, Minus, Pencil, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, CircleAlert, Loader2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
 import { Textarea } from '../../../components/ui/textarea';
-import { cn } from '../../../lib/utils';
+import { TickBox } from '../../../components/ui/tick-box';
+import { cn, errorMessage } from '../../../lib/utils';
 import { useBuilderStore } from '../store/builder-store';
-import type { ConnectionDiff, FieldChange, Proposal, ProposalStatus } from '../api/proposals';
-import { buildKindInfo } from '../../gaming/lib/kind';
-import type { BuildKind, PowerCircuit } from '../../../types';
+import {
+  dependencyClosure,
+  proposalApi,
+  type Proposal,
+  type ProposalDiff,
+  type ProposalOp,
+  type ProposalStatus,
+} from '../api/proposals';
+import { DiffGroups } from './diff-groups';
 
 type ProposalReviewPanelProps = {
   /** Which action is running, if any; disables the buttons. */
   busy: 'apply' | 'reject' | null;
-  onApply: () => void;
+  /** Applies the proposal without the operations in `exclude`. */
+  onApply: (exclude?: number[]) => void;
   onReject: (reason: string) => void;
   onClose: () => void;
+  /** Asks the assistant to change one operation of its proposal. */
+  onRevise?: (label: string, text: string) => void;
 };
+
+/** How long the ticks rest before the build without the unticked operations is worked out. */
+const SUBSET_DELAY_MS = 300;
 
 const STATUS_TEXT: Record<Exclude<ProposalStatus, 'pending'>, string> = {
   applied: 'This proposal was already applied.',
@@ -32,161 +46,157 @@ function sourceText(proposal: Proposal): string {
   return proposal.source_label ? `${proposal.source_label} · MCP` : 'MCP client';
 }
 
-const PLAN_LABELS: Record<string, string> = {
-  kind: 'Planned as',
-  'uplink.down_mbps': 'Download (Mbps)',
-  'uplink.up_mbps': 'Upload (Mbps)',
-  'uplink.cgnat': 'Carrier-grade NAT',
-  'uplink.public_host': 'Address friends connect to',
-  'power.mains_voltage': 'Mains voltage',
-  'power.circuits': 'Power circuits',
-  'event.date': 'Date',
-  'event.hours': 'Length (hours)',
-};
+const NO_EXCLUDED: number[] = [];
 
-/** Details that say which physical machine a device is. */
-const ASSET_LABELS: Record<string, string> = {
-  'details.inventory_label': 'Machine from your inventory',
-  'details.inventory_item_id': 'Inventory item',
-  'details.proxmox_node': 'Proxmox host',
-  disk_gb: 'Disk',
-  notes: 'Notes',
-};
-
-function fieldLabel(field: string): string {
-  return (
-    PLAN_LABELS[field] ??
-    ASSET_LABELS[field] ??
-    field.replace(/^details\./, '').replace(/_/g, ' ')
-  );
-}
-
-/**
- * What a row lists of a change. The id of an inventory item says nothing to a
- * reader; its name stands beside it and is what is shown.
- */
-function shownChanges(changes: FieldChange[] | undefined): FieldChange[] {
-  if (!changes?.some(change => change.field === 'details.inventory_label')) return changes ?? [];
-  return changes.filter(change => change.field !== 'details.inventory_item_id');
-}
-
-/** Says a plan value the way the Game plan dialog shows it. */
-function planValue(change: FieldChange, value: unknown): unknown {
-  if (change.field === 'kind') return buildKindInfo(value as BuildKind).label;
-  if (change.field === 'power.circuits' && Array.isArray(value)) {
-    const circuits = value as PowerCircuit[];
-    if (circuits.length === 0) return '';
-    return circuits
-      .map(circuit => `${circuit.label || circuit.id} ${circuit.breaker_amps} A`)
-      .join(', ');
-  }
-  return value;
-}
-
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return 'none';
-  if (typeof value === 'boolean') return value ? 'on' : 'off';
-  if (typeof value === 'object') {
-    const position = value as { x?: number; y?: number };
-    if (typeof position.x === 'number' && typeof position.y === 'number') {
-      return `${Math.round(position.x)}, ${Math.round(position.y)}`;
-    }
-    return JSON.stringify(value);
-  }
-  return String(value);
-}
-
-function connectionText(link: ConnectionDiff): string {
-  const port = link.source_handle && link.source_handle !== 'target-0' ? ` ${link.source_handle}` : '';
-  return `${link.source_name}${port} → ${link.target_name}`;
-}
-
-type Kind = 'added' | 'changed' | 'removed';
-
-const KIND_STYLE: Record<Kind, { icon: typeof Plus; className: string }> = {
-  added: { icon: Plus, className: 'text-green-500' },
-  changed: { icon: Pencil, className: 'text-amber-500' },
-  removed: { icon: Minus, className: 'text-red-500' },
-};
-
-function Row({
-  kind,
-  title,
-  detail,
-  changes,
-  onFocus,
+function OpRow({
+  op,
+  checked,
+  needs,
+  disabled,
+  onToggle,
+  onRevise,
 }: {
-  kind: Kind;
-  title: string;
-  detail?: string;
-  changes?: FieldChange[];
-  onFocus?: () => void;
+  op: ProposalOp;
+  checked: boolean;
+  /** The left-out operation this one cannot do without. */
+  needs?: string;
+  disabled: boolean;
+  onToggle: (on: boolean) => void;
+  onRevise?: (text: string) => void;
 }) {
-  const { icon: Icon, className } = KIND_STYLE[kind];
-  const body = (
-    <>
-      <Icon className={cn('mt-0.5 size-3.5 shrink-0', className)} aria-hidden="true" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{title}</span>
-        {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
-        {shownChanges(changes).map(change => (
-          <span key={change.field} className="block text-xs text-muted-foreground">
-            <span className="text-foreground/80">{fieldLabel(change.field)}:</span>{' '}
-            <span className="line-through opacity-70">{formatValue(change.before)}</span>
-            {' → '}
-            <span className="text-foreground">{formatValue(change.after)}</span>
-          </span>
-        ))}
-      </span>
-    </>
-  );
-  if (!onFocus) {
-    return <li className="flex items-start gap-2 rounded-md px-2 py-1.5">{body}</li>;
-  }
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onFocus}
-        title="Show on the preview"
-        className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:cursor-pointer hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        {body}
-      </button>
-    </li>
-  );
-}
+  const [revising, setRevising] = useState(false);
+  const [text, setText] = useState('');
 
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
-  if (count === 0) return null;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!onRevise || !text.trim()) return;
+    onRevise(text.trim());
+    setText('');
+    setRevising(false);
+  };
+
   return (
-    <section>
-      <h4 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {title} <span className="font-normal">({count})</span>
-      </h4>
-      <ul className="space-y-0.5">{children}</ul>
-    </section>
+    <li className="rounded-md px-2 py-1.5" data-testid="proposal-op">
+      <div className="flex items-start gap-2">
+        <label className="flex min-w-0 flex-1 items-start gap-2 text-sm">
+          <TickBox
+            className="mt-0.5"
+            checked={checked}
+            disabled={disabled || needs !== undefined}
+            onChange={event => onToggle(event.target.checked)}
+          />
+          <span className="min-w-0">
+            <span className="block break-words">{op.label}</span>
+            {needs !== undefined && (
+              <span className="block text-xs text-muted-foreground">needs “{needs}”</span>
+            )}
+          </span>
+        </label>
+        {onRevise && !revising && (
+          <button
+            type="button"
+            onClick={() => setRevising(true)}
+            className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            Revise
+          </button>
+        )}
+      </div>
+      {revising && (
+        <form className="mt-1.5 flex items-center gap-1.5 pl-6" onSubmit={submit}>
+          <Input
+            autoFocus
+            value={text}
+            onChange={event => setText(event.target.value)}
+            maxLength={500}
+            placeholder="What should be different?"
+            aria-label={`What to change about ${op.label}`}
+            className="h-8 text-xs"
+          />
+          <Button type="submit" size="sm" disabled={!text.trim()}>
+            Send
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setRevising(false)}>
+            Cancel
+          </Button>
+        </form>
+      )}
+    </li>
   );
 }
 
 /**
  * Side panel listing what a proposal changes. The owner applies or rejects it
  * here; this is the only place an LLM's suggestion becomes part of the build.
+ * Operations of a proposal can be left out; the preview and the list then show
+ * the build without them.
  */
-export function ProposalReviewPanel({ busy, onApply, onReject, onClose }: ProposalReviewPanelProps) {
+export function ProposalReviewPanel({ busy, onApply, onReject, onClose, onRevise }: ProposalReviewPanelProps) {
   const preview = useBuilderStore(s => s.proposalPreview);
-  const focusProposalNodes = useBuilderStore(s => s.focusProposalNodes);
+  const setProposalSubset = useBuilderStore(s => s.setProposalSubset);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
+  // What the server worked out for the operations left out: the list below shows it.
+  const [subset, setSubset] = useState<{ proposal: Proposal; key: string; diff: ProposalDiff } | null>(null);
+  const [subsetError, setSubsetError] = useState<{ proposal: Proposal; key: string; message: string } | null>(null);
+
+  const reviewed = preview?.proposal;
+  const excluded = preview?.excluded ?? NO_EXCLUDED;
+  const excludedKey = excluded.join(',');
+
+  // The build without the unticked operations, once the ticks have rested.
+  useEffect(() => {
+    if (!reviewed || excludedKey === '') return;
+    const leftOut = excludedKey.split(',').map(Number);
+    let current = true;
+    const timer = setTimeout(() => {
+      proposalApi.previewSubset(reviewed.build_id, reviewed.id, leftOut).then(
+        result => {
+          if (!current) return;
+          setProposalSubset(reviewed, result, leftOut);
+          setSubset({ proposal: reviewed, key: excludedKey, diff: result.diff });
+        },
+        error => {
+          if (!current) return;
+          setSubsetError({
+            proposal: reviewed,
+            key: excludedKey,
+            message: errorMessage(error, 'Could not work out the build without these changes.'),
+          });
+        },
+      );
+    }, SUBSET_DELAY_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [reviewed, excludedKey, setProposalSubset]);
 
   if (!preview) return null;
-  const { proposal, validationIssues } = preview;
-  const diff = proposal.diff;
-  const planChanges = diff.plan ?? [];
-  const pending = proposal.status === 'pending';
+  const { proposal, validationIssues, draft } = preview;
+  const shownSubset = excludedKey !== '' && subset?.proposal === proposal && subset.key === excludedKey;
+  const diff = shownSubset ? subset.diff : proposal.diff;
+  const failure =
+    excludedKey !== '' && subsetError?.proposal === proposal && subsetError.key === excludedKey
+      ? subsetError.message
+      : null;
+  const pending = proposal.status === 'pending' && !draft;
+  const ops = proposal.op_list ?? [];
+  const excludedSet = new Set(excluded);
+  const byIndex = new Map(ops.map(op => [op.index, op]));
+  // An operation left out because one it needs was left out cannot be ticked on its own.
+  const neededBy = (op: ProposalOp | undefined) => op?.depends_on?.find(index => excludedSet.has(index));
+  const toggleOp = (op: ProposalOp, on: boolean) => {
+    // Ticking one again keeps out only what the owner unticked by hand.
+    const chosen = on
+      ? excluded.filter(index => index !== op.index && neededBy(byIndex.get(index)) === undefined)
+      : [...excluded, op.index];
+    setProposalSubset(proposal, null, dependencyClosure(ops, chosen));
+  };
+  const applyLabel =
+    excluded.length > 0 ? `Apply ${ops.length - excluded.length} of ${ops.length} changes` : 'Apply changes';
   const errors = validationIssues.filter(issue => issue.type === 'error');
   const warnings = validationIssues.filter(issue => issue.type === 'warning');
-  const focus = (...ids: string[]) => () => focusProposalNodes(ids);
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label="Proposed changes">
@@ -194,8 +204,9 @@ export function ProposalReviewPanel({ busy, onApply, onReject, onClose }: Propos
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">Proposed changes</h3>
           <p className="truncate text-xs text-muted-foreground">
-            {sourceText(proposal)} ·{' '}
-            {formatDistanceToNow(new Date(proposal.created_at), { addSuffix: true })}
+            {draft
+              ? 'In-app assistant'
+              : `${sourceText(proposal)} · ${formatDistanceToNow(new Date(proposal.created_at), { addSuffix: true })}`}
           </p>
         </div>
         <Button
@@ -213,7 +224,47 @@ export function ProposalReviewPanel({ busy, onApply, onReject, onClose }: Propos
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-3">
         {proposal.summary && <p className="px-2 text-sm leading-relaxed">{proposal.summary}</p>}
 
-        {!pending && (
+        {draft && (
+          <div className="mx-2 space-y-1 rounded-md border border-dashed px-3 py-2 text-xs" role="status">
+            <p className="flex items-center gap-1.5">
+              <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              The assistant is writing this proposal — {draft.operations}{' '}
+              {draft.operations === 1 ? 'change' : 'changes'} so far
+            </p>
+            {draft.error && <p className="text-destructive">{draft.error}</p>}
+          </div>
+        )}
+
+        {pending && ops.length >= 2 && (
+          <section aria-label="Changes the assistant made">
+            <h4 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {proposal.source === 'chat' ? 'Changes the assistant made' : 'Changes in this proposal'}{' '}
+              <span className="font-normal">({ops.length})</span>
+            </h4>
+            <ul className="space-y-0.5">
+              {ops.map(op => (
+                <OpRow
+                  key={op.index}
+                  op={op}
+                  checked={!excludedSet.has(op.index)}
+                  needs={byIndex.get(neededBy(op) ?? -1)?.label}
+                  disabled={busy !== null}
+                  onToggle={on => toggleOp(op, on)}
+                  onRevise={
+                    onRevise && proposal.source === 'chat' ? text => onRevise(op.label, text) : undefined
+                  }
+                />
+              ))}
+            </ul>
+            {failure && (
+              <p className="mx-2 mt-1 text-xs text-destructive" role="alert">
+                {failure}
+              </p>
+            )}
+          </section>
+        )}
+
+        {!pending && !draft && (
           <div className="mx-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden="true" />
             <span>
@@ -245,162 +296,7 @@ export function ProposalReviewPanel({ busy, onApply, onReject, onClose }: Propos
           </section>
         )}
 
-        {diff.build_name && (
-          <Group title="Project" count={1}>
-            <Row kind="changed" title="Rename project" changes={[diff.build_name]} />
-          </Group>
-        )}
-
-        <Group title="Game plan" count={planChanges.length}>
-          <Row
-            kind="changed"
-            title="Plan settings"
-            changes={planChanges.map(change => ({
-              field: change.field,
-              before: planValue(change, change.before),
-              after: planValue(change, change.after),
-            }))}
-          />
-        </Group>
-
-        <Group
-          title="Devices"
-          count={diff.nodes.added.length + diff.nodes.changed.length + diff.nodes.removed.length}
-        >
-          {diff.nodes.added.map(node => (
-            <Row
-              key={node.id}
-              kind="added"
-              title={node.name}
-              detail={[node.type.replace(/_/g, ' '), node.ip].filter(Boolean).join(' · ')}
-              onFocus={focus(node.id)}
-            />
-          ))}
-          {diff.nodes.changed.map(node => (
-            <Row
-              key={node.id}
-              kind="changed"
-              title={node.name}
-              changes={node.changes}
-              onFocus={focus(node.id)}
-            />
-          ))}
-          {diff.nodes.removed.map(node => (
-            <Row
-              key={node.id}
-              kind="removed"
-              title={node.name}
-              detail={node.type.replace(/_/g, ' ')}
-              onFocus={focus(node.id)}
-            />
-          ))}
-        </Group>
-
-        <Group
-          title="Connections"
-          count={
-            diff.connections.added.length +
-            diff.connections.changed.length +
-            diff.connections.removed.length
-          }
-        >
-          {diff.connections.added.map(link => (
-            <Row
-              key={`${link.source}-${link.target}`}
-              kind="added"
-              title={connectionText(link)}
-              detail={[link.type, link.speed].filter(Boolean).join(' · ')}
-              onFocus={focus(link.source, link.target)}
-            />
-          ))}
-          {diff.connections.changed.map(link => (
-            <Row
-              key={`${link.source}-${link.target}`}
-              kind="changed"
-              title={connectionText(link)}
-              changes={link.changes}
-              onFocus={focus(link.source, link.target)}
-            />
-          ))}
-          {diff.connections.removed.map(link => (
-            <Row
-              key={`${link.source}-${link.target}`}
-              kind="removed"
-              title={connectionText(link)}
-              onFocus={focus(link.source, link.target)}
-            />
-          ))}
-        </Group>
-
-        <Group
-          title="Services and VMs"
-          count={diff.vms.added.length + diff.vms.changed.length + diff.vms.removed.length}
-        >
-          {diff.vms.added.map(vm => (
-            <Row
-              key={vm.id}
-              kind="added"
-              title={vm.name}
-              detail={[`on ${vm.host_name}`, vm.type, vm.ip].filter(Boolean).join(' · ')}
-              onFocus={focus(vm.host_id)}
-            />
-          ))}
-          {diff.vms.changed.map(vm => (
-            <Row
-              key={vm.id}
-              kind="changed"
-              title={vm.name}
-              detail={`on ${vm.host_name}`}
-              changes={vm.changes}
-              onFocus={focus(vm.host_id)}
-            />
-          ))}
-          {diff.vms.removed.map(vm => (
-            <Row
-              key={vm.id}
-              kind="removed"
-              title={vm.name}
-              detail={`on ${vm.host_name}`}
-              onFocus={focus(vm.host_id)}
-            />
-          ))}
-        </Group>
-
-        <Group
-          title="Components"
-          count={diff.components.added.length + diff.components.removed.length}
-        >
-          {diff.components.added.map(component => (
-            <Row
-              key={component.id}
-              kind="added"
-              title={component.name}
-              detail={`${component.type} in ${component.host_name}`}
-              onFocus={focus(component.host_id)}
-            />
-          ))}
-          {diff.components.removed.map(component => (
-            <Row
-              key={component.id}
-              kind="removed"
-              title={component.name}
-              detail={`${component.type} in ${component.host_name}`}
-              onFocus={focus(component.host_id)}
-            />
-          ))}
-        </Group>
-
-        <Group title="Addresses that change" count={diff.ip_changes.length}>
-          {diff.ip_changes.map(change => (
-            <Row
-              key={`${change.kind}-${change.id}`}
-              kind="changed"
-              title={change.name}
-              changes={[{ field: 'address', before: change.before, after: change.after }]}
-              onFocus={change.kind === 'node' ? focus(change.id) : undefined}
-            />
-          ))}
-        </Group>
+        <DiffGroups diff={diff} />
       </div>
 
       <footer className="space-y-2 border-t px-4 py-3">
@@ -437,9 +333,13 @@ export function ProposalReviewPanel({ busy, onApply, onReject, onClose }: Propos
         )}
         {pending && !rejecting && (
           <div className="flex gap-2">
-            <Button className="flex-1" disabled={busy !== null} onClick={onApply}>
+            <Button
+              className="flex-1"
+              disabled={busy !== null || (ops.length > 0 && excluded.length >= ops.length)}
+              onClick={() => onApply(excluded.length > 0 ? excluded : undefined)}
+            >
               {busy === 'apply' ? <Loader2 className="animate-spin" /> : <Check />}
-              Apply changes
+              {applyLabel}
             </Button>
             <Button variant="outline" disabled={busy !== null} onClick={() => setRejecting(true)}>
               Reject

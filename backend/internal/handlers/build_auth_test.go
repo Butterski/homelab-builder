@@ -17,7 +17,7 @@ func TestBuildHandler_Get_Authorization(t *testing.T) {
 	tx := testutil.Tx(t)
 	buildSvc := services.NewBuildService(tx)
 	ipSvc := services.NewIPService(tx)
-	handler := NewBuildHandler(buildSvc, ipSvc)
+	handler := NewBuildHandler(buildSvc, ipSvc, services.NewBuildVersionService(tx, buildSvc, ipSvc))
 
 	// Create user 1 and their build
 	user1 := models.User{GoogleID: "u1-" + uuid.NewString(), Email: uuid.NewString() + "@u1.com", Name: "U1"}
@@ -59,7 +59,7 @@ func TestBuildHandler_ValidateNetwork_Authorization(t *testing.T) {
 	tx := testutil.Tx(t)
 	buildSvc := services.NewBuildService(tx)
 	ipSvc := services.NewIPService(tx)
-	handler := NewBuildHandler(buildSvc, ipSvc)
+	handler := NewBuildHandler(buildSvc, ipSvc, services.NewBuildVersionService(tx, buildSvc, ipSvc))
 
 	user1 := models.User{GoogleID: "u1-" + uuid.NewString(), Email: uuid.NewString() + "@u1.com", Name: "U1"}
 	tx.Create(&user1)

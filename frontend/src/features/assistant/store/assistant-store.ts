@@ -2,7 +2,13 @@ import { create } from 'zustand';
 import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/utils';
 import type { ProposalStatus, ProposalSummary } from '@/features/builder/api/proposals';
-import { chatApi, streamChat, type ThreadView } from '../api/chat';
+import {
+  chatApi,
+  streamChat,
+  type DraftEvent,
+  type QuestionOption,
+  type ThreadView,
+} from '../api/chat';
 
 /**
  * A tool the assistant called.
@@ -35,10 +41,35 @@ export type ChatItem =
   | { kind: 'error'; text: string; code?: string }
   | { kind: 'tool'; step: ToolStep }
   /** receivedAt is set for a proposal that arrived in this session (local clock). */
-  | { kind: 'proposal'; proposal: ProposalSummary; receivedAt?: number };
+  | { kind: 'proposal'; proposal: ProposalSummary; receivedAt?: number }
+  /** A choice the assistant asked for; the answer is the user's next message. */
+  | {
+      kind: 'question';
+      id: string;
+      question: string;
+      options: QuestionOption[];
+      multiple: boolean;
+      answered: boolean;
+    };
+
+export type MessageUsage = { input: number; output: number; cacheRead: number };
 
 /** One bubble in the panel. An assistant message covers a whole turn: its text, tool steps and proposals. */
-export type ChatMessage = { id: string; role: 'user' | 'assistant'; items: ChatItem[] };
+export type ChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  items: ChatItem[];
+  /** assistant: tokens the model calls of this reply took. */
+  usage?: MessageUsage;
+  /** user: sent while the assistant was working, and taken into that turn. */
+  steered?: boolean;
+};
+
+/** A proposal as the chat announces it, with what the server decided about auto-apply. */
+export type ChatProposal = ProposalSummary & { auto_apply?: boolean; auto_apply_reason?: string };
+
+/** How many model calls one message may take; the server's limit. */
+export const MAX_STEPS = 12;
 
 /**
  * "stopping": Stop was pressed and the server is finishing what it had begun.
@@ -50,12 +81,18 @@ export type AssistantStatus = 'idle' | 'loading' | 'streaming' | 'stopping' | 'f
 /** "closed" is used when a proposal is known to be settled but not how. */
 export type ProposalCardStatus = ProposalStatus | 'closed';
 
-type SendHooks = {
+export type SendHooks = {
   /** Runs before the request, e.g. to save the canvas so the assistant reads the current build. */
   prepare?: () => Promise<void>;
-  onProposal?: (proposal: ProposalSummary) => void;
+  onProposal?: (proposal: ChatProposal) => void;
+  /** The proposal the model is writing, as far as it got. */
+  onDraft?: (draft: DraftEvent) => void;
+  /** The proposal being drafted will not come: the call failed or the turn ended. */
+  onDraftEnd?: () => void;
   /** Devices selected on the canvas when the message was sent. */
   selection?: string[];
+  /** A built-in skill for the assistant to follow. */
+  skill?: string;
 };
 
 type AssistantState = {
@@ -75,6 +112,8 @@ type AssistantState = {
   queued: { text: string; hooks?: SendHooks } | null;
   /** Devices the step that just ran was about, for the canvas to point at. */
   focusIds: string[];
+  /** The model call the running turn is at, counted from 0; null between turns. */
+  step: number | null;
   /**
    * What this session knows about a proposal beyond the copy in the message:
    * applied or rejected here a moment ago, before any poll could say so.
@@ -92,6 +131,12 @@ type AssistantState = {
    * Resolves to false when the server did not accept it.
    */
   send: (text: string, hooks?: SendHooks) => Promise<boolean>;
+  /**
+   * Adds a message to the turn being streamed; it shows up when the server
+   * takes it. When the turn has ended meanwhile, the message waits like any
+   * other. Resolves to false when it was refused.
+   */
+  steer: (text: string, hooks?: SendHooks) => Promise<boolean>;
   cancelQueued: () => void;
   stop: () => void;
   clear: () => Promise<void>;
@@ -104,6 +149,12 @@ let controller: AbortController | null = null;
 // Bumped whenever the conversation is replaced, so a late event from an older
 // request cannot write into the new one.
 let run = 0;
+// Messages the server accepted into the running turn that it has not taken in
+// yet. A turn that ends before it takes them (it asked a question, it was
+// stopped) drops them, so they go out as the next message instead.
+let untakenSteers: Array<{ text: string; hooks?: SendHooks }> = [];
+// Steers the server took in before the request that sent them had its answer.
+let takenEarly: string[] = [];
 
 /** How often the server is asked whether a turn it is still working on has ended. */
 const FOLLOW_INTERVAL_MS = 1200;
@@ -118,6 +169,28 @@ function settle(items: ChatItem[]): ChatItem[] {
     item.kind === 'tool' && (item.step.status === 'running' || item.step.status === 'writing')
       ? { ...item, step: { ...item.step, status: 'stopped' as const } }
       : item,
+  );
+}
+
+function addUsage(total: MessageUsage | undefined, step: MessageUsage): MessageUsage {
+  return {
+    input: (total?.input ?? 0) + step.input,
+    output: (total?.output ?? 0) + step.output,
+    cacheRead: (total?.cacheRead ?? 0) + step.cacheRead,
+  };
+}
+
+/** A message the user sends answers every question still open above it. */
+function answerQuestions(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map(message =>
+    message.items.some(item => item.kind === 'question' && !item.answered)
+      ? {
+          ...message,
+          items: message.items.map(item =>
+            item.kind === 'question' ? { ...item, answered: true } : item,
+          ),
+        }
+      : message,
   );
 }
 
@@ -136,13 +209,25 @@ export function threadToMessages(thread: ThreadView): ChatMessage[] {
         .filter(part => part.type === 'text' && part.text)
         .map(part => part.text)
         .join('\n\n');
-      messages.push({ id: row.id, role: 'user', items: [{ kind: 'text', text }] });
+      messages.push({
+        id: row.id,
+        role: 'user',
+        items: [{ kind: 'text', text }],
+        ...(row.steered ? { steered: true } : {}),
+      });
       turn = null;
       continue;
     }
     if (!turn) {
       turn = { id: row.id, role: 'assistant', items: [] };
       messages.push(turn);
+    }
+    if (row.usage && (row.usage.input || row.usage.output || row.usage.cache_read)) {
+      turn.usage = addUsage(turn.usage, {
+        input: row.usage.input,
+        output: row.usage.output,
+        cacheRead: row.usage.cache_read,
+      });
     }
     for (const part of row.parts) {
       if (part.type === 'text' && part.text) {
@@ -174,6 +259,15 @@ export function threadToMessages(thread: ThreadView): ChatMessage[] {
         }
       } else if (part.type === 'proposal' && part.proposal) {
         turn.items.push({ kind: 'proposal', proposal: part.proposal });
+      } else if (part.type === 'question' && part.options) {
+        turn.items.push({
+          kind: 'question',
+          id: part.id ?? '',
+          question: part.text ?? '',
+          options: part.options,
+          multiple: !!part.multiple,
+          answered: !!part.answered,
+        });
       }
     }
     // A reply that was stopped has its text but no ending of its own.
@@ -236,8 +330,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
   const finish = (myRun: number) => {
     if (run !== myRun) return;
     controller = null;
-    const queued = get().queued;
-    set({ status: 'idle', queued: null, focusIds: [] });
+    let queued = get().queued;
+    if (untakenSteers.length > 0) {
+      // Added to the turn, but it ended before taking them in.
+      const texts = [...untakenSteers.map(steer => steer.text), ...(queued ? [queued.text] : [])];
+      queued = { text: texts.join('\n\n'), hooks: queued?.hooks ?? untakenSteers[0].hooks };
+      untakenSteers = [];
+    }
+    set({ status: 'idle', queued: null, focusIds: [], step: null });
     if (queued && !get().full) void get().send(queued.text, queued.hooks);
   };
 
@@ -252,6 +352,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     draft: '',
     queued: null,
     focusIds: [],
+    step: null,
     proposalNotes: {},
 
     setOpen: open => set({ open }),
@@ -265,6 +366,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       // A different build: whatever was streaming belongs to the old conversation.
       controller?.abort();
       controller = null;
+      untakenSteers = [];
+      takenEarly = [];
       const myRun = ++run;
       set({
         buildId,
@@ -275,6 +378,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         loadError: null,
         queued: null,
         focusIds: [],
+        step: null,
         proposalNotes: state.buildId === buildId ? state.proposalNotes : {},
         draft: state.buildId === buildId ? state.draft : '',
       });
@@ -324,6 +428,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       const { buildId, status, full } = get();
       const message = text.trim();
       if (!buildId || full || !message || status === 'loading') return false;
+      // The running turn takes it in at its next step.
+      if (status === 'streaming') return get().steer(message, hooks);
       if (status !== 'idle') {
         // The server takes one message at a time. This one goes out as soon
         // as the turn before it is over.
@@ -334,24 +440,30 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       const myRun = ++run;
       const abort = new AbortController();
       controller = abort;
-      const replyId = `local-reply-${myRun}`;
+      // A message sent while the assistant works starts a new reply under it.
+      let replyId = `local-reply-${myRun}`;
+      let replies = 0;
       set(state => ({
         status: 'streaming',
         focusIds: [],
+        step: null,
         messages: [
-          ...state.messages,
+          ...answerQuestions(state.messages),
           { id: `local-user-${myRun}`, role: 'user', items: [{ kind: 'text', text: message }] },
           { id: replyId, role: 'assistant', items: [] },
         ],
       }));
 
-      const patch = (change: (items: ChatItem[]) => ChatItem[]) => {
+      const patchReply = (change: (entry: ChatMessage) => ChatMessage) => {
         if (run !== myRun) return;
         set(state => ({
-          messages: state.messages.map(entry =>
-            entry.id === replyId ? { ...entry, items: change(entry.items) } : entry,
-          ),
+          messages: state.messages.map(entry => (entry.id === replyId ? change(entry) : entry)),
         }));
+      };
+      const patch = (change: (items: ChatItem[]) => ChatItem[]) =>
+        patchReply(entry => ({ ...entry, items: change(entry.items) }));
+      const atStep = (step: number | undefined) => {
+        if (run === myRun && step !== undefined && get().step !== step) set({ step });
       };
       const patchStep = (key: string, change: (step: ToolStep) => ToolStep) =>
         patch(items =>
@@ -403,10 +515,23 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       let accepted = false;
       // How the turn ended: only "done" needs no second look at the server.
       let ending: 'done' | 'error' | 'lost' | 'stopped' | 'refused' = 'lost';
+      // A proposal is being written and drawn on the canvas as it grows.
+      let drafting = false;
+      const endDraft = () => {
+        if (!drafting) return;
+        drafting = false;
+        hooks?.onDraftEnd?.();
+      };
       try {
         await hooks?.prepare?.();
         if (run !== myRun) return false;
-        const stream = streamChat({ buildId, message, selection: hooks?.selection, signal: abort.signal });
+        const stream = streamChat({
+          buildId,
+          message,
+          selection: hooks?.selection,
+          skill: hooks?.skill,
+          signal: abort.signal,
+        });
         for await (const event of stream) {
           if (run !== myRun) return accepted;
           accepted = true;
@@ -418,6 +543,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           flushText();
           switch (event.type) {
             case 'tool_pending': {
+              atStep(event.step);
               const key = `${event.step}:${event.index}`;
               if (hasStep(key)) {
                 patchStep(key, step => ({ ...step, bytes: event.bytes }));
@@ -433,6 +559,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               break;
             }
             case 'tool_call': {
+              atStep(event.step);
               const key = event.step === undefined ? event.id : `${event.step}:${event.index ?? 0}`;
               const announced = hasStep(key);
               const called = {
@@ -459,16 +586,76 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 }));
               }
               if (run === myRun) set({ focusIds: event.ok && event.focus ? event.focus : [] });
+              // The proposal that was being drawn will not come.
+              if (!event.ok && event.name === 'propose_changes') endDraft();
               break;
             }
             case 'proposal':
+              // The review that opens now takes the place of the draft.
+              drafting = false;
               patch(items => [
                 ...items,
                 { kind: 'proposal', proposal: event.proposal, receivedAt: Date.now() },
+                ...(event.auto_apply_reason
+                  ? [{
+                      kind: 'notice' as const,
+                      text: `Auto-apply is on, but this proposal waits for your review: ${event.auto_apply_reason}.`,
+                    }]
+                  : []),
               ]);
               // The review that opens now marks these devices in its own way.
               if (run === myRun) set({ focusIds: [] });
-              hooks?.onProposal?.(event.proposal);
+              hooks?.onProposal?.({
+                ...event.proposal,
+                auto_apply: event.auto_apply,
+                auto_apply_reason: event.auto_apply_reason,
+              });
+              break;
+            case 'draft':
+              atStep(event.step);
+              drafting = true;
+              hooks?.onDraft?.(event);
+              break;
+            case 'steer': {
+              const waiting = untakenSteers.findIndex(steer => steer.text === event.text);
+              if (waiting >= 0) untakenSteers.splice(waiting, 1);
+              else takenEarly.push(event.text);
+              if (run !== myRun) break;
+              // The reply so far ends here; what follows answers the new message too.
+              replies += 1;
+              replyId = `local-reply-${myRun}-${replies}`;
+              set(state => ({
+                messages: [
+                  ...state.messages,
+                  { id: event.message_id, role: 'user', steered: true, items: [{ kind: 'text', text: event.text }] },
+                  { id: replyId, role: 'assistant', items: [] },
+                ],
+              }));
+              break;
+            }
+            case 'question':
+              patch(items => [
+                ...items,
+                {
+                  kind: 'question',
+                  id: event.id,
+                  question: event.question,
+                  options: event.options,
+                  multiple: !!event.multiple,
+                  answered: false,
+                },
+              ]);
+              break;
+            case 'usage':
+              atStep(event.step);
+              patchReply(entry => ({
+                ...entry,
+                usage: addUsage(entry.usage, {
+                  input: event.input_tokens,
+                  output: event.output_tokens,
+                  cacheRead: event.cache_read_tokens,
+                }),
+              }));
               break;
             case 'notice':
               patch(items => [...items, { kind: 'notice', text: event.text }]);
@@ -506,6 +693,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             { kind: 'error', text: 'Could not reach the assistant. Check your connection and try again.' },
           ]);
         }
+      } finally {
+        // However the turn ended, a draft left on the canvas would never be reviewed.
+        endDraft();
       }
       if (run !== myRun) return accepted;
 
@@ -519,6 +709,44 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       }
       finish(myRun);
       return accepted;
+    },
+
+    steer: async (text, hooks) => {
+      const { buildId, status } = get();
+      const message = text.trim();
+      if (!buildId || !message) return false;
+      if (status !== 'streaming') return get().send(message, hooks);
+      const myRun = run;
+      try {
+        await chatApi.steer(buildId, message);
+      } catch (error) {
+        // The turn ended in the meantime: the message is the next one.
+        if (error instanceof ApiError && error.code === 'not_running') {
+          if (get().status === 'idle') return get().send(message, hooks);
+          set({ queued: { text: message, hooks } });
+          return true;
+        }
+        set(state => {
+          const last = state.messages[state.messages.length - 1];
+          if (run !== myRun || last?.role !== 'assistant') return state;
+          const failed: ChatItem = {
+            kind: 'error',
+            text: errorMessage(error, 'Could not add the message to what the assistant is doing.'),
+          };
+          return { messages: [...state.messages.slice(0, -1), { ...last, items: [...last.items, failed] }] };
+        });
+        return false;
+      }
+      const early = takenEarly.indexOf(message);
+      if (early >= 0) {
+        takenEarly.splice(early, 1);
+      } else if (run === myRun && get().status !== 'idle') {
+        untakenSteers.push({ text: message, hooks });
+      } else {
+        // The turn is over and never took it in.
+        return get().send(message, hooks);
+      }
+      return true;
     },
 
     cancelQueued: () => set({ queued: null }),

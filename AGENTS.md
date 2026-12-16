@@ -49,6 +49,8 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **Address plan**: every networked device and guest has an address mode (Auto, Static, DHCP, None), and every network an owner plan (role ranges, host blocks, DHCP range, reservations). Nothing set means the same addresses as before. Owner only: LLMs can read it, never change it (see [Address Plan](#address-plan))
 - **Routers host services**: a `router` may carry guests, meant as packages on the router itself (WireGuard, adblock on OpenWrt). An auto guest answers on the router's address
 - **App pages**: every screen outside the canvas follows one design contract, `frontend/DESIGN.md` (see [App Pages](#app-pages))
+- **Version history**: a checkpoint of a build at most every 15 minutes of saving, before every proposal Apply and every restore (newest 50 kept), plus up to 100 named versions; any two can be compared on the canvas and any one restored (see [Versions, Network Files and Traffic](#versions-network-files-and-traffic))
+- **Network files and traffic matrix**: DNS records, DHCP reservations and firewall rules for OpenWrt, MikroTik, Pi-hole, AdGuard Home, OPNsense and pfSense, from the address plan and the build's local domain; which network may reach which, checked against the services planned there. Owner only; LLMs read them
 - **What's new (1.4)**: once per account per release, a dialog with the release notes and what an upgrade changed in the user's builds; "Show me" takes the user to the feature in their own project (see [What's New](#whats-new))
 - **Infrastructure**: Docker Compose (postgres + backend + hlbipam + frontend)
 
@@ -115,6 +117,8 @@ homelab-builder/
 │   │   │   ├── settings/       # settings page: appearance, AI assistant, MCP access
 │   │   │   ├── setup-guide/    # the setup guide of a build: cables, addresses, hosts; ticked off and printed
 │   │   │   ├── survey/         # beta survey
+│   │   │   ├── traffic/        # the traffic matrix: zones, rules per pair of networks, issues
+│   │   │   ├── versions/       # version history: timeline, compare on the canvas, restore
 │   │   │   └── whats-new/      # the What's new dialog: release notes, what an upgrade changed, "Show me"
 │   │   ├── components/         # shared UI components
 │   │   │   ├── auth/           # auth guards (RequireAuth)
@@ -187,12 +191,13 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 | `survey_handler.go` | Beta survey CRUD |
 | `health.go` | Health check endpoint (also reports the version) |
 | `gaming_handler.go` | Gaming report of a build (`GET /builds/:id/gaming-report`) |
-| `proposal_handler.go` | Sync state poll, proposal get / apply / reject |
-| `api_token_handler.go` | Personal access tokens for MCP clients (JWT only) |
-| `assistant_handler.go` | Assistant settings, provider test, chat thread, chat stream (SSE) |
+|`proposal_handler.go`|Sync state poll, proposal get / preview of a subset / apply (whole, partial, automatic) / reject|
+|`api_token_handler.go`|Personal access tokens for MCP clients (JWT only); `GET /tokens/tools` lists the tools a token can be limited to|
+|`assistant_handler.go`|Assistant settings, provider test, chat thread, chat stream (SSE), steer (409 `not_running` when no turn runs), skills, per-build settings (`/assistant/builds/:buildId/settings`), AI activity|
 | `inventory_handler.go` | Inventory CRUD (`/api/inventory`); session only |
 | `integration_handler.go` | Proxmox integrations (`/api/integrations`): test, save, read again, link hosts to items, compare with a build, import; session only |
 | `whats_new_handler.go` | The What's new dialog: `GET /api/whats-new` (last release seen, notices), `POST /api/whats-new/seen` |
+| `build_versions_handler.go` | Versions (`/builds/:id/versions`: list, name, rename, delete, compare, restore) and `GET /builds/:id/traffic`; session only |
 
 ### Key Services
 
@@ -222,6 +227,10 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 | `integration_service.go` | Proxmox connections: encrypted token secret, trusted certificate, the last snapshot, host-to-item links, outbound rate limit |
 | `proxmox_import.go` | Compares a snapshot with a build (`Plan`) and turns the owner's choices into a proposal, or into a new build (`Import`) |
 | `whats_new_service.go` | The release an account saw last (`users.whats_new_seen`) and its `UserNotice`s; `MarkSeen` never moves the seen release back |
+| `build_versions.go` | Checkpoints taken on save (`maybeCheckpointTx`), before Apply and before a restore; `BuildVersionService`: list, name, compare (`DiffBuilds` of two snapshots), restore through `SaveAndCalculateTx` |
+| `build_settings.go` | `settings.local_domain` and `settings.traffic` of a build: validation on save, `ReadNetworkSettings`, port tokens |
+| `traffic.go`, `service_ports.go` | `TrafficReportFor`: zones (the address plan's networks and the Internet), cells, issues; the ports a guest listens on |
+| `network_config.go`, `network_names.go` | The network files of the Config Generator and the export bundle (`network/`) |
 
 ### Build Save Flow
 
@@ -236,6 +245,8 @@ Every write goes through one path: `PUT /builds/:id/topology` -> `BuildService.U
 The same save carries the build's `kind` and `gaming_plan` (`applyKindAndPlan`). Both are optional in `SyncGraphInput`: an empty kind and a nil plan leave the stored values alone, so a client that does not know about them cannot wipe them. A save through a share link (`UpdateByShareToken`) never changes them, and whatever a share link gets back goes through `asSharedView`, which leaves out `gaming_plan.uplink.public_host`.
 
 `BuildService.PreviewTopology` runs the same steps and then rolls the transaction back (sentinel `errDryRun`). It is how a proposal is checked without touching the build.
+
+`syncGraph` writes each table in one batched INSERT and `CalculateNetwork` writes the addresses that changed in one `UPDATE ... FROM (VALUES ...)` per thousand rows (`writeAddresses`). Every inserted row gets its own `created_at`, a microsecond apart in input order (`rowClock`), because the topology is read back by `created_at` (pitfall 18 and 47). A save of 1000 devices takes about 0.2 s in the service and 0.33 s over HTTP; `scale_bench_test.go` measures it (see Running Tests).
 
 `BuildService.ListByUser` returns each build with its nodes and its edges, and without guests: that is what the projects page needs to draw every build in miniature.
 
@@ -279,18 +290,24 @@ User-facing docs: `docs/MCP.md` (client setup) and `docs/AI-ASSISTANT-SECURITY.m
 
 | Package / file | Responsibility |
 |---|---|
-| `internal/assistant/tools*.go` | Tool registry shared by MCP and the chat: `list_builds`, `get_build`, `validate_build`, `generate_configs`, `gaming_report`, `search_hardware`, `list_services`, `recommend_hardware`, `get_proposal`, `propose_changes`, `create_build` (MCP only). `Registry.Call` validates arguments against the tool's JSON schema, enforces the actor's scope and build restriction, and audits state-changing calls. |
-| `internal/assistant/instructions.go` | The fixed domain primer: MCP server instructions and the chat system prompt. |
-| `internal/assistant/agent.go` | Chat loop for the in-app assistant: one turn per user at a time, at most 12 model calls per message, history stored append-only. Streams what it does as events (see Chat events). |
+|`internal/assistant/tools*.go`|Tool registry shared by MCP and the chat: `list_builds`, `get_build`, `validate_build`, `generate_configs`, `gaming_report`, `search_hardware`, `list_services`, `recommend_hardware`, `get_proposal`, `propose_changes`, `load_skill`, `create_build` (MCP only), `ask_user` (chat only). `Registry.Call` validates arguments against the tool's JSON schema, enforces the actor's scope, build restriction and tool list (`Actor.Tools`, from the token), and audits state-changing calls.|
+|`internal/assistant/instructions.go`|The fixed domain primer: MCP server instructions and the chat system prompt. Computed once at startup with the skill index, so it stays byte-stable.|
+|`internal/assistant/skills.go`, `skills/*.md`|Built-in skills: Markdown guides with `name:`/`title:`/`description:` front matter, embedded and parsed at startup (a malformed file panics). Read with `load_skill`, picked in the chat with `/`, offered to MCP clients as prompts. Users cannot write skills.|
+|`internal/assistant/agent.go`|Chat loop for the in-app assistant: one turn per user at a time, at most 12 model calls per message, history stored append-only. Streams what it does as events (see Chat events). Adds the owner's rules to the system prompt (`Turn.system`), takes messages sent mid-turn (`Steer`), ends a turn on `ask_user`, stops at the turn token limit, and runs the read-only calls of one step concurrently (one after another inside a transaction).|
+|`internal/assistant/outline.go`|The build outline that rides with a user message when the model has not seen that revision (`PartContext` with `Revision`), so a turn rarely needs `get_build`.|
+|`internal/assistant/opstream.go`, `drafter.go`|Live drafting: `opScanner` picks complete operations out of a `propose_changes` call while it streams (`StreamHandlers.ToolDelta`); the drafter applies them with `ProposalService.DraftTopology` (no addresses, no store) and emits `draft` events, at most every 300 ms. Every draft is out before the call's `tool_call` event.|
 | `internal/mcpserver/` | `/mcp` endpoint (official `modelcontextprotocol/go-sdk`, stateless streamable HTTP). Authenticates a personal access token, rate-limits per token, and builds a per-request server exposing only the tools the token's scope allows. |
 | `internal/llm/` | Provider adapters behind one `Provider` interface: Anthropic (official SDK) and OpenAI-compatible (OpenAI, Gemini, OpenRouter, Ollama, custom). `Stream` takes `StreamHandlers`: text as it is written, the start of a tool call, and how many bytes of its arguments exist so far. `ssrf.go` checks a base URL and builds the HTTP client that dials through `netguard`. |
 | `internal/llm/llmtest/`, `cmd/fakellm/` | A scripted OpenAI-compatible provider. Go tests run the real adapter against it; `go run ./cmd/fakellm` serves it so the chat can be driven in a browser without a key (see Running Tests). |
 | `internal/secrets/` | AES-256-GCM sealing of provider keys, bound to the owner through the AAD. |
-| `services/proposal_service.go` | Propose (dry run + diff), Refresh, Apply (replays the operations on the latest revision), Reject, SyncState. |
+|`services/proposal_service.go`|Propose (dry run + diff), Refresh (also fills `op_list`), Apply (replays the operations on the latest revision; `ApplyProposalOptions{Exclude, Auto}`), `PreviewSubset`, Reject, SyncState, `DraftTopology`, `AutoApplyCheck`.|
+|`services/proposal_ops.go`|`DescribeProposalOps`: one label, the touched nodes and the operations it needs per stored operation; `DependencyClosure`. The frontend repeats the closure in `features/builder/api/proposals.ts`.|
+|`services/assistant_build_settings_service.go`|Per build: the owner's rules and `auto_apply` (`assistant_build_settings`).|
+|`services/assistant_activity.go`|`ListAIActivity`: the audit events behind Settings → AI activity.|
 | `services/topology_ops*.go`, `topology_gaming.go` | Applies a change set (`add_node`, `connect`, `add_vm`, `set_plan`, ...) to a `SyncGraphInput` in memory. Mirrors the canvas rules: port handles, port counts, cable orientation, loop rejection, rack slots, Wi-Fi association, auto layout. |
 | `services/topology_diff.go` | Diff between two builds, shown during a review: on the canvas and in the list of changes. Covers the gaming plan and the game settings of a guest, so a proposal that changes only those still counts as a change. |
 | `services/api_token_service.go` | Personal access tokens (`hlb_...`): only the SHA-256 is stored; scopes `read` / `propose`; optional single-build restriction. |
-| `services/assistant_settings_service.go` | Per-user provider, model and encrypted key. `LoadKeyring` picks the master key (`SECRETS_KEY`, or a generated one kept in `system_settings` on instances without login). |
+|`services/assistant_settings_service.go`|Per-user provider, model, encrypted key, rules for every build and the turn token limit (default 400000, 0 = none). `LoadKeyring` picks the master key (`SECRETS_KEY`, or a generated one kept in `system_settings` on instances without login).|
 | `services/assistant_thread_service.go` | Stored chat messages: provider-neutral parts plus the provider's native message for replay. A tool result part also keeps `summary` and `duration_ms` for display. NUL characters are taken out before a row is stored (pitfall 27). |
 
 ### Proposal flow
@@ -307,6 +324,8 @@ POST /builds/:id/proposals/:pid/apply          replays the ops on the latest rev
 ```
 
 - One pending proposal per build: a new one supersedes the older.
+- Partial apply: `POST .../apply` takes `{exclude?: number[], auto?: bool}`. Excluded operations take the operations that need them along (`DependencyClosure`); the rest replay as usual. A subset that does not fit returns 422 `subset_invalid` and leaves the proposal pending; a full replay that does not fit is still a `conflict`. `POST .../preview` with `{exclude}` shows the subset without storing anything. The applied proposal keeps `excluded_ops`, and the next chat turn is told what was left out.
+- Auto-apply: a build's owner may switch it on (`assistant_build_settings.auto_apply`). Only chat proposals without removals, without validation errors and with at most 25 changes qualify (`AutoApplyCheck`). The browser applies with `auto: true`; the server checks both again inside the lock (409 `not_auto_eligible` otherwise) and records `proposal.auto_applied`.
 - A proposal says where it comes from (`source`): `mcp`, `chat` or `import` (a Proxmox import, see [Inventory and Proxmox Import](#inventory-and-proxmox-import)). All three are reviewed and applied the same way.
 - Apply rebases: edits saved after the proposal was created are kept. If the operations no longer fit, the proposal becomes `conflict` (409).
 - Connections are addressed by their unordered node pair, never by edge ID.
@@ -324,10 +343,14 @@ POST /builds/:id/proposals/:pid/apply          replays the ops on the latest rev
 | `text_delta` | a piece of the visible reply |
 | `tool_pending` | `step`, `index`, `name`, `title`, `bytes`: the model has begun a tool call and is still writing it. Sent at the start and then at most every 300 ms. |
 | `tool_call` | `id`, `name`, `title`, `detail`, `step`, `index`: the call is complete and about to run. `step`/`index` match the `tool_pending` before it. |
-| `tool_result` | `id`, `name`, `ok`, `duration_ms`, and `error` or `summary` with `focus` (node ids the call was about) |
-| `proposal` | the proposal summary |
+|`tool_result`|`id`, `name`, `ok`, `duration_ms`, and `error` or `summary` with `focus` (node ids the call was about)|
+|`draft`|`step`, `index`, `operations`, and `diff` + `build` (the build as the operations so far make it, without addresses) or `error`. Only while a `propose_changes` call is being written|
+|`proposal`|the proposal summary, `auto_apply`, and `auto_apply_reason` when auto-apply is on but the proposal needs a review|
+|`question`|`id`, `question`, `options` (`label`, `description`), `multiple`: an `ask_user` call. The turn ends after it|
+|`steer`|`message_id`, `text`: a message sent mid-turn (`POST /api/assistant/steer`), at the point the model reads it. Later events belong to a new reply|
+|`usage`|`step`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `turn_tokens`, `limit`; only when the provider reported usage|
 | `notice` | `text` for the user, for example that the step limit was reached |
-| `error` | `code`, `message`; ends the turn |
+|`error`|`code`, `message`; ends the turn. `budget` when the turn token limit was reached|
 | `done` | `full`: the conversation reached its length limit |
 
 - `detail` comes from `Registry.Describe` (per tool, from the arguments: "2.5G switch", "5 operations"), `summary` and `focus` from the tool's `Result`. MCP clients get `Result.Data` only.
@@ -572,6 +595,33 @@ What this bought, measured on a production build in a headless Chromium without 
 
 A canvas of five devices was at 257% idle and is at 6%. The other pages were never the problem: 4 to 7% each. On the landing page the ASCII rack costs about half a core in that browser while it is on screen and turning; it stops when scrolled away, in a hidden tab, and on Pause. A browser that rasterises on the GPU pays less for all of this, before and after.
 
+#### A thousand devices
+
+The same rules hold for a canvas of 1000 devices, with three more:
+
+- **Cards far away are drawn far.** Below zoom 0.45 (`FAR_ZOOM`), and for a card more than 300 screen pixels off the screen, `HardwareNode` draws only its frame and name (`.hardware-node-far`), at the size React Flow measured, with all its handles. The handles stay where they were, so the cables keep their ends and nothing is measured again. A build of more than 150 cards (`FAR_START_CARDS`) starts every unmeasured card far at `estimateNodeSize`, so opening it never builds the full cards it shows at a zoom where they cannot be read. A zoomed-out 1000-device canvas went from 92,000 elements to 18,000.
+- **Handles are measured in one store update per frame.** `useBatchedNodeInternals` (`lib/node-internals.ts`) replaces React Flow's `useUpdateNodeInternals`, which makes one store update per card; each update runs the selectors of every card and cable, so opening 1000 cards cost a million selector runs (pitfall 46).
+- **No card scans all cables.** How many cables end at a card is read from `connectionCount`, worked out once per `edges` array.
+- **The store does not load React Flow.** The sidebar reads the builder store on every page, so the store takes `applyNodeChanges`, `applyEdgeChanges` and `addEdge` from `lib/flow-changes.ts`, a copy of React Flow's; `@xyflow/react` cannot be tree-shaken and brought itself and d3 (about 170 KB) into the entry script. `flow-changes.test.ts` runs the copy against the installed library.
+
+`pictureOf` draws a thumbnail without the layout metrics (`metricsOf` has them): the overlap and crossing counts were most of its cost. `measureLayout` finds candidate pairs through a grid of cells (`CellGrid`) and checks each exactly, so its counts are those of comparing everything with everything.
+
+Measured on a production build in a headless Chromium without GPU rasterisation, a build of 1000 devices (22 switches, 450 guests); Lighthouse 12 performance score.
+
+||Before|After|
+|---|---|---|
+|Save over HTTP (PUT topology)|about 1.5 s|0.33 s|
+|Canvas open until the main thread is quiet|34 s|6.3 s|
+|Canvas, desktop: score / total blocking time|35 / 18.8 s|48 / 2.6 s|
+|Canvas, mobile: score / total blocking time|25 / 53.8 s|33 / 11.9 s|
+|Projects page, desktop: score / layout shift|74 / 0.19|98 / 0.002|
+|Projects page, mobile|49|80|
+|Polish of 1000 devices|200 ms|55 ms|
+|Miniature of 1000 devices (`pictureOf`)|179 ms|9 ms|
+|Entry script on the wire|866 KB|218 KB|
+
+What is left on the canvas is React Flow measuring a thousand cards and their handles, and React committing them in one task (zustand updates always render synchronously). A browser that rasterises on the GPU pays far less for the painting.
+
 ### Layout Engine (Polish)
 
 `features/builder/lib/layout/` arranges the canvas. It is a pure module: no React, no store, no dependency. A graph library was left out on purpose. The canvas draws every cable itself, as a step line from a port at the bottom of one card to the handle on top of another, so what a library promises about its own routes would not hold here; and a rack whose insides must not move cannot be expressed in one.
@@ -623,7 +673,7 @@ docker run --rm -v "$PWD:/repo" -v hlb-frontend-node-modules:/repo/frontend/node
 - **Motion** (`components/use-live.ts`, the last block of `landing.css`). Besides the rack, three things move, each once, when its block is first seen, and each shows something being worked out: the addresses in the table are handed out from the router outward, the load bars fill to their value, Compose reports its containers. There are no fade-up reveals. `useLive` arms a block only when motion is welcome, so with reduced motion, without JavaScript and in the prerendered copy these blocks show their final state.
 - **Demo** (`components/landing-demo.tsx`, `lib/demo-plan.ts`). The guided planners (`buildHomelabPlan`, `buildLanPartyPlan`), `mapBuildToFlow`, the builder's `HardwareNode` and `CustomEdge`, and `computeLayout` run in the browser; nothing is saved. A plan is arranged once more after its cards have been measured, since the planner works from estimated sizes. Addresses come from `lib/demo-addresses.ts`, a copy of the role zones, because no server calculates anything for a guest. A rack is not offered: `RackNode` draws its contents from the builder store, which the demo does not fill. The demo is loaded when it scrolls near (it brings React Flow). "Keep this plan" stores the planner's path in `sessionStorage` (`AFTER_LOGIN_KEY`), and `AppContent` opens it after sign-in.
 - **Prerender.** `npm run build` ends with `vite build --ssr src/prerender.tsx` and `scripts/prerender.mjs`. The script writes the page into `dist/index.html` as `#prerender` next to the empty `#root`, adds the canonical link and the FAQ structured data, and keeps the untouched shell as `dist/app.html`. A crawler that runs no JavaScript (most AI crawlers) reads the whole page. In the browser `#root` stays hidden until `LandingPage` has drawn itself; `releasePrerender` then removes the copy and carries the scroll position over. A script in `index.html` hides the copy at once on any host but the public site, and for a browser that holds a token or has seen an instance without login (`LOCAL_INSTANCE_KEY`), so signed-in users and self-hosters never see the landing page flash by.
-- **nginx** (`frontend/nginx.conf`). `/` serves `index.html`, the known routes of the app serve `app.html`, and anything else is a real 404 (`public/404.html`).
+- **nginx** (`frontend/nginx.conf`). `/` serves `index.html`, the known routes of the app serve `app.html`, and anything else is a real 404 (`public/404.html`). Responses are gzipped (the entry script goes from 685 KB to 218 KB, a 1000-device build from the API from 1 MB to 127 KB) and `/assets/`, whose names carry a hash, is cached for a year.
 - `useAuth` reads one module-level auth state shared by every caller: `/auth/me` is asked once per page load, and a change (theme settings, preferences) is seen everywhere. It starts with `loading` false when the auth config is known, login is on and there is no token: a guest gets the landing page without a loading screen in between.
 
 ### App Pages
@@ -824,6 +874,14 @@ Change these together:
 
 ---
 
+## Versions, Network Files and Traffic
+
+- **Versions** (`build_versions`, `models.BuildVersion`): a snapshot is a `SyncGraphInput` with settings, kind and plan. `saveRevisionTx` takes an `editing` checkpoint before a save when the newest version of the build is older than 15 minutes, so owner saves, share-link saves and Apply all count; startup conversions and Rename do not. An empty build gets no automatic checkpoint. Apply takes a `before_apply` checkpoint inside its savepoint, a restore a `before_restore` one; a refused save rolls both back. Restoring keeps the project's name and replaces graph, kind, plan and settings.
+- **Comparing** reuses the proposal review: `startVersionComparison` sets `proposalPreview` with `comparison`, so the live graph stays untouched (pitfall 23) and nothing can be saved during it. `use-proposals.ts` does not follow a comparison as a proposal.
+- **Local domain** (`settings.local_domain`, default `home.arpa`) and **traffic rules** (`settings.traffic.rules`) are saved through the one save path and validated in `validateBuildSettings`. LLM operations never write settings; `get_build` shows both.
+- **Traffic policy**: networks are separated unless a rule allows ports between them, every network reaches the Internet unless blocked, nothing comes in from the Internet unless allowed. A zone is a network of the address plan; a container answers in its host's zone. Service ports come from the game registry and `serviceImages` only. `ValidateNetwork` adds the traffic errors and warnings only when `settings.traffic` exists. The client repeats the cell rules in `features/traffic/lib/cells.ts` and the port grammar in `lib/ports.ts` (`ParsePortToken`): change them together.
+- **Network files** need hlbIPAM: when the address plan cannot be calculated the bundle carries `network: []` and the export a manifest warning.
+
 ## Testing Infrastructure
 
 ### Philosophy
@@ -894,7 +952,9 @@ hasPrefix(s, prefix string) bool
 | `internal/services/proposal_service_test.go` | `services` | Dry run, supersede, apply with rebase, conflict, reject |
 | `internal/services/api_token_service_test.go` | `services` | Token hashing, scopes, expiry, limits |
 | `internal/services/assistant_settings_service_test.go` | `services` | Key encryption, owner binding, key wipe on destination change, audit |
-| `internal/assistant/tools_test.go`, `agent_test.go` | `assistant` | Tool scopes and schemas; chat loop with a fake provider: event order, step texts, a stopped reply is kept, selection, `running` |
+|`internal/assistant/tools_test.go`, `agent_test.go`|`assistant`|Tool scopes and schemas; chat loop with a fake provider: event order, step texts, a stopped reply is kept, selection, `running`|
+|`internal/assistant/agent_interactive_test.go`, `opstream_test.go`|`assistant`|Drafts before the call and none after the proposal; steering mid-turn and after a final reply; `ask_user` ends the turn and reads as answered later; token limit; reads of one step; the outline once per revision; rules in the system prompt; auto-apply offered only for safe proposals; a skill's guide; the operation scanner on any fragment size|
+|`internal/services/proposal_partial_test.go`|`services`|Draft build round trip and drafts; op labels and dependencies; partial apply, a subset that does not fit stays pending, exclusions that leave nothing; automatic apply only when allowed and safe; per-build settings|
 | `internal/mcpserver/server_test.go` | `mcpserver` | End to end with the go-sdk client: auth, scopes, origin check, rate limits |
 | `internal/llm/provider_test.go`, `ssrf_test.go` | `llm` | Provider adapters against `httptest`, including the start and growth of a tool call; blocked-address table |
 | `internal/llm/llmtest/server_test.go` | `llmtest` | The scripted provider, driven through the real OpenAI-compatible adapter |
@@ -947,6 +1007,12 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/features/integrations/**/*.test.ts(x)` | - | What an import does unless told otherwise, and counts; the Proxmox dialog: connection, certificate trust, hosts, compare, import |
 | `frontend/src/features/whats-new/**/*.test.ts(x)` | - | Which releases an account is shown (never seen, older, equal, several); the dialog opens by itself only for something new, posts seen once, lists converted and removed cables with why, and Show opens the build; the account menu opens it |
 | `frontend/src/features/address-plan/**/*.test.ts(x)` | - | The panel on the real store: the plan loads with its issues, a mode change, a reservation, a range, reset, nothing writable during a review; the plan limits |
+| `internal/services/build_settings_test.go`, `build_versions_test.go`, `network_config_test.go`, `traffic_test.go`, `internal/handlers/build_versions_handler_test.go` | `services`, `handlers` | Port tokens and settings validation; checkpoints, named limit, pruning, compare, restore and its conflict, before-apply; DNS labels, records, reservations, the local domain, firewall lines; traffic cells and every issue; the version routes |
+| `frontend/src/features/versions/**/*.test.ts(x)`, `features/builder/store/builder-store.versions.test.ts` | - | The history dialog; a comparison leaves the live graph alone; restore is one undo step, a conflict loads the server's build |
+| `frontend/src/features/traffic/**/*.test.ts(x)` | - | The port grammar; the matrix on the real store: an allow rule, an Internet block, nothing writable during a review |
+| `frontend/src/features/builder/pages/__tests__/config-generator-page.test.tsx` | - | Network files as tabs; the local domain saved with the build, a refused one kept as it was |
+| `frontend/src/features/builder/lib/flow-changes.test.ts`, `components/hardware-node.test.tsx` (zoomed out) | - | The copied change functions against React Flow on random changes; a far card keeps its measured size and every handle, a card off the screen is far and one on it full |
+| `backend/internal/services/scale_bench_test.go` | `services` | Benchmarks only: save, validation, read and address plan of 1000 devices |
 | `frontend/src/features/builder/components/vm-manager.address-mode.test.tsx` | - | A guest's mode: static keeps its address, DHCP gives it up, auto removes the mode; a guest added without an address of its own |
 | `frontend/src/features/builder/store/builder-store.pending-focus.test.ts` | - | A pending focus survives opening another build, waits for it to be ready, keeps the ids that exist, finds devices by type and selects the first |
 | `frontend/src/features/builder/lib/planner/planner.test.ts`, `lib/connection-rules.test.ts` | - | Plan builders for the three kinds; canvas connection rules, power cables included |
@@ -997,6 +1063,17 @@ docker run --rm --network homelab-builder_default -v "$PWD/backend:/app" -w /app
   golang:1.25-alpine go test ./internal/assistant/... -count=1
 ```
 
+### Measuring a large build
+
+`backend/internal/services/scale_bench_test.go` saves, validates and reads a build of 1000 devices against the real hlbIPAM. With the two test services up (above):
+
+```bash
+docker run --rm --network homelab-builder_default -v "$PWD/backend:/app" -w /app \
+  -e CGO_ENABLED=0 -e DB_HOST=test-postgres -e DB_USER=homelab -e DB_PASSWORD=homelab_password \
+  -e TEST_DB_NAME=homelab_builder_test -e IPAM_URL=http://hlbipam:8081 \
+  golang:1.25-alpine go test ./internal/services/ -run '^$' -bench Scale -benchtime 5x
+```
+
 ### Frontend only
 
 ```bash
@@ -1033,7 +1110,7 @@ docker run -d --name hlb-verify-vite -p 127.0.0.1:5173:5173 -e CHOKIDAR_USEPOLLI
   node:22-alpine sh -c "npm install --legacy-peer-deps && npm run dev -- --host 0.0.0.0 --port 5173"
 ```
 
-In Settings choose "Other OpenAI-compatible endpoint", address `http://hlb-verify-fakellm:8089/v1`, model `scripted-1`, any key. A private address is accepted because the local stack runs without login unless `GOOGLE_CLIENT_ID` is set (`ASSISTANT_ALLOW_PRIVATE_ENDPOINTS`). The script answers to words in the message: "nas" reads the build and proposes a NAS, "validate" checks the build, "search X" searches the catalog, "slow" writes a long reply to try Stop on, "fail" is a provider error.
+In Settings choose "Other OpenAI-compatible endpoint", address `http://hlb-verify-fakellm:8089/v1`, model `scripted-1`, any key. A private address is accepted because the local stack runs without login unless `GOOGLE_CLIENT_ID` is set (`ASSISTANT_ALLOW_PRIVATE_ENDPOINTS`). The script answers to words in the message: "nas" reads the build and proposes a NAS (its arguments stream slowly enough to watch the draft on the canvas), "ask" puts a budget question with three options, "skill" reads the media server skill, "validate" checks the build, "search X" searches the catalog, "slow" writes a long reply to try Stop on, "fail" is a provider error.
 
 ```bash
 docker rm -f hlb-verify-vite hlb-verify-fakellm
@@ -1264,6 +1341,14 @@ The version is in `frontend/package.json` and `backend/internal/version/version.
 A node's `ip` and a guest's `static_ip` are requests only when the mode is `static`. Before the address plan, `details.dhcp_locked` pinned a node and any non-empty `static_ip` pinned a guest; `ConvertLegacyAddressModes` rewrites stored builds at startup, and the code reads nothing else. Whatever writes a fixed address (the properties form, the guest form, the virtual network editor, the panel, the change-set engine's `static_ip`, the Proxmox import) sets the mode with it, and whatever clears it puts the mode back to auto. A `static_ip` written alone is ignored on the next save.
 
 ---
+
+### 46. `useStoreApi` is a new object in every component
+
+React Flow's `useStoreApi()` hands each component a wrapper of its own around one store. Code that batches work per canvas cannot key on that object; `lib/node-internals.ts` keys on `store.getState`, which every wrapper shares. Keyed on the wrapper, every card had a batch of one, and opening 1000 cards made 1500 store updates.
+
+### 47. A batched insert gives every row the same time
+
+GORM fills `created_at` once per INSERT statement. The topology is read back ordered by `created_at` (pitfall 18), so rows written in one statement would come back in id order and the addresses would move. `syncGraph` sets each row's time itself (`rowClock`, a microsecond apart, the resolution Postgres keeps). A save of 1000 devices was checked byte for byte against the row-by-row code: the same addresses, details and validation, twice in a row.
 
 ## Fixed Bugs (Historical)
 

@@ -4,18 +4,22 @@ import { ArrowDown, Loader2, Settings, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { useSyncState, type ProposalSummary } from '@/features/builder/api/proposals';
+import { useSyncState } from '@/features/builder/api/proposals';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { useAssistantSettings } from '@/features/settings/api/assistant-settings';
 import type { BuildKind } from '@/types';
+import type { AssistantSkill, DraftEvent } from '../api/chat';
 import { describeChanges } from '../lib/describe-changes';
+import { saveCanvasForAssistant } from '../lib/save-canvas';
 import {
   currentActivity,
   useAssistantStore,
   type ChatItem,
   type ChatMessage,
+  type ChatProposal,
   type ProposalCardStatus,
 } from '../store/assistant-store';
+import { BuildAssistantSettings } from './build-assistant-settings';
 import { Composer } from './composer';
 import { MessageList } from './message-list';
 import { ProposalCard, type ProposalReview } from './proposal-card';
@@ -26,7 +30,11 @@ type AssistantPanelProps = {
   openingProposal: boolean;
   onReview: (proposalId: string) => void;
   /** Called when the assistant created a proposal, so the builder can show it at once. */
-  onProposal: (proposal: ProposalSummary) => void;
+  onProposal: (proposal: ChatProposal) => void;
+  /** The proposal the assistant is still writing, as far as it got. */
+  onDraft?: (draft: DraftEvent) => void;
+  /** The proposal being written will not come. */
+  onDraftEnd?: () => void;
   /** Which action on the proposal under review is running, if any. */
   reviewBusy: 'apply' | 'reject' | null;
   onApply: () => void;
@@ -74,6 +82,8 @@ export function AssistantPanel({
   openingProposal,
   onReview,
   onProposal,
+  onDraft,
+  onDraftEnd,
   reviewBusy,
   onApply,
   onReject,
@@ -116,6 +126,8 @@ export function AssistantPanel({
   const [confirmClear, setConfirmClear] = useState(false);
   // A selection the user took out of the message stays out until it changes.
   const [leftOut, setLeftOut] = useState<string | null>(null);
+  // A built-in skill picked with "/" for the next message.
+  const [skill, setSkill] = useState<AssistantSkill | undefined>(undefined);
   const [away, setAway] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -173,24 +185,22 @@ export function AssistantPanel({
     if (message === draft.trim()) setDraft('');
     follow.current = true;
     setAway(false);
+    // A skill belongs to a new message, not to one added to a running turn.
+    const chosen = status === 'idle' ? skill : undefined;
+    if (chosen) setSkill(undefined);
     const accepted = await sendMessage(message, {
       selection: about ? [about.id] : undefined,
-      prepare: async () => {
-        // The assistant reads the saved build, so unsaved edits go first.
-        const builder = useBuilderStore.getState();
-        if (!builder.hasUnsavedChanges()) return;
-        try {
-          await builder.reassignAllIPs();
-        } catch {
-          toast.warning(
-            'Your latest edits could not be saved, so the assistant sees the last saved version.',
-          );
-        }
-      },
+      skill: chosen?.name,
+      prepare: saveCanvasForAssistant,
       onProposal,
+      onDraft,
+      onDraftEnd,
     });
     // A refused message goes back into the box instead of being lost.
-    if (!accepted && useAssistantStore.getState().draft === '') setDraft(message);
+    if (!accepted && useAssistantStore.getState().draft === '') {
+      setDraft(message);
+      if (chosen) setSkill(chosen);
+    }
   };
 
   const clearChat = async () => {
@@ -260,6 +270,7 @@ export function AssistantPanel({
             </p>
           )}
         </div>
+        <BuildAssistantSettings buildId={buildId} />
         <Button
           variant="ghost"
           size="icon"
@@ -353,7 +364,13 @@ export function AssistantPanel({
                   )}
                 </div>
               ) : (
-                <MessageList messages={messages} activity={activity} renderProposal={renderProposal} />
+                <MessageList
+                  messages={messages}
+                  activity={activity}
+                  renderProposal={renderProposal}
+                  canAnswer={ready && !busy && !loading && !(mine && full)}
+                  onAnswer={text => void send(text)}
+                />
               )}
             </>
           )}
@@ -396,6 +413,8 @@ export function AssistantPanel({
         onSuggestion={() =>
           void send('Check the network problems in this build and propose a fix for them.')
         }
+        skill={skill}
+        onSkillChange={setSkill}
       />
 
       <ConfirmDialog

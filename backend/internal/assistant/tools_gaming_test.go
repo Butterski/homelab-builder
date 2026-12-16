@@ -89,7 +89,7 @@ func TestGamingTools_PlanAGameServerEndToEnd(t *testing.T) {
 		t.Fatalf("a proposal must not change the build: %s", before.Text())
 	}
 
-	if _, _, err := registry.deps.Proposals.Apply(buildID, *proposed.ProposalID, owner.ID); err != nil {
+	if _, _, err := registry.deps.Proposals.Apply(buildID, *proposed.ProposalID, owner.ID, services.ApplyProposalOptions{}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 

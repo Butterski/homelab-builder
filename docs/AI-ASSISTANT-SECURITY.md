@@ -91,7 +91,11 @@ Each chat request sends:
   lets you leave it out. The browser sends only its id; the server keeps it if it belongs to the
   open build and describes the device from its own data (name, type, id);
 - a fixed instruction text, the same for every user
-  ([`backend/internal/assistant/instructions.go`](../backend/internal/assistant/instructions.go));
+  ([`backend/internal/assistant/instructions.go`](../backend/internal/assistant/instructions.go)),
+  followed by the standing rules you wrote for every project and for this one, if any;
+- a short outline of the open build (device ids, types, names, addresses, guests and cables) when
+  it changed since the model last saw it;
+- the guide of a skill you picked with `/` in the message box;
 - the results of the tools the model calls. In practice that is the build you have open (device
   names, types and specs, IP addresses, connections, VMs and services), catalog entries it searches
   for, and the configs it generates for that build. For a LAN party or game server build this
@@ -124,6 +128,13 @@ your **Apply** saves it, and one `Ctrl+Z` undoes an applied proposal.
 Code: [`backend/internal/services/proposal_service.go`](../backend/internal/services/proposal_service.go),
 `proposalPreview` in [`frontend/src/features/builder/store/builder-store.ts`](../frontend/src/features/builder/store/builder-store.ts).
 
+**Apply proposals automatically** (the assistant panel of a project, off by default) is the one
+exception you can switch on. It covers proposals from the chat only, never from an MCP client or an
+import, and only those that add or change things, have no network errors and at most 25 changes.
+The browser applies such a proposal through the same Apply, the server checks both conditions again
+before it saves, and `Ctrl+Z` undoes it. Anything else waits for your review with the reason shown.
+Code: `AutoApplyCheck` in [`backend/internal/services/proposal_service.go`](../backend/internal/services/proposal_service.go).
+
 Text inside a build (device names, notes) reaches the model as data. A reply is rendered as Markdown
 without raw HTML and without images, so a reply cannot make your browser load an address of the
 model's choosing.
@@ -155,6 +166,10 @@ Code: [`backend/internal/netguard/netguard.go`](../backend/internal/netguard/net
 ## Limits
 
 - One reply at a time per account, at most 12 model calls per message, and a 5 minute limit per turn.
+- A message stops once it has used the token limit you set in Settings (400,000 input and output
+  tokens by default; 0 for no limit). Each reply shows the tokens it used and the share read from
+  the provider's cache. Endpoints that report no usage are never stopped by it.
+- While a reply is being written you can add to it: up to 5 messages wait for the model's next step.
 - A message can be 8,000 characters. A conversation that grows past 160 stored messages has to be
   cleared; it is never trimmed silently.
 - Only the assistant's own tools are available to the model. `create_build` is not among them.
@@ -169,7 +184,10 @@ material and without chat text:
 | `assistant.key_stored` | A provider key was stored (records the provider name). |
 | `assistant.key_deleted` | A stored key was removed, by you or because the provider or endpoint changed. |
 | `assistant.tool_call` | The assistant called a state-changing tool (`propose_changes`). |
-| `proposal.created`, `proposal.applied`, `proposal.rejected`, `proposal.conflict` | The life of a proposal. |
+| `proposal.created`, `proposal.applied`, `proposal.auto_applied`, `proposal.rejected`, `proposal.conflict` | The life of a proposal. |
+| `assistant.build_settings` | The rules or auto-apply of a project changed (records the length of the rules, not their text). |
+
+Settings → AI activity lists these events and the MCP ones for your account.
 
 ## Operating it
 

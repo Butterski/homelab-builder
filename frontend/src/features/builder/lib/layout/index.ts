@@ -138,21 +138,14 @@ export interface LayoutPicture {
   cards: Array<Rect & { nodeId: string; rack: boolean; type: string }>;
   cables: Array<{ points: Point[]; tree: boolean }>;
   bounds: Rect;
-  metrics: LayoutMetrics;
 }
 
 export function pictureOf(graph: LayoutGraph): LayoutPicture {
-  const units = buildUnits(graph);
-  const forest = buildForest(units);
-  const at = new Map<string, Point>();
-  for (const id of units.order) {
-    const unit = units.units.get(id)!;
-    at.set(id, { x: unit.x, y: unit.y });
-  }
+  const { units, forest, at } = asPlaced(graph);
   const types = new Map(graph.nodes.map(node => [node.id, node.type]));
-  const metrics = units.order.length > 0 ? measureLayout(units, forest, at) : EMPTY_METRICS;
+  const cards = cardsOf(units, at);
   return {
-    cards: cardsOf(units, at).map(card => ({
+    cards: cards.map(card => ({
       ...card,
       rack: types.get(card.nodeId) === 'rack',
       type: types.get(card.nodeId) ?? 'pc',
@@ -161,7 +154,27 @@ export function pictureOf(graph: LayoutGraph): LayoutPicture {
       points: routeOf(link, at),
       tree: forest.tree.has(link.id),
     })),
-    bounds: metrics.bounds,
-    metrics,
+    bounds: boundsOf(cards),
   };
+}
+
+/**
+ * The layout metrics of a graph as it stands: overlaps, crossings, cables over
+ * cards. Quadratic in the number of cables; a thumbnail does not need it.
+ */
+export function metricsOf(graph: LayoutGraph): LayoutMetrics {
+  const { units, forest, at } = asPlaced(graph);
+  return units.order.length > 0 ? measureLayout(units, forest, at) : EMPTY_METRICS;
+}
+
+/** The units of a graph where its cards stand now. */
+function asPlaced(graph: LayoutGraph) {
+  const units = buildUnits(graph);
+  const forest = buildForest(units);
+  const at = new Map<string, Point>();
+  for (const id of units.order) {
+    const unit = units.units.get(id)!;
+    at.set(id, { x: unit.x, y: unit.y });
+  }
+  return { units, forest, at };
 }

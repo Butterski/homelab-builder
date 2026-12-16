@@ -146,6 +146,11 @@ export function McpAccessCard() {
                           {buildName(token.build_id)}
                         </Badge>
                       )}
+                      {token.tools && token.tools.length > 0 && (
+                        <Badge variant="outline" title={token.tools.join(', ')}>
+                          {token.tools.length} {token.tools.length === 1 ? 'tool' : 'tools'}
+                        </Badge>
+                      )}
                     </div>
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">
                       <code className="font-mono">{token.prefix}…</code> · Created{' '}

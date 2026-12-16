@@ -176,3 +176,43 @@ func TestRegistry_OnlyStateChangingCallsAreAudited(t *testing.T) {
 		t.Fatalf("proposal should be linked to the chat thread: %+v", proposal)
 	}
 }
+
+func TestGetBuild_ShowsLocalDomainAndTrafficRules(t *testing.T) {
+	registry, tx, builds := newRegistry(t)
+	owner := testutil.User(t, tx)
+	build, err := builds.Create(owner.ID, services.SyncGraphInput{Name: "Lab"})
+	if err != nil {
+		t.Fatalf("create build: %v", err)
+	}
+	ctx := context.Background()
+	reader := Actor{UserID: owner.ID, Scope: ScopeRead, Source: services.ProposalSourceMCP}
+	read := func() map[string]any {
+		t.Helper()
+		result, err := registry.Call(ctx, reader, ContextMCP, "get_build", json.RawMessage(`{"build_id":"`+build.ID.String()+`"}`))
+		if err != nil {
+			t.Fatalf("get_build: %v", err)
+		}
+		raw, _ := json.Marshal(result.Data)
+		var view map[string]any
+		_ = json.Unmarshal(raw, &view)
+		return view
+	}
+	if view := read(); view["local_domain"] != "home.arpa" || view["traffic_rules"] != nil {
+		t.Fatalf("defaults: domain %v, rules %v", view["local_domain"], view["traffic_rules"])
+	}
+
+	zone := uuid.NewString()
+	if _, err := builds.UpdateAndCalculate(build.ID, owner.ID, services.SyncGraphInput{
+		Name: "Lab", Revision: build.Revision,
+		Settings: map[string]any{"local_domain": "lab.example", "traffic": map[string]any{"rules": []any{
+			map[string]any{"from": zone, "to": "internet", "action": "block", "ports": []string{"any"}},
+		}}},
+	}, services.NewIPService(tx)); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	view := read()
+	rules, _ := view["traffic_rules"].([]any)
+	if view["local_domain"] != "lab.example" || len(rules) != 1 || rules[0].(map[string]any)["from"] != zone {
+		t.Fatalf("stored settings: domain %v, rules %v", view["local_domain"], view["traffic_rules"])
+	}
+}

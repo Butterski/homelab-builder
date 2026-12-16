@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Butterski/homelab-builder/backend/internal/llm"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -137,6 +138,10 @@ type AssistantSettingsView struct {
 	Providers             []llm.Preset `json:"providers"`
 	AllowPrivateEndpoints bool         `json:"allow_private_endpoints"`
 	MasterKeySource       string       `json:"master_key_source"`
+	// Rules are the owner's standing instructions for every build.
+	Rules string `json:"rules"`
+	// TurnTokenLimit stops a turn past this many tokens; 0 means no limit.
+	TurnTokenLimit int `json:"turn_token_limit"`
 }
 
 // UpdateAssistantSettingsInput changes the fields that are set. APIKey is
@@ -147,7 +152,19 @@ type UpdateAssistantSettingsInput struct {
 	Model    *string `json:"model"`
 	BaseURL  *string `json:"base_url"`
 	APIKey   *string `json:"api_key"`
+	Rules    *string `json:"rules"`
+	// TurnTokenLimit is 0 (no limit) or between MinTurnTokenLimit and MaxTurnTokenLimit.
+	TurnTokenLimit *int `json:"turn_token_limit"`
 }
+
+// Limits of the owner's assistant settings.
+const (
+	MaxAssistantRulesChars = 4000
+	MinTurnTokenLimit      = 20000
+	MaxTurnTokenLimit      = 5000000
+	// DefaultTurnTokenLimit applies until the owner sets another.
+	DefaultTurnTokenLimit = 400000
+)
 
 // AssistantCredentials is a resolved configuration with the decrypted key.
 // It must not be stored, logged or returned to a client.
@@ -156,6 +173,22 @@ type AssistantCredentials struct {
 	Model    string
 	BaseURL  string
 	APIKey   string
+	// Rules are the owner's standing instructions for every build.
+	Rules string
+	// TurnTokenLimit stops a turn past this many tokens; 0 means no limit.
+	TurnTokenLimit int
+}
+
+// validateRules checks standing rules written by an owner.
+func validateRules(rules string) (string, error) {
+	rules = strings.TrimSpace(rules)
+	if utf8.RuneCountInString(rules) > MaxAssistantRulesChars {
+		return "", fmt.Errorf("%w: rules are longer than %d characters", ErrAssistantInput, MaxAssistantRulesChars)
+	}
+	if strings.ContainsRune(rules, 0) {
+		return "", fmt.Errorf("%w: rules must not contain NUL characters", ErrAssistantInput)
+	}
+	return rules, nil
 }
 
 // keyAAD binds a sealed key to its owner: a ciphertext copied into another
@@ -168,12 +201,21 @@ func (s *AssistantSettingsService) load(userID uuid.UUID) (*models.AssistantSett
 	var settings models.AssistantSettings
 	err := s.db.First(&settings, "user_id = ?", userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return &models.AssistantSettings{UserID: userID}, nil
+		return &models.AssistantSettings{UserID: userID, TurnTokenLimit: DefaultTurnTokenLimit}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &settings, nil
+}
+
+// Rules returns the owner's standing rules for every build ("" when none).
+func (s *AssistantSettingsService) Rules(userID uuid.UUID) string {
+	settings, err := s.load(userID)
+	if err != nil {
+		return ""
+	}
+	return settings.Rules
 }
 
 func (s *AssistantSettingsService) keyUsable(settings *models.AssistantSettings) bool {
@@ -211,6 +253,7 @@ func (s *AssistantSettingsService) view(settings *models.AssistantSettings) *Ass
 		HasKey: len(settings.KeyCiphertext) > 0, KeyHint: settings.KeyHint, KeyUsable: usable,
 		Ready:     s.ready(settings, usable),
 		Providers: llm.Presets, AllowPrivateEndpoints: s.allowPrivate,
+		Rules: settings.Rules, TurnTokenLimit: settings.TurnTokenLimit,
 	}
 	if s.keyring != nil {
 		view.MasterKeySource = s.keyring.Source
@@ -348,9 +391,30 @@ func (s *AssistantSettingsService) Update(userID uuid.UUID, in UpdateAssistantSe
 	if in.Enabled != nil {
 		settings.Enabled = *in.Enabled
 	}
+	if in.Rules != nil {
+		rules, err := validateRules(*in.Rules)
+		if err != nil {
+			return nil, err
+		}
+		settings.Rules = rules
+	}
+	if in.TurnTokenLimit != nil {
+		limit := *in.TurnTokenLimit
+		if limit != 0 && (limit < MinTurnTokenLimit || limit > MaxTurnTokenLimit) {
+			return nil, fmt.Errorf("%w: the token limit must be 0 (no limit) or between %d and %d", ErrAssistantInput, MinTurnTokenLimit, MaxTurnTokenLimit)
+		}
+		settings.TurnTokenLimit = limit
+	}
 
 	if err := s.db.Save(settings).Error; err != nil {
 		return nil, err
+	}
+	// Creating a row leaves a zero to the column default; "no limit" is a zero
+	// the owner chose, so it is written explicitly.
+	if settings.TurnTokenLimit == 0 {
+		if err := s.db.Model(&models.AssistantSettings{}).Where("user_id = ?", userID).Update("turn_token_limit", 0).Error; err != nil {
+			return nil, err
+		}
 	}
 	// The audit log records that a key was stored or removed, never the key.
 	if newKey != "" {
@@ -411,7 +475,10 @@ func (s *AssistantSettingsService) resolve(userID uuid.UUID, forChat bool) (*Ass
 	if !ok || (forChat && strings.TrimSpace(settings.Model) == "") {
 		return nil, ErrAssistantNotConfigured
 	}
-	credentials := &AssistantCredentials{Provider: settings.Provider, Model: settings.Model, BaseURL: settings.BaseURL}
+	credentials := &AssistantCredentials{
+		Provider: settings.Provider, Model: settings.Model, BaseURL: settings.BaseURL,
+		Rules: settings.Rules, TurnTokenLimit: settings.TurnTokenLimit,
+	}
 	if len(settings.KeyCiphertext) > 0 {
 		plaintext, err := s.keyring.Open(settings.KeyCiphertext, settings.KeyNonce, settings.KeyVersion, keyAAD(userID))
 		if err != nil {

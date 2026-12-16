@@ -9,7 +9,8 @@ import { useBuilderStore } from '../store/builder-store';
 type ProposalReviewBarProps = {
   /** Which action is running, if any; disables the buttons. */
   busy: 'apply' | 'reject' | null;
-  onApply: () => void;
+  /** Applies the proposal without the operations in `exclude`. */
+  onApply: (exclude?: number[]) => void;
   onReject: (reason: string) => void;
   onClose: () => void;
   /** Opens the list of changes in the side panel, when there is one to open. */
@@ -31,9 +32,20 @@ const SETTLED: Record<Exclude<ProposalStatus, 'pending'>, string> = {
 export function ProposalReviewBar(props: ProposalReviewBarProps) {
   const proposal = useBuilderStore(state => state.proposalPreview?.proposal);
   const changed = useBuilderStore(state => state.proposalPreview?.changedNodeIds);
+  const draft = useBuilderStore(state => state.proposalPreview?.draft);
+  const excluded = useBuilderStore(state => state.proposalPreview?.excluded);
   if (!proposal || !changed) return null;
   // Keyed by the proposal: a different one starts from the overview again.
-  return <ReviewBar key={proposal.id} proposal={proposal} changed={changed} {...props} />;
+  return (
+    <ReviewBar
+      key={proposal.id}
+      proposal={proposal}
+      changed={changed}
+      draft={draft}
+      excluded={excluded}
+      {...props}
+    />
+  );
 }
 
 function ReviewBar({
@@ -44,15 +56,24 @@ function ReviewBar({
   onReject,
   onClose,
   onShowChanges,
-}: ProposalReviewBarProps & { proposal: Proposal; changed: string[] }) {
+  draft,
+  excluded,
+}: ProposalReviewBarProps & {
+  proposal: Proposal;
+  changed: string[];
+  draft?: { operations: number };
+  excluded?: number[];
+}) {
   const focusProposalNodes = useBuilderStore(state => state.focusProposalNodes);
   // Which change the canvas is looking at; -1 while it shows all of them.
   const [position, setPosition] = useState(-1);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
 
-  const pending = proposal.status === 'pending';
+  const pending = proposal.status === 'pending' && !draft;
   const total = proposal.diff.counts.total;
+  const ops = proposal.op_list?.length ?? 0;
+  const leftOut = excluded?.length ?? 0;
 
   const step = (delta: number) => {
     if (changed.length === 0) return;
@@ -80,14 +101,27 @@ function ReviewBar({
           <Sparkles className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 max-w-64">
-          <p className="truncate text-sm font-medium">
-            {proposerName(proposal)} proposes {total} {total === 1 ? 'change' : 'changes'}
-          </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {pending
-              ? 'This is a preview. Nothing is saved until you apply.'
-              : SETTLED[proposal.status as Exclude<ProposalStatus, 'pending'>]}
-          </p>
+          {draft ? (
+            <>
+              <p className="truncate text-sm font-medium" role="status">
+                Drafting… {draft.operations} {draft.operations === 1 ? 'change' : 'changes'}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                The assistant is still writing this proposal.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="truncate text-sm font-medium">
+                {proposerName(proposal)} proposes {total} {total === 1 ? 'change' : 'changes'}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                {pending
+                  ? 'This is a preview. Nothing is saved until you apply.'
+                  : SETTLED[proposal.status as Exclude<ProposalStatus, 'pending'>]}
+              </p>
+            </>
+          )}
         </div>
 
         {changed.length > 1 && (
@@ -155,9 +189,13 @@ function ReviewBar({
               >
                 Reject
               </Button>
-              <Button size="sm" onClick={onApply} disabled={busy !== null}>
+              <Button
+                size="sm"
+                onClick={() => onApply(leftOut > 0 ? excluded : undefined)}
+                disabled={busy !== null || (ops > 0 && leftOut >= ops)}
+              >
                 {busy === 'apply' && <Loader2 className="animate-spin" />}
-                Apply
+                {leftOut > 0 ? `Apply ${ops - leftOut} of ${ops} changes` : 'Apply'}
               </Button>
             </div>
           ))}

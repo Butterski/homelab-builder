@@ -1,8 +1,23 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { HardwareNode } from './hardware-node';
 
+// What React Flow's store tells a card: where the view is and what it measured.
+const flow = vi.hoisted(() => ({
+  state: {
+    nodeLookup: new Map<string, unknown>(),
+    transform: [0, 0, 1] as [number, number, number],
+    width: 0,
+    height: 0,
+  },
+}));
+
+afterEach(() => {
+  flow.state = { nodeLookup: new Map(), transform: [0, 0, 1], width: 0, height: 0 };
+});
+
 vi.mock('@xyflow/react', () => ({
+  useStore: (selector: (state: unknown) => unknown) => selector(flow.state),
   Handle: ({ id, title, style }: { id?: string; title?: string; style?: React.CSSProperties }) => (
     <div data-testid="handle" data-handle-id={id} title={title} style={style} />
   ),
@@ -12,7 +27,11 @@ vi.mock('@xyflow/react', () => ({
     Top: 'top',
     Bottom: 'bottom',
   },
-  useUpdateNodeInternals: () => vi.fn(),
+}));
+
+vi.mock('../lib/node-internals', () => ({
+  useBatchedNodeInternals: () => vi.fn(),
+  connectionCount: () => 0,
 }));
 
 vi.mock('../store/builder-store', () => ({
@@ -296,5 +315,52 @@ describe('HardwareNode handles', () => {
     const port = screen.getByTitle('eth1 · DMZ · 172.16.0.1/30 · lab');
     expect(port.style.getPropertyValue('--node-accent')).toBe('#f97316');
     expect(screen.getByTitle('eth0').style.getPropertyValue('--node-accent')).toBe('');
+  });
+});
+
+describe('HardwareNode zoomed out', () => {
+  const card = (data: Record<string, unknown>) => (
+    <HardwareNode
+      id="sw-1"
+      selected={false}
+      data={{ vms: [], internal_components: [], ...data } as never}
+      dragging={false}
+      draggable
+      selectable
+      deletable
+      zIndex={1}
+      type="hardware"
+      positionAbsoluteX={0}
+      positionAbsoluteY={0}
+      isConnectable
+    />
+  );
+  const measured = { measured: { width: 260, height: 180 }, internals: { positionAbsolute: { x: 0, y: 0 } } };
+
+  it('draws only the frame and name, at the size it was measured, with every handle', () => {
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), transform: [0, 0, 0.2], width: 1600, height: 1000 };
+    const { container } = render(card({ label: 'Core switch', type: 'switch', ip: '10.0.0.2', details: { ports: 8 } }));
+
+    expect(screen.getByText(/core switch/i)).toBeInTheDocument();
+    expect(screen.queryByText('10.0.0.2')).not.toBeInTheDocument();
+    const shell = container.querySelector('.hardware-node-far') as HTMLElement;
+    expect(shell.style.width).toBe('260px');
+    expect(shell.style.height).toBe('180px');
+    // Cables keep their ends: the handles are those of the full card.
+    expect(screen.getAllByTestId('handle').map(handle => handle.getAttribute('data-handle-id'))).toEqual([
+      'target-0', 'eth0', 'eth1', 'eth2', 'eth3', 'eth4', 'eth5', 'eth6', 'eth7', 'pwr-in-0',
+    ]);
+  });
+
+  it('draws a card off the screen far and one on it in full', () => {
+    const offScreen = { ...measured, internals: { positionAbsolute: { x: 5000, y: 0 } } };
+    flow.state = { nodeLookup: new Map([['sw-1', offScreen]]), transform: [0, 0, 1], width: 1600, height: 1000 };
+    const { container, unmount } = render(card({ label: 'Edge switch', type: 'switch', ip: '10.0.0.3', details: { ports: 8 } }));
+    expect(container.querySelector('.hardware-node-far')).not.toBeNull();
+    unmount();
+
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), transform: [0, 0, 1], width: 1600, height: 1000 };
+    render(card({ label: 'Edge switch', type: 'switch', ip: '10.0.0.3', details: { ports: 8 } }));
+    expect(screen.getByText('10.0.0.3')).toBeInTheDocument();
   });
 });

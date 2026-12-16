@@ -156,7 +156,22 @@ func proposeChanges(_ context.Context, r *Registry, actor Actor, args json.RawMe
 	if len(validation.Errors)+len(validation.Warnings) > 0 {
 		summary += ", " + validation.summary()
 	}
-	return &Result{ProposalID: &proposal.ID, Data: data, Summary: summary, Focus: touchedNodes(proposal.Diff)}, nil
+	result := &Result{ProposalID: &proposal.ID, Data: data, Summary: summary, Focus: touchedNodes(proposal.Diff)}
+	// The owner may let chat proposals apply themselves. The browser applies
+	// it, and the server checks again then; here the model learns what to say.
+	if actor.Source == services.ProposalSourceChat && r.deps.BuildSettings != nil {
+		if settings, err := r.deps.BuildSettings.Get(actor.UserID, buildID); err == nil && settings.AutoApply {
+			if ok, reason := services.AutoApplyCheck(proposal); ok {
+				result.AutoApply = true
+				data["next"] = "The owner has auto-apply on for this build: HLBuilder applies this proposal on their canvas now and they can undo it. " +
+					"Say in a sentence what changed."
+			} else {
+				result.AutoApplyReason = reason
+				data["next"] = next + " Auto-apply is on, but this proposal needs the owner's review because " + reason + "."
+			}
+		}
+	}
+	return result, nil
 }
 
 // touchedNodes lists the nodes a proposal adds, changes or removes, including

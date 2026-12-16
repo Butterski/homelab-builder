@@ -1,5 +1,7 @@
-import { memo, useEffect, useState } from 'react';
-import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { Handle, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import { connectionCount, useBatchedNodeInternals } from '../lib/node-internals';
+import { estimateNodeSize } from '../lib/layout/from-flow';
 import {
   Server,
   Router,
@@ -27,6 +29,7 @@ import {
 import { Card } from '../../../components/ui/card';
 import { cn } from '../../../lib/utils';
 import type {
+  HardwareNode as HardwareNodeType,
   HardwareType,
   VirtualMachine,
   HardwareComponent,
@@ -350,7 +353,51 @@ const POOL_HINT_NODE_TYPES: HardwareType[] = [
   'nas',
 ];
 
+/**
+ * Below this zoom a card is drawn as its frame and name only: its details
+ * cannot be read, and on a canvas of a thousand devices the full cards are
+ * most of what the browser has to lay out and paint.
+ */
+export const FAR_ZOOM = 0.45;
+/** A build with more cards than this opens with every card drawn far until it is shown whole. */
+export const FAR_START_CARDS = 150;
+/** How far outside the screen, in screen pixels, a card is still drawn in full. */
+const NEAR_MARGIN = 300;
+
+/**
+ * Whether a card is drawn far: zoomed out, or off the screen. A card that was
+ * never measured is drawn in full, except in a large build, where it starts
+ * far at its estimated size and is fitted into view first.
+ */
+function drawnFar(state: ReactFlowState, id: string): boolean {
+  const node = state.nodeLookup.get(id);
+  const width = node?.measured?.width;
+  const height = node?.measured?.height;
+  if (!node || !width || !height) return state.nodeLookup.size > FAR_START_CARDS;
+  const [tx, ty, zoom] = state.transform;
+  if (zoom < FAR_ZOOM) return true;
+  // No size for the canvas yet (tests, a hidden tab): nothing is off screen.
+  if (!state.width || !state.height) return false;
+  const left = node.internals.positionAbsolute.x * zoom + tx;
+  const top = node.internals.positionAbsolute.y * zoom + ty;
+  return (
+    left + width * zoom < -NEAR_MARGIN ||
+    top + height * zoom < -NEAR_MARGIN ||
+    left > state.width + NEAR_MARGIN ||
+    top > state.height + NEAR_MARGIN
+  );
+}
+
 export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
+  const far = useStore(useCallback((state: ReactFlowState) => drawnFar(state, id), [id]));
+  // A far card keeps the size React Flow measured, so its handles, and the
+  // cables on them, stay where they are.
+  const measuredWidth = useStore(
+    useCallback((state: ReactFlowState) => state.nodeLookup.get(id)?.measured?.width, [id]),
+  );
+  const measuredHeight = useStore(
+    useCallback((state: ReactFlowState) => state.nodeLookup.get(id)?.measured?.height, [id]),
+  );
   const [collapsed, setCollapsed] = useState(false);
   const nodeData = data as unknown as HardwareNodeData;
   const details = nodeData.details ?? {};
@@ -392,7 +439,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const hasIpWarning = nodeIssues.some(issue => issue.type === 'warning');
 
   // React flow handles dynamically
-  const updateNodeInternals = useUpdateNodeInternals();
+  const updateNodeInternals = useBatchedNodeInternals();
   const numPorts = nodeHasDynamicPorts(nodeData.type)
     ? Math.max(1, getNodePortCount(nodeData.type, nodeData.details?.ports))
     : 1;
@@ -481,12 +528,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
 
   // Count edges connected to this node so updateNodeInternals re-fires when
   // a new connection is made (otherwise new edges render at center-bottom).
-  const connectedEdgeCount = useBuilderStore(s =>
-    (s.proposalPreview?.edges ?? s.edges).reduce(
-      (n, e) => n + (e.source === id || e.target === id ? 1 : 0),
-      0,
-    ),
-  );
+  const connectedEdgeCount = useBuilderStore(s => connectionCount(s.proposalPreview?.edges ?? s.edges, id));
 
   // Double-rAF defers the call past ReactFlow's own internal render cycle.
   // useLayoutEffect fires before ReactFlow re-processes its node graph, so it
@@ -551,6 +593,125 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const showResourceBars = isCompute && hasVMs && (totalCpu > 0 || totalRamMB > 0 || totalStorageGb > 0);
   const cpuPercent = clampPercent(cpuUsageRatio);
   const ramPercent = clampPercent(ramUsageRatio);
+
+  const handles = (
+    <>
+      {networkPorts && (
+        <>
+          {/* Target Port (Top, for incoming cables) */}
+          <Handle
+            type="target"
+            position={Position.Top}
+            id="target-0"
+            style={portStyle('target-0')}
+            className="node-flow-handle node-flow-handle-target bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all"
+            title={portTitle('target-0')}
+          />
+  
+          {/* Source Ports (Bottom, for outgoing cables) */}
+          {nodeHasDynamicPorts(nodeData.type) ? (
+            (() => {
+              const portSpacing = 100 / (numPorts + 1);
+              return Array.from({ length: numPorts }).map((_, i) => (
+                <Handle
+                  key={`port-eth${i}`}
+                  id={`eth${i}`}
+                  type="source"
+                  position={Position.Bottom}
+                  style={{ left: `${portSpacing * (i + 1)}%`, ...portStyle(`eth${i}`) }}
+                  className="node-flow-handle bg-muted-foreground! size-2 border! border-background! rounded-sm! hover:scale-125 transition-all"
+                  title={portTitle(`eth${i}`)}
+                />
+              ));
+            })()
+          ) : (
+            // 1 Port for all other components (servers, PCs, HBA, GPU)
+            <Handle
+              id="eth0"
+              type="source"
+              position={Position.Bottom}
+              style={portStyle('eth0')}
+              className="node-flow-handle bg-muted-foreground! size-3 border-2! border-background! rounded-sm! hover:scale-125 transition-all"
+              title={portTitle('eth0')}
+            />
+          )}
+        </>
+      )}
+  
+      {/* Power inputs (Top), one per power supply */}
+      {Array.from({ length: powerInputs }).map((_, i) => (
+        <Handle
+          key={`pwr-in-${i}`}
+          id={`${POWER_IN_PREFIX}${i}`}
+          type="target"
+          position={Position.Top}
+          style={
+            {
+              left: `${powerInputLeft(i, powerInputs, networkPorts)}%`,
+              '--node-accent': POWER_COLOR,
+            } as React.CSSProperties
+          }
+          className="node-flow-handle node-power-handle"
+          title={`PSU ${i + 1}`}
+        />
+      ))}
+  
+      {/* Sockets (Bottom) of a UPS, PDU or power outlet */}
+      {Array.from({ length: powerOutputs }).map((_, i) => (
+        <Handle
+          key={`pwr-out-${i}`}
+          id={`${POWER_OUT_PREFIX}${i}`}
+          type="source"
+          position={Position.Bottom}
+          style={
+            {
+              left: `${powerOutputLeft(i, powerOutputs)}%`,
+              '--node-accent': POWER_COLOR,
+            } as React.CSSProperties
+          }
+          className="node-flow-handle node-power-handle"
+          title={`Socket ${i + 1}`}
+        />
+      ))}
+    </>
+  );
+
+  if (far) {
+    const size =
+      measuredWidth && measuredHeight
+        ? { width: measuredWidth, height: measuredHeight }
+        : estimateNodeSize({
+            id,
+            name: nodeData.label,
+            type: nodeData.type,
+            ip: nodeData.ip,
+            details,
+            vms,
+            internal_components: components,
+          } as HardwareNodeType);
+    return (
+      <div
+        className="hardware-node-shell hardware-node-far relative"
+        style={{ '--node-accent': cfg.color, width: size.width, height: size.height } as React.CSSProperties}
+      >
+        <div
+          className={cn(
+            'hardware-node-far-card',
+            hasResourceWarning || hasIpError
+              ? 'border-destructive'
+              : maxResourceUsage >= 0.8 || hasIpWarning
+                ? 'border-orange-500'
+                : '',
+            selected ? 'hardware-node-far-selected' : '',
+          )}
+        >
+          <div className="node-accent-rail" />
+          <span className="hardware-node-far-label">{displayLabel}</span>
+        </div>
+        {handles}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -976,83 +1137,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
         )}
       </Card>
 
-      {networkPorts && (
-        <>
-          {/* Target Port (Top, for incoming cables) */}
-          <Handle
-            type="target"
-            position={Position.Top}
-            id="target-0"
-            style={portStyle('target-0')}
-            className="node-flow-handle node-flow-handle-target bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all"
-            title={portTitle('target-0')}
-          />
-
-          {/* Source Ports (Bottom, for outgoing cables) */}
-          {nodeHasDynamicPorts(nodeData.type) ? (
-            (() => {
-              const portSpacing = 100 / (numPorts + 1);
-              return Array.from({ length: numPorts }).map((_, i) => (
-                <Handle
-                  key={`port-eth${i}`}
-                  id={`eth${i}`}
-                  type="source"
-                  position={Position.Bottom}
-                  style={{ left: `${portSpacing * (i + 1)}%`, ...portStyle(`eth${i}`) }}
-                  className="node-flow-handle bg-muted-foreground! size-2 border! border-background! rounded-sm! hover:scale-125 transition-all"
-                  title={portTitle(`eth${i}`)}
-                />
-              ));
-            })()
-          ) : (
-            // 1 Port for all other components (servers, PCs, HBA, GPU)
-            <Handle
-              id="eth0"
-              type="source"
-              position={Position.Bottom}
-              style={portStyle('eth0')}
-              className="node-flow-handle bg-muted-foreground! size-3 border-2! border-background! rounded-sm! hover:scale-125 transition-all"
-              title={portTitle('eth0')}
-            />
-          )}
-        </>
-      )}
-
-      {/* Power inputs (Top), one per power supply */}
-      {Array.from({ length: powerInputs }).map((_, i) => (
-        <Handle
-          key={`pwr-in-${i}`}
-          id={`${POWER_IN_PREFIX}${i}`}
-          type="target"
-          position={Position.Top}
-          style={
-            {
-              left: `${powerInputLeft(i, powerInputs, networkPorts)}%`,
-              '--node-accent': POWER_COLOR,
-            } as React.CSSProperties
-          }
-          className="node-flow-handle node-power-handle"
-          title={`PSU ${i + 1}`}
-        />
-      ))}
-
-      {/* Sockets (Bottom) of a UPS, PDU or power outlet */}
-      {Array.from({ length: powerOutputs }).map((_, i) => (
-        <Handle
-          key={`pwr-out-${i}`}
-          id={`${POWER_OUT_PREFIX}${i}`}
-          type="source"
-          position={Position.Bottom}
-          style={
-            {
-              left: `${powerOutputLeft(i, powerOutputs)}%`,
-              '--node-accent': POWER_COLOR,
-            } as React.CSSProperties
-          }
-          className="node-flow-handle node-power-handle"
-          title={`Socket ${i + 1}`}
-        />
-      ))}
+      {handles}
     </div>
   );
   // React Flow also hands a node its position and whether it is being dragged.

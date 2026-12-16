@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,38 @@ var (
 	ErrProposalNotPending = errors.New("proposal is no longer pending")
 	// ErrProposalConflict means the build changed so the proposal no longer applies.
 	ErrProposalConflict = errors.New("proposal conflicts with the current build")
+	// ErrSubsetInvalid means the operations left after an exclusion do not
+	// apply on their own. The proposal stays pending.
+	ErrSubsetInvalid = errors.New("the remaining changes do not fit the build on their own")
+	// ErrNotAutoEligible means a proposal may not be applied automatically.
+	ErrNotAutoEligible = errors.New("this proposal needs the owner's review")
 )
+
+// SubsetError is a rejection of the operations kept after an exclusion.
+type SubsetError struct{ Message string }
+
+func (e *SubsetError) Error() string { return e.Message }
+func (e *SubsetError) Unwrap() error { return ErrSubsetInvalid }
+
+// maxAutoApplyChanges bounds a proposal that may be applied without review.
+const maxAutoApplyChanges = 25
+
+// ApplyProposalOptions change how Apply writes a proposal.
+type ApplyProposalOptions struct {
+	// Exclude lists operations to leave out; operations that need them are
+	// left out with them.
+	Exclude []int
+	// Auto applies without review; refused unless the proposal and the
+	// build's settings allow it.
+	Auto bool
+}
+
+// SubsetPreview is what a proposal would do without some of its operations.
+type SubsetPreview struct {
+	Excluded []int           `json:"excluded"`
+	Diff     json.RawMessage `json:"diff"`
+	Preview  ProposalPreview `json:"preview"`
+}
 
 // ProposalService stages LLM-suggested changes. Nothing reaches a build until
 // its owner applies the proposal.
@@ -73,6 +105,8 @@ type ProposalSummary struct {
 	AppliedRevision *uint64    `json:"applied_revision,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	// ExcludedOps are the operations the owner left out when applying.
+	ExcludedOps []int `json:"excluded_ops,omitempty"`
 }
 
 // SyncState is what an open builder polls to notice outside changes.
@@ -94,13 +128,172 @@ func SummarizeProposal(proposal *models.BuildProposal) ProposalSummary {
 		Counts DiffCounts `json:"counts"`
 	}
 	_ = json.Unmarshal(proposal.Diff, &diff)
-	return ProposalSummary{
+	summary := ProposalSummary{
 		ID: proposal.ID, BuildID: proposal.BuildID, Summary: proposal.Summary,
 		Source: proposal.Source, SourceLabel: proposal.SourceLabel,
 		Status: proposal.Status, StatusReason: proposal.StatusReason, Counts: diff.Counts,
 		BaseRevision: proposal.BaseRevision, AppliedRevision: proposal.AppliedRevision,
 		CreatedAt: proposal.CreatedAt, ResolvedAt: proposal.ResolvedAt,
 	}
+	if len(proposal.ExcludedOps) > 0 {
+		_ = json.Unmarshal(proposal.ExcludedOps, &summary.ExcludedOps)
+		if len(summary.ExcludedOps) == 0 {
+			summary.ExcludedOps = nil
+		}
+	}
+	return summary
+}
+
+// AutoApplyCheck reports whether a proposal may be applied without the
+// owner's review, and if not, why, in words that finish "because ...".
+func AutoApplyCheck(proposal *models.BuildProposal) (bool, string) {
+	if proposal.Source != ProposalSourceChat {
+		return false, "it did not come from the chat"
+	}
+	var diff struct {
+		Counts DiffCounts `json:"counts"`
+	}
+	_ = json.Unmarshal(proposal.Diff, &diff)
+	counts := diff.Counts
+	if counts.NodesRemoved+counts.ConnectionsRemoved+counts.VMsRemoved+counts.ComponentsRemoved > 0 {
+		return false, "it removes something"
+	}
+	if counts.Total > maxAutoApplyChanges {
+		return false, fmt.Sprintf("it has more than %d changes", maxAutoApplyChanges)
+	}
+	var preview struct {
+		Validation struct {
+			Errors []json.RawMessage `json:"errors"`
+		} `json:"validation"`
+	}
+	_ = json.Unmarshal(proposal.Preview, &preview)
+	if len(preview.Validation.Errors) > 0 {
+		return false, "the network check found errors"
+	}
+	return true, ""
+}
+
+// DraftTopology applies the operations of a proposal that is still being
+// written to base, in memory. Checks of the whole result are skipped and no
+// addresses are calculated; nothing is stored.
+func (s *ProposalService) DraftTopology(base *models.Build, userID uuid.UUID, ops []TopologyOp) (*models.Build, ProposalDiff, error) {
+	input, err := BuildToSyncInput(base)
+	if err != nil {
+		return nil, ProposalDiff{}, err
+	}
+	opts := s.applyOptions(userID)
+	opts.Draft = true
+	applied, err := ApplyTopologyOps(input, ops, opts)
+	if err != nil {
+		return nil, ProposalDiff{}, err
+	}
+	draft, err := SyncInputAsBuild(base, applied.Input)
+	if err != nil {
+		return nil, ProposalDiff{}, err
+	}
+	return draft, DiffBuilds(base, draft), nil
+}
+
+// keptOps drops the excluded operations and those that need them. It refuses
+// an exclusion that leaves nothing.
+func keptOps(ops []TopologyOp, exclude []int) ([]TopologyOp, []int, error) {
+	closure, err := DependencyClosure(DescribeProposalOps(ops, nil, nil), exclude)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(closure) >= len(ops) {
+		return nil, nil, ErrInvalidExclusion
+	}
+	kept := make([]TopologyOp, 0, len(ops)-len(closure))
+	for i, op := range ops {
+		if !slices.Contains(closure, i) {
+			kept = append(kept, op)
+		}
+	}
+	return kept, closure, nil
+}
+
+// PreviewSubset shows what a pending proposal would do without some of its
+// operations. Nothing is stored and the proposal stays as it is.
+func (s *ProposalService) PreviewSubset(buildID, proposalID, userID uuid.UUID, exclude []int) (*SubsetPreview, error) {
+	proposal, err := s.Get(buildID, proposalID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if proposal.Status != ProposalPending {
+		return nil, ErrProposalNotPending
+	}
+	var ops []TopologyOp
+	if err := json.Unmarshal(proposal.Operations, &ops); err != nil {
+		return nil, err
+	}
+	kept, closure, err := keptOps(ops, exclude)
+	if err != nil {
+		return nil, err
+	}
+	build, err := s.builds.GetOwned(buildID, userID)
+	if err != nil {
+		return nil, err
+	}
+	input, err := BuildToSyncInput(build)
+	if err != nil {
+		return nil, err
+	}
+	var preview *TopologyPreview
+	applied, err := ApplyTopologyOps(input, kept, s.applyOptions(userID))
+	if err == nil {
+		preview, err = s.builds.PreviewTopology(buildID, userID, applied.Input, s.ip)
+	}
+	if err != nil {
+		if isTopologyRejection(err) {
+			return nil, &SubsetError{Message: conflictReason(err)}
+		}
+		return nil, err
+	}
+	preview.Build.Thumbnail = ""
+	return &SubsetPreview{
+		Excluded: closure,
+		Diff:     marshalDiff(DiffBuilds(build, preview.Build)),
+		Preview:  ProposalPreview{Build: preview.Build, Validation: preview.Validation},
+	}, nil
+}
+
+// describeOps fills a proposal's op list for a review.
+func (s *ProposalService) describeOps(proposal *models.BuildProposal, current *models.Build) {
+	var ops []TopologyOp
+	if json.Unmarshal(proposal.Operations, &ops) != nil {
+		return
+	}
+	var preview ProposalPreview
+	_ = json.Unmarshal(proposal.Preview, &preview)
+	proposal.OpList = DescribeProposalOps(ops, current, preview.Build)
+}
+
+// ExcludedLabels names the operations the owner left out of an applied
+// proposal, for the next chat turn.
+func (s *ProposalService) ExcludedLabels(proposalID, userID uuid.UUID) []string {
+	proposal, err := s.GetForUser(proposalID, userID)
+	if err != nil {
+		return nil
+	}
+	var excluded []int
+	if json.Unmarshal(proposal.ExcludedOps, &excluded) != nil || len(excluded) == 0 {
+		return nil
+	}
+	var ops []TopologyOp
+	if json.Unmarshal(proposal.Operations, &ops) != nil {
+		return nil
+	}
+	var preview ProposalPreview
+	_ = json.Unmarshal(proposal.Preview, &preview)
+	list := DescribeProposalOps(ops, preview.Build, preview.Build)
+	labels := []string{}
+	for _, index := range excluded {
+		if index >= 0 && index < len(list) {
+			labels = append(labels, list[index].Label)
+		}
+	}
+	return labels
 }
 
 // Propose validates ops against the current build with a dry run and stores
@@ -219,22 +412,32 @@ func (s *ProposalService) Get(buildID, proposalID, userID uuid.UUID) (*models.Bu
 	return &proposal, nil
 }
 
-// Refresh returns a proposal for review. When the build was saved after a
-// pending proposal was created, its preview and diff are recalculated against
-// the latest revision, so the owner reviews exactly what Apply would write. A
-// proposal that no longer fits the build is marked as a conflict.
+// Refresh returns a proposal for review, with the list of its operations. When
+// the build was saved after a pending proposal was created, its preview and
+// diff are recalculated against the latest revision, so the owner reviews
+// exactly what Apply would write. A proposal that no longer fits the build is
+// marked as a conflict.
 func (s *ProposalService) Refresh(buildID, proposalID, userID uuid.UUID) (*models.BuildProposal, error) {
 	proposal, err := s.Get(buildID, proposalID, userID)
-	if err != nil || proposal.Status != ProposalPending {
-		return proposal, err
+	if err != nil {
+		return nil, err
 	}
 	build, err := s.builds.GetOwned(buildID, userID)
 	if err != nil {
 		return nil, err
 	}
-	if build.Revision == proposal.BaseRevision {
-		return proposal, nil
+	if proposal.Status == ProposalPending && build.Revision != proposal.BaseRevision {
+		if proposal, err = s.refresh(proposal, build); err != nil {
+			return nil, err
+		}
 	}
+	s.describeOps(proposal, build)
+	return proposal, nil
+}
+
+// refresh recalculates a pending proposal against a newer revision of its build.
+func (s *ProposalService) refresh(proposal *models.BuildProposal, build *models.Build) (*models.BuildProposal, error) {
+	buildID, proposalID, userID := build.ID, proposal.ID, proposal.UserID
 	input, err := BuildToSyncInput(build)
 	if err != nil {
 		return nil, err
@@ -331,12 +534,30 @@ func (s *ProposalService) SyncState(buildID, userID uuid.UUID) (*SyncState, erro
 
 // Apply writes a pending proposal to its build. The operations are replayed on
 // the latest revision, so edits made after the proposal was created are kept.
-func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID) (*models.Build, json.RawMessage, error) {
+// With opts.Exclude only the other operations are written; with opts.Auto the
+// proposal must be one the build's owner lets apply itself.
+func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID, opts ApplyProposalOptions) (*models.Build, json.RawMessage, error) {
 	var conflict error
+	excluded := []int{}
+	total := 0
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var proposal models.BuildProposal
 		if err := lockPending(tx, &proposal, buildID, proposalID, userID); err != nil {
 			return err
+		}
+		if opts.Auto {
+			if ok, _ := AutoApplyCheck(&proposal); !ok {
+				return ErrNotAutoEligible
+			}
+			var allowed int64
+			if err := tx.Model(&models.AssistantBuildSettings{}).
+				Where("build_id = ? AND user_id = ? AND auto_apply = ?", buildID, userID, true).
+				Count(&allowed).Error; err != nil {
+				return err
+			}
+			if allowed == 0 {
+				return ErrNotAutoEligible
+			}
 		}
 		// Lock the build before reading it so a concurrent autosave cannot slip
 		// in between the read and the save below.
@@ -359,12 +580,21 @@ func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID) (*models.
 		if err := json.Unmarshal(proposal.Operations, &ops); err != nil {
 			return err
 		}
+		total = len(ops)
+		if len(opts.Exclude) > 0 {
+			if ops, excluded, err = keptOps(ops, opts.Exclude); err != nil {
+				return err
+			}
+		}
 
 		applied, applyErr := ApplyTopologyOps(input, ops, s.applyOptions(userID))
 		if applyErr == nil {
 			// The savepoint keeps a failed save from poisoning the outer
 			// transaction, which still has to record the conflict.
 			applyErr = tx.Transaction(func(inner *gorm.DB) error {
+				if _, err := s.builds.recordVersionTx(inner, buildID, VersionCheckpoint, VersionReasonBeforeApply, "", false); err != nil {
+					return err
+				}
 				return s.builds.SaveAndCalculateTx(inner, buildID, userID, applied.Input, s.ip)
 			})
 		}
@@ -373,14 +603,28 @@ func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID) (*models.
 			if !isTopologyRejection(applyErr) {
 				return applyErr
 			}
+			// Part of a proposal that does not fit is the owner's choice to
+			// change, not a sign that the proposal went stale.
+			if len(excluded) > 0 {
+				return &SubsetError{Message: conflictReason(applyErr)}
+			}
 			conflict = applyErr
 			return tx.Model(&proposal).Updates(map[string]any{
 				"status": ProposalConflict, "status_reason": conflictReason(applyErr), "resolved_at": now,
 			}).Error
 		}
 		appliedRevision := build.Revision + 1
+		reason := ""
+		if len(excluded) > 0 {
+			reason = fmt.Sprintf("Applied %d of %d changes", total-len(excluded), total)
+		}
+		excludedJSON, err := json.Marshal(excluded)
+		if err != nil {
+			return err
+		}
 		return tx.Model(&proposal).Updates(map[string]any{
-			"status": ProposalApplied, "status_reason": "", "applied_revision": appliedRevision, "resolved_at": now,
+			"status": ProposalApplied, "status_reason": reason, "applied_revision": appliedRevision, "resolved_at": now,
+			"excluded_ops": string(excludedJSON),
 		}).Error
 	})
 	if err != nil {
@@ -395,7 +639,16 @@ func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID) (*models.
 	if err != nil {
 		return nil, nil, err
 	}
-	RecordEvent(s.db, &userID, "proposal.applied", map[string]any{"proposal_id": proposalID, "build_id": buildID, "revision": build.Revision})
+	eventType := "proposal.applied"
+	if opts.Auto {
+		eventType = "proposal.auto_applied"
+	}
+	event := map[string]any{"proposal_id": proposalID, "build_id": buildID, "revision": build.Revision}
+	if len(excluded) > 0 {
+		event["excluded"] = len(excluded)
+		event["total"] = total
+	}
+	RecordEvent(s.db, &userID, eventType, event)
 	// The save is committed; a failed validation call must not undo that.
 	validation, _ := s.ip.ValidateNetwork(buildID)
 	return build, validation, nil
@@ -452,7 +705,7 @@ func lockPending(tx *gorm.DB, proposal *models.BuildProposal, buildID, proposalI
 // summaries runs query over the summary columns only; the operations stay unread.
 func (s *ProposalService) summaries(query *gorm.DB) ([]ProposalSummary, error) {
 	var proposals []models.BuildProposal
-	err := query.Select("id", "build_id", "summary", "source", "source_label", "status", "status_reason",
+	err := query.Select("id", "build_id", "summary", "source", "source_label", "status", "status_reason", "excluded_ops",
 		"diff", "base_revision", "applied_revision", "created_at", "resolved_at").Find(&proposals).Error
 	if err != nil {
 		return nil, err

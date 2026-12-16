@@ -64,7 +64,7 @@ func TestProposal_SetPlanAloneIsAChange(t *testing.T) {
 		t.Fatalf("owner edit: %v", err)
 	}
 
-	applied, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID)
+	applied, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestProposal_GameSettingsAreDiffed(t *testing.T) {
 		TopologyOp{Op: "connect", Source: f.sw, Target: "host"},
 		TopologyOp{Op: "add_vm", Host: "host", CatalogServiceID: valheim.ServiceID, Players: numPtr(10)},
 	)
-	build, _, err := f.proposals.Apply(f.build.ID, added.ID, f.userID)
+	build, _, err := f.proposals.Apply(f.build.ID, added.ID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

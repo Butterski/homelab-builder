@@ -8,6 +8,7 @@ import {
   Gamepad2,
   HardDrive,
   Heart,
+  History,
   LayoutDashboard,
   LayoutGrid,
   LayoutTemplate,
@@ -16,6 +17,7 @@ import {
   Route,
   Search,
   Settings,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -32,6 +34,8 @@ import { useBuilderStore } from '../features/builder/store/builder-store';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
 import { useAddressPlanPanel } from '../features/address-plan/store/address-plan-panel';
+import { useHistoryPanel } from '../features/versions/store/history-panel';
+import { useTrafficPanel } from '../features/traffic/store/traffic-panel';
 
 type CommandAction = {
   id: string;
@@ -72,6 +76,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   // Arranging the canvas is only offered where it can be watched.
   const onCanvas = canvasLoaded && location.pathname.startsWith('/builder/');
   const openAddressPlan = useAddressPlanPanel(s => s.setOpen);
+  const openHistory = useHistoryPanel(s => s.setOpen);
+  const openTraffic = useTrafficPanel(s => s.setOpen);
 
   const commands = useMemo<CommandAction[]>(() => {
     const go = (path: string) => () => {
@@ -272,6 +278,34 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           openAddressPlan(true);
         },
       },
+      {
+        id: 'version-history',
+        group: 'builder',
+        label: 'Open version history',
+        hint: onCanvas ? 'Checkpoints, named versions, compare and restore' : 'Open the canvas first',
+        icon: History,
+        keywords: ['history', 'version', 'snapshot', 'restore', 'compare', 'undo'],
+        disabled: !onCanvas,
+        run: () => {
+          if (!onCanvas) return;
+          onOpenChange(false);
+          openHistory(true);
+        },
+      },
+      {
+        id: 'traffic-matrix',
+        group: 'builder',
+        label: 'Open traffic matrix',
+        hint: onCanvas ? 'Which network may reach which, on which ports' : 'Open the canvas first',
+        icon: ShieldCheck,
+        keywords: ['firewall', 'traffic', 'zone', 'vlan', 'rules', 'ports'],
+        disabled: !onCanvas,
+        run: () => {
+          if (!onCanvas) return;
+          onOpenChange(false);
+          openTraffic(true);
+        },
+      },
       ...LAYOUT_STYLES.map(
         (style): CommandAction => ({
           id: `polish-${style.id}`,
@@ -291,7 +325,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     );
 
     return items;
-  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, projectName, reassignAllIPs, user, validateNetwork]);
+  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openHistory, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
 
   const runCommand = (action: CommandAction) => {
     if (action.disabled) return;

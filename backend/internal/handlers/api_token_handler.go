@@ -13,10 +13,20 @@ import (
 // sit behind the session middleware only, so a token can never mint tokens.
 type APITokenHandler struct {
 	service *services.APITokenService
+	// tools are the tool names a token may be limited to.
+	tools []string
 }
 
-func NewAPITokenHandler(service *services.APITokenService) *APITokenHandler {
-	return &APITokenHandler{service: service}
+func NewAPITokenHandler(service *services.APITokenService, tools []string) *APITokenHandler {
+	return &APITokenHandler{service: service, tools: tools}
+}
+
+// Tools lists the tool names a token may be limited to.
+func (h *APITokenHandler) Tools(c *gin.Context) {
+	if _, ok := currentUser(c); !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"tools": h.tools})
 }
 
 func (h *APITokenHandler) List(c *gin.Context) {
@@ -44,7 +54,7 @@ func (h *APITokenHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	plaintext, token, err := h.service.Create(userID, req)
+	plaintext, token, err := h.service.Create(userID, req, h.tools)
 	switch {
 	case errors.Is(err, services.ErrTokenInput):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

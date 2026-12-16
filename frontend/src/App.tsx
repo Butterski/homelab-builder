@@ -116,8 +116,12 @@ function AppContent() {
     if (target.startsWith('/planner')) navigate(target, { replace: true });
   }, [navigate, user]);
 
-  // Hide sidebar only on the "Landing/Login" page (root path) when not logged in, and on shared views
-  const isLandingPage = !user && location.pathname === '/';
+  // Hide sidebar only on the "Landing/Login" page (root path) when not logged in, and on shared views.
+  // While the user is still being read the sidebar stays, so the page does not
+  // jump sideways when they arrive. Only a guest on the public site, who has no
+  // token, is known to get the landing page.
+  const userExpected = authLoading && (localStorage.getItem('auth_token') !== null || !isPublicSite());
+  const isLandingPage = !user && !userExpected && location.pathname === '/';
   const isSharedRoute = location.pathname.startsWith('/shared/');
   const isBuilderRoute = location.pathname.startsWith('/builder/');
   const isArticleVisualRoute = location.pathname.startsWith('/docs/visuals/');

@@ -166,6 +166,8 @@ func (s *server) actorFor(token *models.APIToken, r *http.Request) assistant.Act
 		scope = assistant.ScopePropose
 	}
 	tokenID := token.ID
+	var tools []string
+	_ = json.Unmarshal(token.Tools, &tools)
 	return assistant.Actor{
 		UserID:      token.UserID,
 		Scope:       scope,
@@ -174,6 +176,7 @@ func (s *server) actorFor(token *models.APIToken, r *http.Request) assistant.Act
 		SourceLabel: token.Name,
 		TokenID:     &tokenID,
 		AppURL:      s.appURL(r),
+		Tools:       tools,
 	}
 }
 
@@ -222,7 +225,32 @@ func (s *server) serverFor(r *http.Request) *mcp.Server {
 			},
 		}, s.toolHandler(tool.Name, actor))
 	}
+	// Each built-in skill is a prompt: the client inserts its guide into the
+	// conversation, optionally aimed at one build.
+	for _, skill := range assistant.Skills() {
+		mcpServer.AddPrompt(&mcp.Prompt{
+			Name:        skill.Name,
+			Title:       skill.Title,
+			Description: skill.Description,
+			Arguments: []*mcp.PromptArgument{
+				{Name: "build_id", Description: "Build to apply the skill to", Required: false},
+			},
+		}, skillPrompt(skill))
+	}
 	return mcpServer
+}
+
+func skillPrompt(skill assistant.Skill) mcp.PromptHandler {
+	return func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		text := skill.Body
+		if buildID := strings.TrimSpace(req.Params.Arguments["build_id"]); buildID != "" {
+			text += "\n\nApply this to build " + buildID + "."
+		}
+		return &mcp.GetPromptResult{
+			Description: skill.Description,
+			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}},
+		}, nil
+	}
 }
 
 func textResult(text string, isError bool) *mcp.CallToolResult {

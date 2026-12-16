@@ -3,11 +3,11 @@ import { ApiError } from '@/lib/api';
 import type { ProposalSummary } from '@/features/builder/api/proposals';
 import type { ChatEvent, ThreadMessage, ThreadView } from '../api/chat';
 
-const chat = vi.hoisted(() => ({ streamChat: vi.fn(), thread: vi.fn(), clear: vi.fn() }));
+const chat = vi.hoisted(() => ({ streamChat: vi.fn(), thread: vi.fn(), clear: vi.fn(), steer: vi.fn() }));
 
 vi.mock('../api/chat', () => ({
   streamChat: chat.streamChat,
-  chatApi: { thread: chat.thread, clear: chat.clear },
+  chatApi: { thread: chat.thread, clear: chat.clear, steer: chat.steer },
 }));
 
 import {
@@ -110,6 +110,7 @@ beforeEach(() => {
     draft: '',
     queued: null,
     focusIds: [],
+    step: null,
     proposalNotes: {},
   });
 });
@@ -119,6 +120,40 @@ afterEach(() => {
 });
 
 describe('threadToMessages', () => {
+  it('shows a message sent during a turn as such, questions with their state, and the cost per reply', () => {
+    const messages = threadToMessages(
+      stored(
+        row('m1', 'user', [{ type: 'text', text: 'Plan a homelab' }]),
+        { ...row('m2', 'assistant', [{ type: 'tool_call', id: 'call-1', name: 'get_build', title: 'Read a build' }]), usage: { input: 900, output: 100, cache_read: 0 } },
+        row('m3', 'tool', [{ type: 'tool_result', id: 'call-1', name: 'get_build', ok: true }]),
+        { ...row('m4', 'user', [{ type: 'text', text: 'Keep it small' }]), steered: true },
+        { ...row('m5', 'assistant', [{ type: 'tool_call', id: 'call-2', name: 'ask_user', title: 'Ask the user' }]), usage: { input: 1000, output: 50, cache_read: 800 } },
+        row('m6', 'tool', [
+          { type: 'tool_result', id: 'call-2', name: 'ask_user', ok: true },
+          { type: 'question', id: 'call-2', text: 'Which budget?', options: [{ label: 'Low' }, { label: 'High' }], multiple: true, answered: true },
+        ]),
+        { ...row('m7', 'assistant', [{ type: 'text', text: 'Noted.' }]), usage: { input: 200, output: 30, cache_read: 1000 } },
+      ),
+    );
+
+    expect(messages.map(message => [message.id, message.role, message.steered ?? false])).toEqual([
+      ['m1', 'user', false],
+      ['m2', 'assistant', false],
+      ['m4', 'user', true],
+      ['m5', 'assistant', false],
+    ]);
+    expect(messages[1].usage).toEqual({ input: 900, output: 100, cacheRead: 0 });
+    expect(messages[3].usage).toEqual({ input: 1200, output: 80, cacheRead: 1800 });
+    expect(messages[3].items).toContainEqual({
+      kind: 'question',
+      id: 'call-2',
+      question: 'Which budget?',
+      options: [{ label: 'Low' }, { label: 'High' }],
+      multiple: true,
+      answered: true,
+    });
+  });
+
   it('shows the rows of one turn as a single assistant message, with what each step was', () => {
     const messages = threadToMessages(
       stored(
@@ -414,8 +449,10 @@ describe('assistant store', () => {
     expect(useAssistantStore.getState().status).toBe('idle');
   });
 
-  it('holds a message sent during a turn and sends it when the turn is over', async () => {
+  it('holds a message the running turn no longer takes and sends it when the turn is over', async () => {
     await openBuild();
+    // The server finished its turn but this page has not seen the end yet.
+    chat.steer.mockRejectedValue(new ApiError(409, 'not_running', 'no turn is running on this build'));
     let release!: () => void;
     const held = new Promise<void>(resolve => (release = resolve));
     let started!: () => void;
@@ -435,6 +472,7 @@ describe('assistant store', () => {
     await streaming;
     // The server takes one message at a time; this one waits here instead of failing there.
     expect(await useAssistantStore.getState().send('Second')).toBe(true);
+    expect(chat.steer).toHaveBeenCalledWith(BUILD, 'Second');
     expect(useAssistantStore.getState().queued?.text).toBe('Second');
     expect(sent).toEqual(['First']);
 
@@ -564,5 +602,171 @@ describe('assistant store', () => {
 
     await useAssistantStore.getState().loadThread('build-2');
     expect(useAssistantStore.getState().draft).toBe('');
+  });
+
+  it('draws the proposal while it is written, and drops the drawing when the call fails', async () => {
+    await openBuild();
+    const order: string[] = [];
+    script(
+      { type: 'tool_pending', step: 0, index: 0, name: 'propose_changes', title: 'Propose changes', bytes: 40 },
+      { type: 'draft', step: 0, index: 0, operations: 1 },
+      { type: 'draft', step: 0, index: 0, operations: 2, error: 'port eth9 does not exist' },
+      { type: 'tool_call', id: 'call-1', name: 'propose_changes', title: 'Propose changes', step: 0, index: 0 },
+      { type: 'tool_result', id: 'call-1', name: 'propose_changes', ok: false, error: 'port eth9 does not exist' },
+      { type: 'text_delta', text: 'That port does not exist.' },
+      { type: 'done' },
+    );
+
+    await useAssistantStore.getState().send('Add a NAS', {
+      onDraft: draft => order.push(`draft ${draft.operations}`),
+      onDraftEnd: () => order.push('end'),
+    });
+
+    // The failed call ends the drawing at once, not only when the turn is over.
+    expect(order).toEqual(['draft 1', 'draft 2', 'end']);
+  });
+
+  it('leaves a draft to the proposal that follows it, and says whether to apply it automatically', async () => {
+    await openBuild();
+    script(
+      { type: 'draft', step: 0, index: 0, operations: 3 },
+      { type: 'tool_call', id: 'call-1', name: 'propose_changes', title: 'Propose changes', step: 0, index: 0 },
+      { type: 'tool_result', id: 'call-1', name: 'propose_changes', ok: true },
+      { type: 'proposal', proposal, auto_apply: false, auto_apply_reason: 'it removes something' },
+      { type: 'done' },
+    );
+    const onDraftEnd = vi.fn();
+    const onProposal = vi.fn();
+
+    await useAssistantStore.getState().send('Swap the AP', { onDraft: vi.fn(), onDraftEnd, onProposal });
+
+    // The review of the real proposal takes the draft's place.
+    expect(onDraftEnd).not.toHaveBeenCalled();
+    expect(onProposal).toHaveBeenCalledWith({
+      ...proposal,
+      auto_apply: false,
+      auto_apply_reason: 'it removes something',
+    });
+    expect(replyItems()).toContainEqual({
+      kind: 'notice',
+      text: 'Auto-apply is on, but this proposal waits for your review: it removes something.',
+    });
+  });
+
+  it('drops the drawing when the turn ends before the proposal', async () => {
+    await openBuild();
+    script(
+      { type: 'draft', step: 0, index: 0, operations: 1 },
+      { type: 'error', code: 'rate_limit', message: 'Slow down.' },
+    );
+    chat.thread.mockResolvedValue(stored(row('m1', 'user', [{ type: 'text', text: 'Add a NAS' }])));
+    const onDraftEnd = vi.fn();
+
+    await useAssistantStore.getState().send('Add a NAS', { onDraft: vi.fn(), onDraftEnd });
+
+    expect(onDraftEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds a message to the running turn, and the reply goes on under it', async () => {
+    await openBuild();
+    chat.steer.mockResolvedValue({});
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    let started!: () => void;
+    const streaming = new Promise<void>(resolve => (started = resolve));
+    chat.streamChat.mockImplementation(async function* () {
+      yield { type: 'text_delta', text: 'Adding a NAS.' };
+      started();
+      await held;
+      yield { type: 'steer', message_id: 'm-steer', text: 'Also a UPS' };
+      yield { type: 'text_delta', text: 'And a UPS.' };
+      yield { type: 'done' };
+    });
+
+    const first = useAssistantStore.getState().send('Add a NAS');
+    await streaming;
+    expect(await useAssistantStore.getState().send('  Also a UPS ')).toBe(true);
+    expect(chat.steer).toHaveBeenCalledWith(BUILD, 'Also a UPS');
+    // It shows up where the server takes it in, so it is never shown twice.
+    expect(useAssistantStore.getState().messages).toHaveLength(2);
+    expect(useAssistantStore.getState().queued).toBeNull();
+
+    release();
+    await first;
+
+    const { messages } = useAssistantStore.getState();
+    expect(messages.map(message => [message.role, message.steered ?? false])).toEqual([
+      ['user', false],
+      ['assistant', false],
+      ['user', true],
+      ['assistant', false],
+    ]);
+    expect(messages[1].items).toEqual([{ kind: 'text', text: 'Adding a NAS.' }]);
+    expect(messages[2]).toMatchObject({ id: 'm-steer', items: [{ kind: 'text', text: 'Also a UPS' }] });
+    expect(messages[3].items).toEqual([{ kind: 'text', text: 'And a UPS.' }]);
+    // Taken in by the turn: nothing is sent again.
+    expect(chat.streamChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a message the turn accepted but ended without as the next one', async () => {
+    await openBuild();
+    chat.steer.mockResolvedValue({});
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    let started!: () => void;
+    const streaming = new Promise<void>(resolve => (started = resolve));
+    const sent: string[] = [];
+    chat.streamChat.mockImplementation(async function* ({ message }: { message: string }) {
+      sent.push(message);
+      if (sent.length > 1) {
+        yield { type: 'done' };
+        return;
+      }
+      started();
+      await held;
+      // The assistant asked a question and ended its turn before taking the message in.
+      yield { type: 'question', id: 'q1', question: 'Which budget?', options: [{ label: 'Low' }, { label: 'High' }] };
+      yield { type: 'done' };
+    });
+
+    const first = useAssistantStore.getState().send('Plan a homelab');
+    await streaming;
+    await useAssistantStore.getState().send('Use 10 GbE');
+    release();
+    await first;
+    await vi.waitFor(() => expect(useAssistantStore.getState().status).toBe('idle'));
+
+    expect(sent).toEqual(['Plan a homelab', 'Use 10 GbE']);
+  });
+
+  it('shows a question the assistant asks, and what the reply cost', async () => {
+    await openBuild();
+    script(
+      { type: 'usage', step: 0, input_tokens: 1000, output_tokens: 200, cache_read_tokens: 3000, turn_tokens: 1200, limit: 400000 },
+      { type: 'question', id: 'q1', question: 'Which budget?', options: [{ label: 'Low', description: 'Under 300 EUR' }, { label: 'High' }] },
+      { type: 'usage', step: 1, input_tokens: 500, output_tokens: 100, cache_read_tokens: 0, turn_tokens: 1800, limit: 400000 },
+      { type: 'done' },
+    );
+
+    await useAssistantStore.getState().send('Plan a homelab');
+
+    const reply = useAssistantStore.getState().messages[1];
+    expect(reply.items).toEqual([
+      {
+        kind: 'question',
+        id: 'q1',
+        question: 'Which budget?',
+        options: [{ label: 'Low', description: 'Under 300 EUR' }, { label: 'High' }],
+        multiple: false,
+        answered: false,
+      },
+    ]);
+    expect(reply.usage).toEqual({ input: 1500, output: 300, cacheRead: 3000 });
+    expect(useAssistantStore.getState().step).toBeNull();
+
+    // The next message answers it.
+    script({ type: 'done' });
+    await useAssistantStore.getState().send('Low');
+    expect(useAssistantStore.getState().messages[1].items[0]).toMatchObject({ kind: 'question', answered: true });
   });
 });

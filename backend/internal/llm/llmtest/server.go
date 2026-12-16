@@ -5,6 +5,8 @@
 //
 // The script reads the last thing the user wrote:
 //
+//	"... ask ..."       asks the user for a budget with three options, then stops
+//	"... skill ..."     reads the media server skill, then replies
 //	"... nas ..."       reads the build, then proposes a NAS on its first switch
 //	"... validate ..."  validates the build and reports
 //	"... search X"      searches the hardware catalog for X
@@ -109,7 +111,10 @@ func textOf(content any) string {
 	return ""
 }
 
-var buildIDPattern = regexp.MustCompile(`build_id ([0-9a-fA-F-]{36})`)
+var (
+	buildIDPattern = regexp.MustCompile(`build_id ([0-9a-fA-F-]{36})`)
+	askPattern     = regexp.MustCompile(`\bask\b`)
+)
 
 // script decides the next reply from the conversation so far.
 func script(messages []message) reply {
@@ -127,9 +132,12 @@ func script(messages []message) reply {
 	if match := buildIDPattern.FindStringSubmatch(asked); match != nil {
 		buildID = match[1]
 	}
-	// The build context comes first, in brackets; the user's words follow it.
+	// The build context comes first (a note in brackets, an outline, a skill's
+	// guide), each part after a blank line; the user's words are the last part.
 	words := asked
-	if end := strings.LastIndex(asked, "]"); end >= 0 {
+	if end := strings.LastIndex(asked, "\n\n"); end >= 0 {
+		words = asked[end+2:]
+	} else if end := strings.LastIndex(asked, "]"); end >= 0 {
 		words = asked[end+1:]
 	}
 	words = strings.ToLower(strings.TrimSpace(words))
@@ -151,6 +159,24 @@ func script(messages []message) reply {
 		return reply{status: http.StatusInternalServerError}
 	case strings.Contains(words, "slow"):
 		return reply{text: strings.Repeat("This is a long answer, written one word at a time so there is something to stop. ", 12)}
+	case askPattern.MatchString(words):
+		return reply{
+			text: "That depends on what you want to spend. ",
+			tool: "ask_user",
+			args: map[string]any{
+				"question": "What is your budget for the lab?",
+				"options": []any{
+					map[string]any{"label": "Under 300", "description": "A mini PC and what you have"},
+					map[string]any{"label": "300 to 800", "description": "A mini PC, a switch and a small NAS"},
+					map[string]any{"label": "More than 800", "description": "Rack gear and room to grow"},
+				},
+			},
+		}
+	case strings.Contains(words, "skill"):
+		if _, done := results["load_skill"]; done {
+			return reply{text: "I read the media server guide. Tell me how large your library is and I will plan it."}
+		}
+		return reply{tool: "load_skill", args: map[string]any{"name": "media-server"}}
 	case strings.Contains(words, "nas"):
 		if _, done := results["propose_changes"]; done {
 			return reply{text: "I proposed a **Backup NAS** on your switch, with a backup service on it. Nothing is saved yet: have a look at the canvas and apply it if it fits."}

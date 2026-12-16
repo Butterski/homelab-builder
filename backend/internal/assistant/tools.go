@@ -47,6 +47,8 @@ type Actor struct {
 	ThreadID    *uuid.UUID
 	// AppURL is the browser-facing origin used in review links.
 	AppURL string
+	// Tools, when not empty, limits the actor to these tools.
+	Tools []string
 }
 
 // CanAccess reports whether the actor's restriction allows this build.
@@ -77,6 +79,11 @@ type Result struct {
 	// point at them while the assistant works. Ids come from the server's own
 	// data, never from the arguments.
 	Focus []string
+	// AutoApply is set when the proposal this call made may be applied
+	// without review; AutoApplyReason says why it may not, when the owner
+	// has auto-apply on.
+	AutoApply       bool
+	AutoApplyReason string
 }
 
 // Text renders the result as the JSON text handed to the model.
@@ -122,6 +129,8 @@ type Deps struct {
 	Recommendations *services.RecommendationService
 	Config          *services.ConfigService
 	Gaming          *services.GamingService
+	Settings        *services.AssistantSettingsService
+	BuildSettings   *services.AssistantBuildSettingsService
 }
 
 // Registry owns the tool set and enforces access on every call.
@@ -135,7 +144,7 @@ type Registry struct {
 // malformed schema fails at startup instead of on the first call.
 func NewRegistry(deps Deps) *Registry {
 	r := &Registry{deps: deps, byName: map[string]*Tool{}}
-	for _, group := range [][]*Tool{buildTools(), catalogTools(), proposalTools()} {
+	for _, group := range [][]*Tool{buildTools(), catalogTools(), proposalTools(), skillTools(), interactiveTools()} {
 		for _, tool := range group {
 			var schema jsonschema.Schema
 			if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
@@ -215,7 +224,38 @@ func (t *Tool) allowedFor(actor Actor, toolContext string) bool {
 	if !t.offeredIn(toolContext) || actor.Scope < t.Scope {
 		return false
 	}
+	if len(actor.Tools) > 0 && !slices.Contains(actor.Tools, t.Name) {
+		return false
+	}
 	return !(t.AccountWide && actor.BuildID != nil)
+}
+
+// ReadOnly reports whether a tool never changes stored state. Unknown tools
+// are not read-only.
+func (r *Registry) ReadOnly(name string) bool {
+	tool, ok := r.byName[name]
+	return ok && tool.ReadOnly
+}
+
+// concurrentReads reports whether tools may query the database at the same
+// time. A transaction serves one query at a time, so inside one they may not.
+func (r *Registry) concurrentReads() bool {
+	if r.deps.DB == nil {
+		return true
+	}
+	_, inTransaction := r.deps.DB.Statement.ConnPool.(gorm.TxCommitter)
+	return !inTransaction
+}
+
+// Names lists the tools offered in a context, in registry order.
+func (r *Registry) Names(toolContext string) []string {
+	names := []string{}
+	for _, tool := range r.tools {
+		if tool.offeredIn(toolContext) {
+			names = append(names, tool.Name)
+		}
+	}
+	return names
 }
 
 // For lists the tools an actor may use in a context. A caller only ever sees

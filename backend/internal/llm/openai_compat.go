@@ -166,6 +166,12 @@ func (p *openAIProvider) Stream(ctx context.Context, req TurnRequest, handlers S
 		Messages: p.history(req.System, req.Messages),
 		Tools:    p.tools(req.Tools),
 	}
+	// These endpoints report usage in a final chunk only when asked. Others
+	// may reject the option, so it is not sent to them.
+	switch p.preset.ID {
+	case ProviderOpenAI, ProviderOpenRouter, ProviderGemini:
+		params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}
+	}
 	stream := p.chat.NewStreaming(ctx, params)
 	defer stream.Close()
 
@@ -179,6 +185,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req TurnRequest, handlers S
 		chunk := stream.Current()
 		if chunk.Usage.TotalTokens > 0 {
 			result.InputTokens, result.OutputTokens = chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens
+			result.CacheReadTokens = chunk.Usage.PromptTokensDetails.CachedTokens
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -210,6 +217,10 @@ func (p *openAIProvider) Stream(ctx context.Context, req TurnRequest, handlers S
 					if !call.announced {
 						call.announced = true
 						handlers.toolStart(slot, call.name)
+						// Arguments that came before the name are handed over at once.
+						handlers.toolDelta(slot, call.arguments.String())
+					} else {
+						handlers.toolDelta(slot, delta.Function.Arguments)
 					}
 					if delta.Function.Arguments != "" {
 						handlers.toolProgress(slot, call.arguments.Len())

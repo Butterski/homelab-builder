@@ -137,7 +137,8 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 
 		buildService := services.NewBuildService(db)
 		ipService := services.NewIPService(db)
-		buildHandler := handlers.NewBuildHandler(buildService, ipService)
+		versionService := services.NewBuildVersionService(db, buildService, ipService)
+		buildHandler := handlers.NewBuildHandler(buildService, ipService, versionService)
 		configService := services.NewConfigService(db)
 		configHandler := handlers.NewConfigHandler(configService)
 		gamingService := services.NewGamingService(buildService)
@@ -145,20 +146,6 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		proposalService := services.NewProposalService(db, buildService, ipService)
 		proposalHandler := handlers.NewProposalHandler(proposalService)
 		apiTokenService := services.NewAPITokenService(db)
-		apiTokenHandler := handlers.NewAPITokenHandler(apiTokenService)
-
-		// One tool registry serves both the MCP endpoint and the in-app assistant.
-		assistantTools := assistant.NewRegistry(assistant.Deps{
-			DB:              db,
-			Builds:          buildService,
-			IP:              ipService,
-			Proposals:       proposalService,
-			Hardware:        hardwareService,
-			Services:        serviceService,
-			Recommendations: recommendationService,
-			Config:          configService,
-			Gaming:          gamingService,
-		})
 
 		// Secrets users store here (the key of their model provider, the token
 		// of their Proxmox host) are encrypted under the instance's master key.
@@ -180,15 +167,34 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			}
 		}
 		assistantSettings := services.NewAssistantSettingsService(db, keyring, cfg.AssistantEnabled, cfg.AssistantAllowPrivateEndpoints)
-		assistantAgent := assistant.NewAgent(assistant.AgentDeps{
-			Registry:     assistantTools,
-			Settings:     assistantSettings,
-			Threads:      services.NewAssistantThreadService(db),
-			Proposals:    proposalService,
-			Builds:       buildService,
-			PublicAppURL: cfg.PublicAppURL,
+		assistantBuildSettings := services.NewAssistantBuildSettingsService(db)
+
+		// One tool registry serves both the MCP endpoint and the in-app assistant.
+		assistantTools := assistant.NewRegistry(assistant.Deps{
+			DB:              db,
+			Builds:          buildService,
+			IP:              ipService,
+			Proposals:       proposalService,
+			Hardware:        hardwareService,
+			Services:        serviceService,
+			Recommendations: recommendationService,
+			Config:          configService,
+			Gaming:          gamingService,
+			Settings:        assistantSettings,
+			BuildSettings:   assistantBuildSettings,
 		})
-		assistantHandler := handlers.NewAssistantHandler(assistantSettings, assistantAgent)
+		apiTokenHandler := handlers.NewAPITokenHandler(apiTokenService, assistantTools.Names(assistant.ContextMCP))
+
+		assistantAgent := assistant.NewAgent(assistant.AgentDeps{
+			Registry:      assistantTools,
+			Settings:      assistantSettings,
+			BuildSettings: assistantBuildSettings,
+			Threads:       services.NewAssistantThreadService(db),
+			Proposals:     proposalService,
+			Builds:        buildService,
+			PublicAppURL:  cfg.PublicAppURL,
+		})
+		assistantHandler := handlers.NewAssistantHandler(db, assistantSettings, assistantBuildSettings, assistantAgent)
 
 		// What the user owns, and what really runs on it. An import only ever
 		// proposes changes to a build that exists; the owner applies them.
@@ -291,6 +297,13 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.PATCH("/builds/:id/share", buildHandler.SetShareEditable)
 			protected.POST("/builds/:id/validate-network", buildHandler.ValidateNetwork)
 			protected.GET("/builds/:id/address-plan", buildHandler.AddressPlan)
+			protected.GET("/builds/:id/traffic", buildHandler.Traffic)
+			protected.GET("/builds/:id/versions", buildHandler.ListVersions)
+			protected.POST("/builds/:id/versions", buildHandler.CreateVersion)
+			protected.GET("/builds/:id/versions/compare", buildHandler.CompareVersions)
+			protected.PATCH("/builds/:id/versions/:vid", buildHandler.RenameVersion)
+			protected.DELETE("/builds/:id/versions/:vid", buildHandler.DeleteVersion)
+			protected.POST("/builds/:id/versions/:vid/restore", buildHandler.RestoreVersion)
 			protected.POST("/builds/:id/generate-config", configHandler.GenerateConfig)
 			protected.GET("/builds/:id/export-bundle", configHandler.DownloadBundle)
 			protected.GET("/builds/:id/gaming-report", gamingHandler.Report)
@@ -298,12 +311,14 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			// LLM proposals: change sets wait here until the owner applies them.
 			protected.GET("/builds/:id/sync-state", proposalHandler.SyncState)
 			protected.GET("/builds/:id/proposals/:pid", proposalHandler.Get)
+			protected.POST("/builds/:id/proposals/:pid/preview", proposalHandler.Preview)
 			protected.POST("/builds/:id/proposals/:pid/apply", proposalHandler.Apply)
 			protected.POST("/builds/:id/proposals/:pid/reject", proposalHandler.Reject)
 
 			// Personal access tokens for MCP clients. Session auth only: a token
 			// cannot create or revoke tokens.
 			protected.GET("/tokens", apiTokenHandler.List)
+			protected.GET("/tokens/tools", apiTokenHandler.Tools)
 			protected.POST("/tokens", apiTokenHandler.Create)
 			protected.DELETE("/tokens/:id", apiTokenHandler.Revoke)
 
@@ -316,6 +331,11 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.GET("/assistant/threads/:buildId", assistantHandler.GetThread)
 			protected.DELETE("/assistant/threads/:buildId", assistantHandler.ClearThread)
 			protected.POST("/assistant/chat", assistantHandler.Chat)
+			protected.POST("/assistant/steer", assistantHandler.Steer)
+			protected.GET("/assistant/skills", assistantHandler.Skills)
+			protected.GET("/assistant/builds/:buildId/settings", assistantHandler.GetBuildSettings)
+			protected.PUT("/assistant/builds/:buildId/settings", assistantHandler.UpdateBuildSettings)
+			protected.GET("/assistant/activity", assistantHandler.Activity)
 
 			// Inventory: the hardware the user owns. It belongs to the account.
 			protected.GET("/inventory", inventoryHandler.List)

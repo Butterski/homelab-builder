@@ -1,5 +1,5 @@
 import { Sparkles } from 'lucide-react';
-import { currentActivity, useAssistantStore } from '../store/assistant-store';
+import { currentActivity, MAX_STEPS, useAssistantStore } from '../store/assistant-store';
 
 /**
  * Says on the canvas what the assistant is doing, so its work can be followed
@@ -9,6 +9,7 @@ export function AssistantActivityPill({ buildId }: { buildId: string }) {
   const activity = useAssistantStore(state =>
     state.buildId === buildId ? currentActivity(state) : null,
   );
+  const step = useAssistantStore(state => (state.buildId === buildId ? state.step : null));
   if (!activity) return null;
   return (
     <div
@@ -21,6 +22,11 @@ export function AssistantActivityPill({ buildId }: { buildId: string }) {
       >
         <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="truncate">{activity}</span>
+        {step !== null && (
+          <span className="shrink-0 tabular-nums text-muted-foreground">
+            step {step + 1} of {MAX_STEPS}
+          </span>
+        )}
         <span className="assistant-working-dot" aria-hidden="true" />
       </p>
     </div>

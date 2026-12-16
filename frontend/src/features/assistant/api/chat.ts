@@ -1,6 +1,7 @@
 import { api, ApiError, authHeaders } from '@/lib/api';
 import { apiUrl } from '@/lib/api-base';
-import type { ProposalSummary } from '@/features/builder/api/proposals';
+import type { Build } from '@/features/builder/api/builds';
+import type { ProposalDiff, ProposalSummary } from '@/features/builder/api/proposals';
 import { readSSE } from '../lib/sse';
 
 /** One event of a chat turn, as the server streams it. */
@@ -30,10 +31,46 @@ export type ChatEvent =
       duration_ms?: number;
       focus?: string[];
     }
-  | { type: 'proposal'; proposal: ProposalSummary }
+  /**
+   * With `auto_apply` the owner turned on auto-apply for the build and the
+   * server found the proposal eligible; `auto_apply_reason` says why it was not.
+   */
+  | { type: 'proposal'; proposal: ProposalSummary; auto_apply?: boolean; auto_apply_reason?: string }
+  /**
+   * The proposal the model is still writing, as far as it got: the build with
+   * the first `operations` applied. With `error` the last operation did not
+   * fit, and the draft before it stays the latest good one.
+   */
+  | DraftEvent
+  /** A message sent while the turn was running was taken into it; a new reply starts. */
+  | { type: 'steer'; message_id: string; text: string }
+  /** The assistant asks the user to choose; the turn ends after it. */
+  | { type: 'question'; id: string; question: string; options: QuestionOption[]; multiple?: boolean }
+  /** What one model call cost; `turn_tokens` counts input and output of the whole turn. */
+  | {
+      type: 'usage';
+      step: number;
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      turn_tokens: number;
+      limit: number;
+    }
   | { type: 'notice'; text: string }
   | { type: 'error'; code: string; message: string }
   | { type: 'done'; full?: boolean };
+
+export type DraftEvent = {
+  type: 'draft';
+  step: number;
+  index: number;
+  operations: number;
+  diff?: ProposalDiff;
+  build?: Build;
+  error?: string;
+};
+
+export type QuestionOption = { label: string; description?: string };
 
 const EVENT_TYPES = new Set([
   'turn_start',
@@ -42,13 +79,18 @@ const EVENT_TYPES = new Set([
   'tool_call',
   'tool_result',
   'proposal',
+  'draft',
+  'steer',
+  'question',
+  'usage',
   'notice',
   'error',
   'done',
 ]);
 
 export type ThreadPart = {
-  type: 'text' | 'notice' | 'tool_call' | 'tool_result' | 'proposal';
+  type: 'text' | 'notice' | 'tool_call' | 'tool_result' | 'proposal' | 'question';
+  /** question: the question itself. */
   text?: string;
   id?: string;
   name?: string;
@@ -61,6 +103,10 @@ export type ThreadPart = {
   summary?: string;
   duration_ms?: number;
   proposal?: ProposalSummary;
+  /** question: the choices, whether several may be picked, and whether a later message answered it. */
+  options?: QuestionOption[];
+  multiple?: boolean;
+  answered?: boolean;
 };
 
 export type ThreadMessage = {
@@ -68,6 +114,10 @@ export type ThreadMessage = {
   role: 'user' | 'assistant' | 'tool';
   parts: ThreadPart[];
   interrupted?: boolean;
+  /** user: sent while the assistant was working, and taken into that turn. */
+  steered?: boolean;
+  /** assistant: what the model call that wrote this row cost. */
+  usage?: { input: number; output: number; cache_read: number };
   created_at: string;
 };
 
@@ -81,9 +131,50 @@ export type ThreadView = {
   running?: boolean;
 };
 
+/** A built-in guide the assistant follows for one kind of job. */
+export type AssistantSkill = { name: string; title: string; description: string };
+
+/** What the owner set for the assistant on one build. */
+export type BuildAssistantSettings = {
+  build_id: string;
+  /** Standing rules for this build, added to the assistant's instructions. */
+  rules: string;
+  /** Apply an eligible chat proposal as soon as it arrives. */
+  auto_apply: boolean;
+  updated_at?: string;
+};
+
+export type BuildAssistantSettingsUpdate = { rules?: string; auto_apply?: boolean };
+
+/** One thing an assistant, an MCP client or the owner did that concerns AI access. */
+export type ActivityEntry = {
+  id: string;
+  type: string;
+  created_at: string;
+  payload: {
+    tool?: string;
+    ok?: boolean;
+    duration_ms?: number;
+    build_id?: string;
+    token_id?: string;
+    proposal_id?: string;
+    error?: string;
+    [key: string]: unknown;
+  };
+};
+
 export const chatApi = {
   thread: (buildId: string) => api.get<ThreadView>(`/api/assistant/threads/${buildId}`),
   clear: (buildId: string) => api.del<unknown>(`/api/assistant/threads/${buildId}`),
+  /** Adds a message to the turn that is running. 409 `not_running` when none is. */
+  steer: (buildId: string, message: string) =>
+    api.post<unknown>('/api/assistant/steer', { build_id: buildId, message }),
+  skills: () => api.get<AssistantSkill[]>('/api/assistant/skills'),
+  buildSettings: (buildId: string) =>
+    api.get<BuildAssistantSettings>(`/api/assistant/builds/${buildId}/settings`),
+  updateBuildSettings: (buildId: string, changes: BuildAssistantSettingsUpdate) =>
+    api.put<BuildAssistantSettings>(`/api/assistant/builds/${buildId}/settings`, changes),
+  activity: () => api.get<{ entries: ActivityEntry[] }>('/api/assistant/activity'),
 };
 
 type StreamChatInput = {
@@ -91,6 +182,8 @@ type StreamChatInput = {
   message: string;
   /** Devices selected on the canvas. The server checks them against the build. */
   selection?: string[];
+  /** A built-in skill whose guide the assistant follows for this message. */
+  skill?: string;
   signal?: AbortSignal;
 };
 
@@ -105,6 +198,7 @@ export async function* streamChat({
   buildId,
   message,
   selection,
+  skill,
   signal,
 }: StreamChatInput): AsyncGenerator<ChatEvent> {
   const response = await fetch(apiUrl('/api/assistant/chat'), {
@@ -118,6 +212,7 @@ export async function* streamChat({
       build_id: buildId,
       message,
       ...(selection && selection.length > 0 ? { selection } : {}),
+      ...(skill ? { skill } : {}),
     }),
     signal,
   });

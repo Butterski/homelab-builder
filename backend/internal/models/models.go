@@ -355,7 +355,10 @@ type APIToken struct {
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	LastUsedIP string     `gorm:"default:''" json:"last_used_ip,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	// Tools limits the token to these tool names; an empty array means every
+	// tool its scope allows.
+	Tools     json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"tools"`
+	CreatedAt time.Time       `json:"created_at"`
 
 	User  *User  `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
 	Build *Build `gorm:"foreignKey:BuildID;constraint:OnDelete:CASCADE" json:"-"`
@@ -382,14 +385,48 @@ type BuildProposal struct {
 	StatusReason    string          `gorm:"type:text;default:''" json:"status_reason"`
 	AppliedRevision *uint64         `json:"applied_revision,omitempty"`
 	ResolvedAt      *time.Time      `json:"resolved_at,omitempty"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	// ExcludedOps are the indexes of the operations the owner left out when
+	// applying part of the proposal.
+	ExcludedOps json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"excluded_ops"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	// OpList describes each stored operation for a review; filled on read.
+	OpList []ProposalOp `gorm:"-" json:"op_list,omitempty"`
 
 	Build *Build `gorm:"foreignKey:BuildID;constraint:OnDelete:CASCADE" json:"-"`
 	User  *User  `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 func (BuildProposal) TableName() string { return "build_proposals" }
+
+// BuildVersion is a copy of a build's graph at one revision: a checkpoint the
+// server took by itself, or a version the owner named.
+type BuildVersion struct {
+	ID          uuid.UUID       `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
+	BuildID     uuid.UUID       `gorm:"type:uuid;not null;index" json:"build_id"`
+	Kind        string          `gorm:"not null" json:"kind"`              // checkpoint | named
+	Reason      string          `gorm:"not null;default:''" json:"reason"` // editing | before_apply | before_restore | "" for named
+	Name        string          `gorm:"not null;default:''" json:"name"`
+	Revision    uint64          `gorm:"not null" json:"revision"`
+	Devices     int             `gorm:"not null;default:0" json:"devices"`
+	Connections int             `gorm:"not null;default:0" json:"connections"`
+	Guests      int             `gorm:"not null;default:0" json:"guests"`
+	Snapshot    json.RawMessage `gorm:"type:jsonb;not null" json:"-"` // services.SyncGraphInput
+	CreatedAt   time.Time       `json:"created_at"`
+
+	Build *Build `gorm:"foreignKey:BuildID;constraint:OnDelete:CASCADE" json:"-"`
+}
+
+func (BuildVersion) TableName() string { return "build_versions" }
+
+// ProposalOp is one operation of a proposal as a review lists it.
+type ProposalOp struct {
+	Index     int      `json:"index"`
+	Op        string   `json:"op"`
+	Label     string   `json:"label"`
+	NodeIDs   []string `json:"node_ids"`
+	DependsOn []int    `json:"depends_on"`
+}
 
 // AssistantSettings holds a user's bring-your-own-key assistant configuration.
 // The provider key is AES-256-GCM encrypted and never serialized to JSON.
@@ -405,13 +442,31 @@ type AssistantSettings struct {
 	KeyHint       string     `gorm:"default:''" json:"-"`
 	KeyStoredAt   *time.Time `json:"-"`
 	KeyLastUsedAt *time.Time `json:"-"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// Rules are the owner's standing instructions for every build.
+	Rules string `gorm:"type:text;not null;default:''" json:"rules"`
+	// TurnTokenLimit stops a turn past this many tokens; 0 means no limit.
+	TurnTokenLimit int       `gorm:"not null;default:400000" json:"turn_token_limit"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 
 	User *User `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 func (AssistantSettings) TableName() string { return "assistant_settings" }
+
+// AssistantBuildSettings are the owner's assistant settings for one build.
+type AssistantBuildSettings struct {
+	BuildID   uuid.UUID `gorm:"type:uuid;primaryKey" json:"build_id"`
+	UserID    uuid.UUID `gorm:"type:uuid;not null;index" json:"-"`
+	Rules     string    `gorm:"type:text;not null;default:''" json:"rules"`
+	AutoApply bool      `gorm:"not null;default:false" json:"auto_apply"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	Build *Build `gorm:"foreignKey:BuildID;constraint:OnDelete:CASCADE" json:"-"`
+	User  *User  `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
+}
+
+func (AssistantBuildSettings) TableName() string { return "assistant_build_settings" }
 
 // AssistantThread is the single assistant conversation a user has about a build.
 type AssistantThread struct {
@@ -440,7 +495,11 @@ type AssistantMessage struct {
 	Parts       json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"parts"`
 	Native      json.RawMessage `gorm:"type:jsonb" json:"-"`
 	Interrupted bool            `gorm:"not null;default:false" json:"interrupted"`
-	CreatedAt   time.Time       `json:"created_at"`
+	// Token usage of the model call that wrote this row, as reported.
+	InputTokens     int64     `gorm:"not null;default:0" json:"-"`
+	OutputTokens    int64     `gorm:"not null;default:0" json:"-"`
+	CacheReadTokens int64     `gorm:"not null;default:0" json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
 
 	Thread *AssistantThread `gorm:"foreignKey:ThreadID;constraint:OnDelete:CASCADE" json:"-"`
 }

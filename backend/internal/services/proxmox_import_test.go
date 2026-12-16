@@ -242,7 +242,7 @@ func TestImport_IntoAnExistingBuildIsAProposal(t *testing.T) {
 		t.Fatalf("diff counts: %+v", diff.Counts)
 	}
 
-	applied, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID)
+	applied, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -307,7 +307,7 @@ func TestImport_ANewHostArrivesCabledAndIsItsInventoryItem(t *testing.T) {
 	if err != nil || result.Outcome != ImportOutcomeProposal {
 		t.Fatalf("import: %+v, %v", result, err)
 	}
-	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID)
+	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestImport_AHostWithoutAnInventoryItemIsAServer(t *testing.T) {
 	if err != nil || result.Outcome != ImportOutcomeProposal {
 		t.Fatalf("import: %+v, %v", result, err)
 	}
-	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID)
+	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -584,7 +584,7 @@ func TestImport_AProposalDoesNotAskForAddressesTheRouterHandsOut(t *testing.T) {
 	if result.Outcome != ImportOutcomeProposal || result.AddressesLeftOut || result.AddressesInPool != 1 {
 		t.Fatalf("one address lies in the router's DHCP range: %+v", result)
 	}
-	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID)
+	applied, _, err := f.proposals.Apply(f.build.ID, *result.ProposalID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

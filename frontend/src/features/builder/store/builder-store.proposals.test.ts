@@ -279,7 +279,91 @@ describe('proposal preview', () => {
   });
 });
 
+describe('draft preview', () => {
+  /** What the assistant has written so far: the NAS and its cable, no service yet. */
+  function draft(operations = 2) {
+    const full = proposal();
+    return {
+      operations,
+      diff: {
+        ...full.diff,
+        counts: { ...emptyCounts(), nodes_added: 1, connections_added: 1, total: 2 },
+        nodes: { added: full.diff.nodes.added, removed: [], changed: [] },
+        connections: { added: full.diff.connections.added, removed: [], changed: [] },
+        vms: { added: [], removed: [], changed: [] },
+      },
+      build: serverBuild(3, { ap: true, nas: true }),
+    };
+  }
+
+  it('draws what is written so far without touching the live canvas, and blocks undo', () => {
+    useBuilderStore.getState().removeHardware(OLD_AP);
+    const before = useBuilderStore.getState();
+    const fingerprint = JSON.stringify(before.getBuildData());
+
+    before.showDraftPreview(draft());
+    const state = useBuilderStore.getState();
+    const preview = state.proposalPreview!;
+
+    expect(state.nodes).toBe(before.nodes);
+    expect(state.edges).toBe(before.edges);
+    expect(JSON.stringify(state.getBuildData())).toBe(fingerprint);
+    expect(preview.draft).toEqual({ operations: 2 });
+    expect(preview.proposal.id).toBe('draft');
+    expect(preview.nodes.find(node => node.id === NAS)?.className).toContain('proposal-diff-added');
+    // The camera goes to the new NAS and the switch it is cabled to.
+    expect(preview.focus).toEqual({ ids: preview.changedNodeIds, nonce: 1 });
+    expect(preview.changedNodeIds).toEqual(expect.arrayContaining([NAS, SWITCH]));
+
+    // Undo cannot run while the canvas shows a preview.
+    state.undo();
+    expect(useBuilderStore.getState().hardwareNodes).toHaveLength(2);
+  });
+
+  it('moves the camera only for what a later draft adds, and keeps the last good one when an operation fails', () => {
+    useBuilderStore.getState().showDraftPreview(draft(1));
+    useBuilderStore.getState().showDraftPreview(draft(2));
+    // Nothing new to look at: the camera stays where the first draft sent it.
+    const focus = useBuilderStore.getState().proposalPreview?.focus;
+    expect(focus?.nonce).toBe(1);
+    expect(focus?.ids).toEqual(expect.arrayContaining([NAS, SWITCH]));
+
+    const shown = useBuilderStore.getState().proposalPreview!.nodes;
+    useBuilderStore.getState().showDraftPreview({ operations: 3, error: 'port eth9 does not exist' });
+    const preview = useBuilderStore.getState().proposalPreview!;
+    expect(preview.nodes).toBe(shown);
+    expect(preview.draft).toEqual({ operations: 2, error: 'port eth9 does not exist' });
+  });
+
+  it('gives way to the real proposal, and never closes a real review', () => {
+    useBuilderStore.getState().showDraftPreview(draft());
+    useBuilderStore.getState().startProposalPreview(proposal());
+    expect(useBuilderStore.getState().proposalPreview?.draft).toBeUndefined();
+
+    // A draft does not replace a review in progress, and its end does not close it.
+    useBuilderStore.getState().showDraftPreview(draft());
+    useBuilderStore.getState().endDraftPreview();
+    expect(useBuilderStore.getState().proposalPreview?.proposal.id).toBe('proposal-1');
+  });
+
+  it('is closed when the draft will not become a proposal', () => {
+    useBuilderStore.getState().showDraftPreview(draft());
+    useBuilderStore.getState().endDraftPreview();
+    expect(useBuilderStore.getState().proposalPreview).toBeNull();
+  });
+});
+
 describe('applyProposal', () => {
+  it('applies without the operations that were left out', async () => {
+    vi.mocked(proposalApi.apply).mockResolvedValueOnce({ build: serverBuild(4, { nas: true }) });
+    useBuilderStore.getState().startProposalPreview(proposal());
+
+    await useBuilderStore.getState().applyProposal('proposal-1', { exclude: [2] });
+
+    expect(proposalApi.apply).toHaveBeenCalledWith('build-1', 'proposal-1', { exclude: [2] });
+    expect(useBuilderStore.getState().proposalPreview).toBeNull();
+  });
+
   it('loads the applied build and makes it one undo step', async () => {
     vi.mocked(proposalApi.apply).mockResolvedValueOnce({
       build: serverBuild(4, { nas: true }),
@@ -289,7 +373,7 @@ describe('applyProposal', () => {
 
     await useBuilderStore.getState().applyProposal('proposal-1');
 
-    expect(proposalApi.apply).toHaveBeenCalledWith('build-1', 'proposal-1');
+    expect(proposalApi.apply).toHaveBeenCalledWith('build-1', 'proposal-1', undefined);
     expect(buildApi.updateTopology).not.toHaveBeenCalled();
     let state = useBuilderStore.getState();
     expect(state.proposalPreview).toBeNull();

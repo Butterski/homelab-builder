@@ -406,11 +406,11 @@ func TestAssistantThreads_AppendOrderAndClear(t *testing.T) {
 	}
 
 	native := json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"hi"}]}`)
-	if _, err := threads.Append(thread.ID, AssistantRoleUser, "", "", []MessagePart{{Type: PartContext, Text: "[ctx]"}, {Type: PartText, Text: "hello"}}, nil, false); err != nil {
+	if _, err := threads.Append(thread.ID, AssistantRoleUser, "", "", []MessagePart{{Type: PartContext, Text: "[ctx]"}, {Type: PartText, Text: "hello"}}, nil, false, nil); err != nil {
 		t.Fatalf("append: %v", err)
 	}
 	reply, err := threads.Append(thread.ID, AssistantRoleAssistant, "anthropic", "claude-opus-5",
-		[]MessagePart{{Type: PartText, Text: "hi"}, {Type: PartToolCall, ID: "t1", Name: "get_build", Input: json.RawMessage(`{"build_id":"x"}`)}}, native, false)
+		[]MessagePart{{Type: PartText, Text: "hi"}, {Type: PartToolCall, ID: "t1", Name: "get_build", Input: json.RawMessage(`{"build_id":"x"}`)}}, native, false, nil)
 	if err != nil || reply.Seq != 2 {
 		t.Fatalf("append reply: %+v, %v", reply, err)
 	}
@@ -448,7 +448,7 @@ func TestAssistantThreads_AppendOrderAndClear(t *testing.T) {
 
 	// Deleting the build removes its conversation.
 	thread, _ = threads.GetOrCreate(f.userID, f.build.ID)
-	_, _ = threads.Append(thread.ID, AssistantRoleUser, "", "", []MessagePart{{Type: PartText, Text: "hello"}}, nil, false)
+	_, _ = threads.Append(thread.ID, AssistantRoleUser, "", "", []MessagePart{{Type: PartText, Text: "hello"}}, nil, false, nil)
 	if err := f.builds.Delete(f.build.ID, f.userID); err != nil {
 		t.Fatalf("delete build: %v", err)
 	}

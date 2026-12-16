@@ -14,12 +14,14 @@ import (
 type BuildHandler struct {
 	service   *services.BuildService
 	ipService *services.IPService
+	versions  *services.BuildVersionService
 }
 
-func NewBuildHandler(service *services.BuildService, ipService *services.IPService) *BuildHandler {
+func NewBuildHandler(service *services.BuildService, ipService *services.IPService, versions *services.BuildVersionService) *BuildHandler {
 	return &BuildHandler{
 		service:   service,
 		ipService: ipService,
+		versions:  versions,
 	}
 }
 
@@ -40,6 +42,10 @@ func (h *BuildHandler) Create(c *gin.Context) {
 	}
 
 	build, err := h.service.Create(userID, req)
+	if errors.Is(err, services.ErrInvalidTopology) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		log.Printf("Build Create Error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create build"})
@@ -169,6 +175,12 @@ func (h *BuildHandler) UpdateTopology(c *gin.Context) {
 	}
 
 	build, err := h.service.UpdateAndCalculate(id, userID, req, h.ipService)
+	h.respondSaved(c, id, build, err)
+}
+
+// respondSaved answers a request that saved a new revision: the build and its
+// validation, or why the save was refused.
+func (h *BuildHandler) respondSaved(c *gin.Context, id uuid.UUID, build *models.Build, err error) {
 	if err == nil {
 		validation, validationErr := h.ipService.ValidateNetwork(id)
 		if validationErr != nil {

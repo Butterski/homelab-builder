@@ -27,7 +27,22 @@ const (
 	PartToolResult = "tool_result" // what the tool returned
 	PartProposal   = "proposal"    // a proposal the turn created, for the proposal card
 	PartNotice     = "notice"      // a note for the user, such as a stopped turn; not sent to the model
+	PartQuestion   = "question"    // a question with options the model put to the user; not sent to the model
+	PartSteer      = "steer"       // marks a user message sent while a turn was running; not sent to the model
 )
+
+// QuestionOption is one answer the model offers with ask_user.
+type QuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// MessageUsage is the token usage of the model call that wrote a message.
+type MessageUsage struct {
+	Input     int64 `json:"input"`
+	Output    int64 `json:"output"`
+	CacheRead int64 `json:"cache_read"`
+}
 
 // MessagePart is the provider-neutral form of a piece of a message. It is what
 // the chat panel renders, and what the conversation is rebuilt from when it
@@ -50,6 +65,14 @@ type MessagePart struct {
 
 	// proposal
 	ProposalID string `json:"proposal_id,omitempty"`
+
+	// Revision is set on a context part that carries an outline of the build
+	// at that revision.
+	Revision uint64 `json:"revision,omitempty"`
+
+	// question: Text is the question, ID the tool call that asked it.
+	Options  []QuestionOption `json:"options,omitempty"`
+	Multiple bool             `json:"multiple,omitempty"`
 }
 
 // AssistantThreadService stores the one assistant conversation a user has
@@ -138,8 +161,9 @@ func withoutNUL(value any) any {
 	return value
 }
 
-// Append stores the next message of a thread.
-func (s *AssistantThreadService) Append(threadID uuid.UUID, role, provider, model string, parts []MessagePart, native json.RawMessage, interrupted bool) (*models.AssistantMessage, error) {
+// Append stores the next message of a thread. usage is the token usage of the
+// model call that wrote it; nil for every other message.
+func (s *AssistantThreadService) Append(threadID uuid.UUID, role, provider, model string, parts []MessagePart, native json.RawMessage, interrupted bool, usage *MessageUsage) (*models.AssistantMessage, error) {
 	encoded, err := json.Marshal(parts)
 	if err != nil {
 		return nil, err
@@ -155,6 +179,9 @@ func (s *AssistantThreadService) Append(threadID uuid.UUID, role, provider, mode
 	message := &models.AssistantMessage{
 		ThreadID: threadID, Role: role, Provider: provider, Model: model,
 		Parts: encoded, Native: native, Interrupted: interrupted,
+	}
+	if usage != nil {
+		message.InputTokens, message.OutputTokens, message.CacheReadTokens = usage.Input, usage.Output, usage.CacheRead
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// The thread row serialises writers so sequence numbers never collide.

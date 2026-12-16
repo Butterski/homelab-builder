@@ -66,22 +66,40 @@ export function useProposals(buildId: string | undefined) {
     useBuilderStore.getState().endProposalPreview();
   }, []);
 
-  /** Applies the proposal under review. Resolves to whether it was applied. */
-  const apply = useCallback(async (): Promise<boolean> => {
+  /**
+   * Applies the proposal under review, without the operations in `exclude`
+   * (by default those the owner unticked). Resolves to whether it was applied.
+   */
+  const apply = useCallback(async (exclude?: number[]): Promise<boolean> => {
     const current = useBuilderStore.getState().proposalPreview;
-    if (!current || !buildId) return false;
+    if (!current || current.draft || !buildId) return false;
+    const leftOut = exclude ?? current.excluded ?? [];
     setBusy('apply');
     try {
-      await useBuilderStore.getState().applyProposal(current.proposal.id);
+      await useBuilderStore
+        .getState()
+        .applyProposal(current.proposal.id, leftOut.length > 0 ? { exclude: leftOut } : undefined);
       // New devices were put where there was room, not where they look best.
       const added = current.proposal.diff.counts.nodes_added;
-      toast.success('Proposal applied', {
-        description: 'It is one undo step (Ctrl+Z).',
-        action: { label: 'Undo', onClick: () => useBuilderStore.getState().undo() },
-        ...(added > 0 ? { cancel: { label: 'Polish layout', onClick: () => polishCanvas() } } : {}),
-      });
+      const total = current.proposal.op_list?.length ?? 0;
+      toast.success(
+        leftOut.length > 0 ? `Applied ${total - leftOut.length} of ${total} changes` : 'Proposal applied',
+        {
+          description: 'It is one undo step (Ctrl+Z).',
+          action: { label: 'Undo', onClick: () => useBuilderStore.getState().undo() },
+          ...(added > 0 ? { cancel: { label: 'Polish layout', onClick: () => polishCanvas() } } : {}),
+        },
+      );
       return true;
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'subset_invalid') {
+        // The build cannot take these changes without the ones left out; the
+        // review stays open so the choice can be changed.
+        toast.error('These changes do not work without the ones you left out.', {
+          description: error.message,
+        });
+        return false;
+      }
       toast.error(errorMessage(error, 'Could not apply the proposal.'));
       if (error instanceof ApiError && error.status === 409) {
         // It was settled elsewhere or no longer fits: show its current state.
@@ -99,6 +117,38 @@ export function useProposals(buildId: string | undefined) {
       void refreshSyncState();
     }
   }, [buildId, closeReview, refreshSyncState]);
+
+  /**
+   * Applies a chat proposal the owner asked to have applied without review.
+   * When the server finds it needs a review after all, it opens for one.
+   * Resolves to whether it was applied.
+   */
+  const applyAutomatically = useCallback(
+    async (proposalId: string): Promise<boolean> => {
+      if (!buildId) return false;
+      setBusy('apply');
+      let review = false;
+      try {
+        await useBuilderStore.getState().applyProposal(proposalId, { auto: true });
+        toast.success('Applied automatically', {
+          description: 'Auto-apply is on for this project. It is one undo step (Ctrl+Z).',
+          action: { label: 'Undo', onClick: () => useBuilderStore.getState().undo() },
+        });
+        return true;
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === 'not_auto_eligible')) {
+          toast.error(errorMessage(error, 'Could not apply the proposal automatically.'));
+        }
+        review = true;
+        return false;
+      } finally {
+        setBusy(null);
+        void refreshSyncState();
+        if (review) void openReview(proposalId);
+      }
+    },
+    [buildId, openReview, refreshSyncState],
+  );
 
   /** Rejects the proposal under review. Resolves to whether it was rejected. */
   const reject = useCallback(
@@ -181,37 +231,47 @@ export function useProposals(buildId: string | undefined) {
 
   // While a pending proposal is open, follow what happens to it elsewhere.
   const previewId = preview?.proposal.id;
-  const previewPending = preview?.proposal.status === 'pending';
+  // A draft is not on the server yet, and a comparison of versions is no
+  // proposal: there is nothing to follow.
+  const previewPending = preview?.proposal.status === 'pending' && !preview.draft && !preview.comparison;
   const pendingId = syncState?.pending?.id ?? null;
   useEffect(() => {
     if (!buildId || !previewId || !previewPending || busy) return;
     if (!syncState || dataUpdatedAt <= openedAt.current) return;
     if (pendingId === previewId) return;
-    if (pendingId) {
-      toast.info('The proposal was updated. Showing the new version.');
-      void openReview(pendingId);
-      return;
-    }
+    // A newer proposal replaced this one, or this one was settled: show how it is now.
+    // Nothing can be edited during a review, so there is nothing to save first.
+    if (pendingId) toast.info('The proposal was updated. Showing the new version.');
     openedAt.current = Date.now();
     void proposalApi
-      .get(buildId, previewId)
+      .get(buildId, pendingId ?? previewId)
       .then(latest => {
-        if (useBuilderStore.getState().proposalPreview?.proposal.id === latest.id) {
+        if (useBuilderStore.getState().proposalPreview?.proposal.id === previewId) {
           useBuilderStore.getState().startProposalPreview(latest);
         }
       })
       .catch(() => closeReview());
-  }, [buildId, previewId, previewPending, pendingId, syncState, dataUpdatedAt, busy, openReview, closeReview]);
+  }, [buildId, previewId, previewPending, pendingId, syncState, dataUpdatedAt, busy, closeReview]);
 
   // A review link from an MCP client: /builder/<id>?proposal=<proposal id>.
   const linkedProposal = searchParams.get('proposal');
   useEffect(() => {
-    if (!ready || !linkedProposal) return;
+    if (!ready || !buildId || !linkedProposal) return;
     const next = new URLSearchParams(searchParams);
     next.delete('proposal');
     setSearchParams(next, { replace: true });
-    void openReview(linkedProposal);
-  }, [ready, linkedProposal, searchParams, setSearchParams, openReview]);
+    // Saved first, as for any review, so the preview is drawn against what is on screen.
+    const store = useBuilderStore.getState();
+    void (store.hasUnsavedChanges() ? store.reassignAllIPs() : Promise.resolve())
+      .then(() => proposalApi.get(buildId, linkedProposal))
+      .then(
+        proposal => {
+          openedAt.current = Date.now();
+          useBuilderStore.getState().startProposalPreview(proposal);
+        },
+        error => toast.error(errorMessage(error, 'Could not open the proposal.')),
+      );
+  }, [ready, buildId, linkedProposal, searchParams, setSearchParams]);
 
   // Leaving the builder ends any open review.
   useEffect(() => () => useBuilderStore.getState().endProposalPreview(), []);
@@ -225,6 +285,7 @@ export function useProposals(buildId: string | undefined) {
     openReview,
     closeReview,
     apply,
+    applyAutomatically,
     reject,
     refreshSyncState,
   };

@@ -1,16 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import {
-  type Node,
-  type Edge,
-  type OnNodesChange,
-  type OnEdgesChange,
-  type OnConnect,
-  applyNodeChanges,
-  applyEdgeChanges,
-  addEdge,
-  type Connection,
-} from '@xyflow/react';
+import type { Node, Edge, OnNodesChange, OnEdgesChange, OnConnect, Connection } from '@xyflow/react';
+import { addEdge, applyEdgeChanges, applyNodeChanges } from '../lib/flow-changes';
 import type {
   Service,
   HardwareNode,
@@ -35,7 +26,12 @@ import {
   type BuildSettings,
   type CreateBuildParams,
 } from '../api/builds';
-import { proposalApi, type Proposal } from '../api/proposals';
+import {
+  proposalApi,
+  type Proposal,
+  type ProposalDiff,
+  type SubsetPreview,
+} from '../api/proposals';
 import { mapBuildToFlow, parseDetails } from '../lib/build-mapper';
 import { requiredConnectionType } from '../lib/connection-rules';
 import { isPowerHandle, normalizePowerConnection } from '../lib/power-ports';
@@ -54,6 +50,8 @@ import { computeLayout, type LayoutResult, type LayoutStyle } from '../lib/layou
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
 import { RACK_WIDTH_PX, rackHeightPx } from '../components/rack-node-constants';
 import { randomUUID } from '../../../lib/uuid';
+import { versionsApi, type VersionComparison, type VersionRef } from '../../versions/api/versions';
+import type { TrafficRule } from '../../traffic/api/traffic';
 
 let topologyMutationQueue: Promise<void> = Promise.resolve();
 
@@ -320,6 +318,42 @@ export type ProposalPreviewState = ProposalPreviewGraph & {
   proposal: Proposal;
   /** Nodes the canvas should bring into view; nonce re-triggers the same ids. */
   focus: { ids: string[]; nonce: number } | null;
+  /**
+   * Set while the assistant is still writing the proposal: how many of its
+   * operations are drawn, and why the last one did not fit, if it did not.
+   * A draft is looked at only; it cannot be applied or rejected.
+   */
+  draft?: { operations: number; error?: string };
+  /** Operations of the proposal the owner left out, with what depends on them. */
+  excluded?: number[];
+  /**
+   * Set when two versions of the build are compared instead: the canvas shows
+   * `to` with what changed since `from`. Nothing can be applied or rejected.
+   */
+  comparison?: { from: VersionRef; to: VersionRef };
+};
+
+/**
+ * A preview drawn again (the next draft, the proposal without some of its
+ * operations) keeps the sizes React Flow measured for the cards of the one
+ * before. A card the live canvas does not have would otherwise be hidden
+ * until it is measured again, and blink.
+ */
+function keepPreviewSizes(nodes: Node[], previous: Node[] | undefined): Node[] {
+  if (!previous) return nodes;
+  const measured = new Map(previous.map(node => [node.id, node.measured]));
+  return nodes.map(node => {
+    const size = node.measured ? undefined : measured.get(node.id);
+    return size ? { ...node, measured: size } : node;
+  });
+}
+
+/** A proposal the assistant is still writing, as far as it got. */
+export type DraftPreviewUpdate = {
+  operations: number;
+  diff?: ProposalDiff;
+  build?: Build;
+  error?: string;
 };
 
 /**
@@ -393,6 +427,10 @@ interface BuilderState {
   buildSettings: BuildSettings;
   /** Which steps of the setup guide are ticked off. Kept in the settings, so it is saved with the build. */
   setSetupDone: (stepIds: string[]) => void;
+  /** The DNS domain of the network files. Kept in the settings, so it is saved with the build. */
+  setLocalDomain: (domain: string) => void;
+  /** Which networks may reach which. Kept in the settings; refused during a review. */
+  setTrafficRules: (rules: TrafficRule[]) => void;
 
   // Visual Preferences
   edgePreferences: EdgePreferences;
@@ -462,6 +500,20 @@ interface BuilderState {
   proposalPreview: ProposalPreviewState | null;
   startProposalPreview: (proposal: Proposal) => void;
   endProposalPreview: () => void;
+  /**
+   * Draws the proposal the assistant is writing. It does not take the place
+   * of a real proposal under review; the real one takes the place of a draft.
+   */
+  showDraftPreview: (draft: DraftPreviewUpdate) => void;
+  /** Closes the preview if it is a draft. */
+  endDraftPreview: () => void;
+  /**
+   * Leaves some operations of the proposal under review out. With `subset`
+   * the canvas shows the build without them; without it only the choice is
+   * recorded until the server has worked that build out, except that leaving
+   * nothing out shows the whole proposal again at once.
+   */
+  setProposalSubset: (proposal: Proposal, subset: SubsetPreview | null, excluded: number[]) => void;
   focusProposalNodes: (ids: string[]) => void;
   /**
    * While a proposal is reviewed the canvas shows the preview graph. React Flow
@@ -469,7 +521,14 @@ interface BuilderState {
    * about a preview can change.
    */
   applyPreviewNodeChanges: OnNodesChange;
-  applyProposal: (proposalId: string) => Promise<void>;
+  applyProposal: (proposalId: string, options?: { exclude?: number[]; auto?: boolean }) => Promise<void>;
+  /** Shows a comparison of two versions on the canvas, read-only, like a proposal under review. */
+  startVersionComparison: (comparison: VersionComparison) => void;
+  /**
+   * Makes a stored version the next revision of the open build. The canvas as
+   * it was is one undo step away.
+   */
+  restoreVersion: (versionId: string) => Promise<void>;
   /** The devices of the proposal applied last, so the canvas can light them up once. */
   appliedGlow: { ids: string[]; nonce: number } | null;
 
@@ -546,6 +605,16 @@ export const useBuilderStore = create<BuilderState>()(
           if (stepIds.length === 0 && !('setupDone' in state.buildSettings)) return state;
           return { buildSettings: { ...state.buildSettings, setupDone: stepIds } };
         }),
+      setLocalDomain: domain =>
+        set(state => {
+          const next = domain.trim().toLowerCase();
+          if (next === (state.buildSettings.local_domain ?? '')) return state;
+          return { buildSettings: { ...state.buildSettings, local_domain: next } };
+        }),
+      setTrafficRules: rules =>
+        set(state =>
+          state.proposalPreview ? state : { buildSettings: { ...state.buildSettings, traffic: { rules } } },
+        ),
       historyPast: [],
       historyFuture: [],
       edgePreferences: {
@@ -1313,6 +1382,77 @@ export const useBuilderStore = create<BuilderState>()(
 
       endProposalPreview: () => set({ proposalPreview: null }),
 
+      showDraftPreview: draft => {
+        const state = get();
+        const current = state.proposalPreview;
+        if (state.buildStatus !== 'ready' || (current && !current.draft)) return;
+        if (!draft.diff || !draft.build) {
+          // The newest operation did not fit: the last good draft stays.
+          if (current?.draft) {
+            set({ proposalPreview: { ...current, draft: { ...current.draft, error: draft.error } } });
+          }
+          return;
+        }
+        const proposal: Proposal = {
+          id: 'draft',
+          build_id: state.currentBuildId ?? '',
+          summary: '',
+          source: 'chat',
+          source_label: '',
+          status: 'pending',
+          status_reason: '',
+          diff: draft.diff,
+          preview: { build: draft.build },
+          base_revision: 0,
+          created_at: '',
+        };
+        const graph = buildProposalPreview(proposal, {
+          hardwareNodes: state.hardwareNodes,
+          nodes: state.nodes,
+          edges: state.edges,
+        });
+        // The camera moves only for what this draft adds to the one before.
+        const seen = new Set(current?.changedNodeIds);
+        const fresh = graph.changedNodeIds.filter(id => !seen.has(id));
+        set({
+          selectedNodeId: null,
+          proposalPreview: {
+            ...graph,
+            nodes: keepPreviewSizes(graph.nodes, current?.nodes),
+            proposal,
+            focus: fresh.length > 0 ? { ids: fresh, nonce: (current?.focus?.nonce ?? 0) + 1 } : (current?.focus ?? null),
+            draft: { operations: draft.operations },
+          },
+        });
+      },
+
+      endDraftPreview: () => {
+        if (get().proposalPreview?.draft) set({ proposalPreview: null });
+      },
+
+      setProposalSubset: (proposal, subset, excluded) => {
+        const state = get();
+        const current = state.proposalPreview;
+        // An answer for a proposal that is no longer the one under review.
+        if (current?.proposal !== proposal) return;
+        if (!subset && excluded.length > 0) {
+          set({ proposalPreview: { ...current, excluded } });
+          return;
+        }
+        const graph = buildProposalPreview(
+          subset ? { ...proposal, diff: subset.diff, preview: subset.preview } : proposal,
+          { hardwareNodes: state.hardwareNodes, nodes: state.nodes, edges: state.edges },
+        );
+        set({
+          proposalPreview: {
+            ...current,
+            ...graph,
+            nodes: keepPreviewSizes(graph.nodes, current.nodes),
+            excluded: excluded.length > 0 ? excluded : undefined,
+          },
+        });
+      },
+
       applyPreviewNodeChanges: changes => {
         const measured = changes.filter(change => change.type === 'dimensions');
         if (measured.length === 0) return;
@@ -1341,7 +1481,7 @@ export const useBuilderStore = create<BuilderState>()(
             : state,
         ),
 
-      applyProposal: async proposalId => {
+      applyProposal: async (proposalId, options) => {
         // Anything edited but not saved yet must reach the server first, or the
         // reload after applying would silently drop it.
         if (get().hasUnsavedChanges()) {
@@ -1350,7 +1490,7 @@ export const useBuilderStore = create<BuilderState>()(
         return enqueueTopologyMutation(async () => {
           const { currentBuildId } = get();
           if (!currentBuildId) throw new Error('No build is open');
-          const result = await proposalApi.apply(currentBuildId, proposalId);
+          const result = await proposalApi.apply(currentBuildId, proposalId, options);
           if (get().currentBuildId !== currentBuildId) return;
 
           const before = get();
@@ -1381,6 +1521,78 @@ export const useBuilderStore = create<BuilderState>()(
           if (visible.length > 0) {
             set(state => ({ appliedGlow: { ids: visible, nonce: (state.appliedGlow?.nonce ?? 0) + 1 } }));
             get().requestCanvasFocus(visible);
+          }
+        });
+      },
+
+      startVersionComparison: comparison => {
+        const state = get();
+        const liveById = new Map(state.nodes.map(node => [node.id, node]));
+        const base = mapBuildToFlow(comparison.base);
+        const proposal: Proposal = {
+          id: `version:${comparison.from.id}:${comparison.to.id}`,
+          build_id: state.currentBuildId ?? '',
+          summary: `${comparison.from.label} → ${comparison.to.label}`,
+          source: 'mcp',
+          source_label: '',
+          status: 'superseded',
+          status_reason: '',
+          base_revision: 0,
+          diff: comparison.diff,
+          preview: comparison.preview,
+          created_at: comparison.to.created_at,
+        };
+        const graph = buildProposalPreview(proposal, {
+          ...base,
+          nodes: base.nodes.map(node => keepMeasured(node, liveById.get(node.id))),
+        });
+        set({
+          selectedNodeId: null,
+          proposalPreview: {
+            ...graph,
+            proposal,
+            focus: graph.changedNodeIds.length ? { ids: graph.changedNodeIds, nonce: 0 } : null,
+            comparison: { from: comparison.from, to: comparison.to },
+          },
+        });
+      },
+
+      restoreVersion: async versionId => {
+        // Edits not saved yet become part of the build the restore replaces,
+        // so Undo can bring them back.
+        if (get().hasUnsavedChanges()) {
+          await get().reassignAllIPs();
+        }
+        return enqueueTopologyMutation(async () => {
+          const { currentBuildId, currentRevision } = get();
+          if (!currentBuildId) throw new Error('No build is open');
+          const before = get();
+          const snapshot: Snapshot = {
+            nodes: before.nodes,
+            edges: before.edges,
+            hardwareNodes: before.hardwareNodes,
+            meta: { buildKind: before.buildKind, gamingPlan: before.gamingPlan },
+          };
+          const past = before.historyPast;
+          try {
+            const result = await versionsApi.restore(currentBuildId, versionId, currentRevision);
+            if (get().currentBuildId !== currentBuildId) return;
+            get().loadBuild(result.build.id, result.build.name, result.build);
+            set({
+              ...withStep(past, snapshot),
+              proposalPreview: null,
+              validationIssues: validationToIssues(result.validation),
+            });
+            get().requestCanvasFocus(null);
+          } catch (e) {
+            if (!(e instanceof ApiError) || e.status !== 409 || get().currentBuildId !== currentBuildId) throw e;
+            // Saved elsewhere in between: take that build over, keep ours one undo step away.
+            const latest = (e.data as { build?: Build | null } | undefined)?.build ?? null;
+            if (!latest) throw e;
+            get().loadBuild(latest.id, latest.name, latest);
+            set({ ...withStep(past, snapshot), proposalPreview: null });
+            void get().validateNetwork();
+            throw new BuildConflictError();
           }
         });
       },

@@ -138,6 +138,7 @@ func TestAnthropic_StreamsTextAndToolCalls(t *testing.T) {
 	})
 
 	var deltas, toolEvents []string
+	var fragments strings.Builder
 	result, err := provider.Stream(context.Background(), TurnRequest{
 		System:   "You are the HLBuilder assistant.",
 		Messages: []Message{{Role: RoleUser, Text: "What is in my lab?"}},
@@ -146,9 +147,19 @@ func TestAnthropic_StreamsTextAndToolCalls(t *testing.T) {
 		Text:         func(delta string) { deltas = append(deltas, delta) },
 		ToolStart:    func(index int, name string) { toolEvents = append(toolEvents, fmt.Sprintf("start %d %s", index, name)) },
 		ToolProgress: func(index, bytes int) { toolEvents = append(toolEvents, fmt.Sprintf("progress %d %d", index, bytes)) },
+		ToolDelta:    func(_ int, fragment string) { fragments.WriteString(fragment) },
 	})
 	if err != nil {
 		t.Fatalf("stream: %v", err)
+	}
+	if fragments.String() != `{"build_id":"b-1"}` {
+		t.Fatalf("argument fragments must join to the final input, got %q", fragments.String())
+	}
+	// The newest message carries a cache breakpoint on its last block.
+	sent := log.last(t).Body["messages"].([]any)
+	lastContent := sent[len(sent)-1].(map[string]any)["content"].([]any)
+	if lastContent[len(lastContent)-1].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("the last block of the last message needs a cache breakpoint: %v", lastContent)
 	}
 	// The call is announced when the model begins it, and its arguments are
 	// reported as they grow, long before the call is complete.
@@ -237,6 +248,27 @@ func TestAnthropic_ReplaysNativeMessagesOnlyForTheSameModel(t *testing.T) {
 	results := messages[2].(map[string]any)
 	if results["role"] != "user" || results["content"].([]any)[0].(map[string]any)["tool_use_id"] != "toolu_1" {
 		t.Fatalf("tool results must go back in one user message: %v", results)
+	}
+	if block := results["content"].([]any)[0].(map[string]any); block["cache_control"] == nil {
+		t.Fatalf("the newest tool result should carry the cache breakpoint: %v", block)
+	}
+
+	// A message the user sent while the tools ran joins the results' message,
+	// so roles still alternate.
+	steered := append(append([]Message{}, conversation...), Message{Role: RoleUser, Text: "also add a UPS"})
+	if _, err := provider.Stream(context.Background(), TurnRequest{System: "s", Messages: steered, Tools: testTools}, StreamHandlers{}); err != nil {
+		t.Fatalf("steered turn: %v", err)
+	}
+	merged := log.last(t).Body["messages"].([]any)
+	if len(merged) != 3 {
+		t.Fatalf("the steer must not add a message: %d messages", len(merged))
+	}
+	content := merged[2].(map[string]any)["content"].([]any)
+	if len(content) != 2 || content[0].(map[string]any)["type"] != "tool_result" || content[1].(map[string]any)["text"] != "also add a UPS" {
+		t.Fatalf("expected the tool result then the steer text: %v", content)
+	}
+	if content[0].(map[string]any)["cache_control"] != nil || content[1].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("only the last block carries the breakpoint: %v", content)
 	}
 
 	// Another model cannot verify those reasoning blocks: send the plain form.
@@ -395,6 +427,7 @@ func TestOpenAICompatible_StreamsTextAndAssemblesToolCalls(t *testing.T) {
 	})
 
 	var deltas, toolEvents []string
+	fragments := map[int]string{}
 	result, err := provider.Stream(context.Background(), TurnRequest{
 		System: "system text",
 		Messages: []Message{
@@ -407,9 +440,16 @@ func TestOpenAICompatible_StreamsTextAndAssemblesToolCalls(t *testing.T) {
 		Text:         func(delta string) { deltas = append(deltas, delta) },
 		ToolStart:    func(index int, name string) { toolEvents = append(toolEvents, fmt.Sprintf("start %d %s", index, name)) },
 		ToolProgress: func(index, bytes int) { toolEvents = append(toolEvents, fmt.Sprintf("progress %d %d", index, bytes)) },
+		ToolDelta:    func(index int, fragment string) { fragments[index] += fragment },
 	})
 	if err != nil {
 		t.Fatalf("stream: %v", err)
+	}
+	if fragments[0] != `{"build_id":"b-1"}` || fragments[1] != `{"build_id":"b-1"}` {
+		t.Fatalf("argument fragments must join to the final inputs: %q", fragments)
+	}
+	if _, asked := log.last(t).Body["stream_options"]; asked {
+		t.Fatal("a custom endpoint is not asked for usage; it may reject the option")
 	}
 	if strings.Join(deltas, "|") != "Checking |the build." || result.Text != "Checking the build." || result.StopReason != StopToolUse {
 		t.Fatalf("unexpected result: %q %+v", deltas, result)

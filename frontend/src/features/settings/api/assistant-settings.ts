@@ -48,6 +48,10 @@ export type AssistantSettings = {
   providers: ProviderPreset[];
   allow_private_endpoints: boolean;
   master_key_source: string;
+  /** Standing rules for every build, added to the assistant's instructions. */
+  rules: string;
+  /** Input and output tokens one message may take; 0 for no limit. */
+  turn_token_limit: number;
 };
 
 export type AssistantSettingsUpdate = {
@@ -57,6 +61,8 @@ export type AssistantSettingsUpdate = {
   base_url?: string;
   /** Write-only. Leave out to keep the stored key. */
   api_key?: string;
+  rules?: string;
+  turn_token_limit?: number;
 };
 
 export type ProviderTestResult = { ok: boolean; models: string[]; error?: string };

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@/lib/api';
 import type { Proposal, ProposalSummary, SyncState } from '@/features/builder/api/proposals';
 
@@ -9,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
   thread: vi.fn(),
   clear: vi.fn(),
+  steer: vi.fn(),
+  skills: vi.fn(),
   settings: { data: undefined as unknown, isLoading: false },
   sync: { data: undefined as unknown, dataUpdatedAt: 0 },
   // What the panel reads from the builder: the open review, the selection, the problems.
@@ -26,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../api/chat', () => ({
   streamChat: mocks.streamChat,
-  chatApi: { thread: mocks.thread, clear: mocks.clear },
+  chatApi: { thread: mocks.thread, clear: mocks.clear, steer: mocks.steer, skills: mocks.skills },
 }));
 vi.mock('@/features/settings/api/assistant-settings', () => ({
   useAssistantSettings: () => mocks.settings,
@@ -118,10 +121,13 @@ const handlers = {
 };
 
 function renderPanel(reviewBusy: 'apply' | 'reject' | null = null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <AssistantPanel buildId={BUILD} openingProposal={false} reviewBusy={reviewBusy} {...handlers} />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AssistantPanel buildId={BUILD} openingProposal={false} reviewBusy={reviewBusy} {...handlers} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -144,8 +150,11 @@ beforeEach(() => {
     draft: '',
     queued: null,
     focusIds: [],
+    step: null,
     proposalNotes: {},
   });
+  // Unless a test says otherwise, the turn has always just ended on the server.
+  mocks.steer.mockRejectedValue(new ApiError(409, 'not_running', 'no turn is running on this build'));
   mocks.settings.data = { ready: true, model: 'claude-opus-5' };
   mocks.settings.isLoading = false;
   mocks.sync.data = syncState();
@@ -482,6 +491,143 @@ describe('AssistantPanel', () => {
     const link = within(reply).getByRole('link', { name: 'docs' });
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'));
+  });
+
+  it('answers a question with the option that is clicked', async () => {
+    const user = userEvent.setup();
+    mocks.thread.mockResolvedValue(
+      stored(
+        said('m1', 'user', [{ type: 'text', text: 'Plan a homelab' }]),
+        said('m2', 'tool', [
+          {
+            type: 'question',
+            id: 'q1',
+            text: 'What is your budget?',
+            options: [{ label: 'Under 300 EUR', description: 'Used mini PCs' }, { label: 'Up to 1000 EUR' }],
+            answered: false,
+          },
+        ]),
+      ),
+    );
+    mocks.streamChat.mockImplementation(async function* () {
+      yield { type: 'done' };
+    });
+    renderPanel();
+
+    const card = await screen.findByTestId('question-card');
+    expect(card).toHaveTextContent('What is your budget?');
+    expect(card).toHaveTextContent('Used mini PCs');
+    await user.click(within(card).getByRole('button', { name: /Under 300 EUR/ }));
+
+    await waitFor(() =>
+      expect(mocks.streamChat).toHaveBeenCalledWith(expect.objectContaining({ message: 'Under 300 EUR' })),
+    );
+    // Answered now: its options are spent.
+    await waitFor(() => expect(within(card).getByRole('button', { name: /Up to 1000 EUR/ })).toBeDisabled());
+  });
+
+  it('sends the ticked options of a question that takes several, in the order offered', async () => {
+    const user = userEvent.setup();
+    mocks.thread.mockResolvedValue(
+      stored(
+        said('m1', 'user', [{ type: 'text', text: 'Pick services' }]),
+        said('m2', 'tool', [
+          {
+            type: 'question',
+            id: 'q1',
+            text: 'Which services?',
+            options: [{ label: 'Jellyfin' }, { label: 'Immich' }, { label: 'Pi-hole' }],
+            multiple: true,
+          },
+        ]),
+      ),
+    );
+    mocks.streamChat.mockImplementation(async function* () {
+      yield { type: 'done' };
+    });
+    renderPanel();
+
+    const card = await screen.findByTestId('question-card');
+    const send = within(card).getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+    await user.click(within(card).getByRole('checkbox', { name: 'Pi-hole' }));
+    await user.click(within(card).getByRole('checkbox', { name: 'Jellyfin' }));
+    await user.click(send);
+
+    await waitFor(() =>
+      expect(mocks.streamChat).toHaveBeenCalledWith(expect.objectContaining({ message: 'Jellyfin, Pi-hole' })),
+    );
+  });
+
+  it('adds a message to the running reply with Enter and shows it where the reply took it in', async () => {
+    const user = userEvent.setup();
+    mocks.steer.mockResolvedValue({});
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    mocks.streamChat.mockImplementation(async function* () {
+      yield { type: 'text_delta', text: 'Adding a NAS.' };
+      await held;
+      yield { type: 'steer', message_id: 'm-steer', text: 'Also a UPS' };
+      yield { type: 'text_delta', text: 'And a UPS.' };
+      yield { type: 'done' };
+    });
+    renderPanel();
+
+    const box = await messageBox();
+    await user.type(box, 'Add a NAS{Enter}');
+    await screen.findByText('Adding a NAS.');
+    expect(box).toHaveAttribute('placeholder', 'Add to what it is doing…');
+
+    await user.type(box, 'Also a UPS{Enter}');
+    expect(mocks.steer).toHaveBeenCalledWith(BUILD, 'Also a UPS');
+    expect(box).toHaveValue('');
+    release();
+
+    expect(await screen.findByText('Sent while it was working')).toBeInTheDocument();
+    expect(await screen.findByText('And a UPS.')).toBeInTheDocument();
+    expect(screen.getAllByTestId('assistant-message')).toHaveLength(2);
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the built-in skills after a slash and sends the one picked', async () => {
+    const user = userEvent.setup();
+    mocks.skills.mockResolvedValue([
+      { name: 'media-server', title: 'Media server', description: 'Jellyfin or Plex with the *arr stack' },
+      { name: 'backup-321', title: 'Backups 3-2-1', description: 'Three copies, two media, one offsite' },
+    ]);
+    mocks.streamChat.mockImplementation(async function* () {
+      yield { type: 'done' };
+    });
+    renderPanel();
+
+    const box = await messageBox();
+    await user.type(box, '/med');
+    const option = await screen.findByRole('option', { name: /Media server/ });
+    expect(screen.queryByRole('option', { name: /Backups/ })).not.toBeInTheDocument();
+    await user.click(option);
+    expect(box).toHaveValue('');
+    expect(screen.getByText('Media server')).toBeInTheDocument();
+
+    await user.type(box, 'For four people{Enter}');
+    await waitFor(() =>
+      expect(mocks.streamChat).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'For four people', skill: 'media-server' }),
+      ),
+    );
+    // A skill is for one message.
+    expect(screen.queryByRole('button', { name: /Do not use the skill/ })).not.toBeInTheDocument();
+  });
+
+  it('shows what a reply cost', async () => {
+    mocks.thread.mockResolvedValue(
+      stored(
+        said('m1', 'user', [{ type: 'text', text: 'Hi' }]),
+        { ...said('m2', 'assistant', [{ type: 'text', text: 'Hello.' }]), usage: { input: 2000, output: 500, cache_read: 6000 } },
+      ),
+    );
+    renderPanel();
+
+    expect(await screen.findByTestId('message-usage')).toHaveTextContent('2.5k tokens · 75% from cache');
   });
 
   it('clears the chat after confirmation and closes on request', async () => {

@@ -65,6 +65,8 @@ function settings(overrides: Partial<AssistantSettings> = {}): AssistantSettings
     providers,
     allow_private_endpoints: false,
     master_key_source: 'env',
+    rules: '',
+    turn_token_limit: 400000,
     ...overrides,
   };
 }
@@ -280,6 +282,35 @@ describe('AssistantSettingsCard', () => {
 
     await waitFor(() => expect(apiMock.del).toHaveBeenCalledWith('/api/assistant/settings/key'));
     expect(await screen.findByText('Nothing. No key is stored for your account.')).toBeInTheDocument();
+  });
+
+  it('sends the standing rules and the token limit with Save, and only what changed', async () => {
+    const user = userEvent.setup();
+    apiMock.get.mockResolvedValue(settings(storedKey));
+    apiMock.put.mockResolvedValue(settings({ ...storedKey, rules: 'Use quiet hardware.', turn_token_limit: 0 }));
+    renderCard();
+
+    await user.type(await screen.findByLabelText('Rules for every project'), 'Use quiet hardware.');
+    const limit = screen.getByLabelText('Token limit per message');
+    expect(limit).toHaveValue(400000);
+
+    // A limit the server would refuse cannot be saved.
+    await user.clear(limit);
+    await user.type(limit, '500');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter 0 for no limit');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    await user.clear(limit);
+    await user.type(limit, '0');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(apiMock.put).toHaveBeenCalledWith('/api/assistant/settings', {
+      rules: 'Use quiet hardware.',
+      turn_token_limit: 0,
+    });
+    await waitFor(() => expect(screen.getByLabelText('Rules for every project')).toHaveValue('Use quiet hardware.'));
+    // Nothing about the key changed, so the connection is not checked again.
+    expect(apiMock.post).not.toHaveBeenCalled();
   });
 
   it('explains when the instance has the assistant turned off', async () => {

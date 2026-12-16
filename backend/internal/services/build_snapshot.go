@@ -3,7 +3,9 @@ package services
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
+	"time"
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -195,6 +197,115 @@ func BuildToSyncInput(build *models.Build) (SyncGraphInput, error) {
 		})
 	}
 	return input, nil
+}
+
+// SyncInputAsBuild is the inverse of BuildToSyncInput without a database: the
+// build input would become when saved, before addresses are calculated.
+// Existing devices keep the addresses they have; new ones have none. A cable's
+// id is derived from its ends, so it keeps its id from one draft to the next.
+func SyncInputAsBuild(base *models.Build, input SyncGraphInput) (*models.Build, error) {
+	build := &models.Build{
+		ID: base.ID, UserID: base.UserID, Name: input.Name, Kind: input.Kind,
+		GamingPlan: base.GamingPlan, Settings: base.Settings, Revision: base.Revision,
+		ShareToken: base.ShareToken, IsShared: base.IsShared, SharedEditable: base.SharedEditable,
+		CreatedAt: base.CreatedAt, UpdatedAt: base.UpdatedAt,
+		Nodes: make([]models.Node, 0, len(input.Nodes)),
+		Edges: make([]models.Edge, 0, len(input.Edges)),
+	}
+	if build.Kind == "" {
+		build.Kind = base.Kind
+	}
+	if input.GamingPlan != nil {
+		plan, err := json.Marshal(input.GamingPlan)
+		if err != nil {
+			return nil, err
+		}
+		build.GamingPlan = plan
+	}
+	// Creation times keep the order of the input, which is the order the
+	// canvas and a save read the graph in.
+	at := func(i int) time.Time { return base.CreatedAt.Add(time.Duration(i) * time.Millisecond) }
+	marshalDetails := func(details map[string]any) (json.RawMessage, error) {
+		if details == nil {
+			return json.RawMessage("{}"), nil
+		}
+		return json.Marshal(details)
+	}
+
+	for i, dto := range input.Nodes {
+		id, err := uuid.Parse(dto.ID)
+		if err != nil {
+			return nil, fmt.Errorf("node %q: invalid id", dto.Name)
+		}
+		details, err := marshalDetails(dto.Details)
+		if err != nil {
+			return nil, err
+		}
+		node := models.Node{
+			ID: id, BuildID: base.ID, Type: dto.Type, Name: dto.Name, X: dto.X, Y: dto.Y,
+			PowerDraw: dto.PowerDraw, IP: dto.IP, MacAddress: dto.MacAddress, Details: details,
+			CreatedAt: at(i), UpdatedAt: at(i),
+			VirtualMachines:    make([]models.VirtualMachine, 0, len(dto.VMs)),
+			InternalComponents: make([]models.NodeComponent, 0, len(dto.InternalComponents)),
+		}
+		if dto.ParentID != nil && *dto.ParentID != "" {
+			parent, err := uuid.Parse(*dto.ParentID)
+			if err != nil {
+				return nil, fmt.Errorf("node %q: invalid parent id", dto.Name)
+			}
+			node.ParentID = &parent
+		}
+		for j, vm := range dto.VMs {
+			vmID, err := uuid.Parse(vm.ID)
+			if err != nil {
+				return nil, fmt.Errorf("guest %q: invalid id", vm.Name)
+			}
+			vmDetails, err := marshalDetails(vm.Details)
+			if err != nil {
+				return nil, err
+			}
+			node.VirtualMachines = append(node.VirtualMachines, models.VirtualMachine{
+				ID: vmID, NodeID: id, Name: vm.Name, Type: vm.Type, IP: vm.IP, MacAddress: vm.MacAddress,
+				OS: vm.OS, CPUCores: vm.CPUCores, RAMMB: vm.RAMMB, Status: vm.Status, Details: vmDetails,
+				CreatedAt: at(j), UpdatedAt: at(j),
+			})
+		}
+		for j, component := range dto.InternalComponents {
+			componentID, err := uuid.Parse(component.ID)
+			if err != nil {
+				return nil, fmt.Errorf("component %q: invalid id", component.Name)
+			}
+			componentDetails, err := marshalDetails(component.Details)
+			if err != nil {
+				return nil, err
+			}
+			node.InternalComponents = append(node.InternalComponents, models.NodeComponent{
+				ID: componentID, NodeID: id, Type: component.Type, Name: component.Name,
+				PowerDraw: component.PowerDraw, Details: componentDetails, CreatedAt: at(j), UpdatedAt: at(j),
+			})
+		}
+		build.Nodes = append(build.Nodes, node)
+	}
+
+	for i, dto := range input.Edges {
+		source, err := uuid.Parse(dto.Source)
+		if err != nil {
+			return nil, fmt.Errorf("connection %d: invalid source", i)
+		}
+		target, err := uuid.Parse(dto.Target)
+		if err != nil {
+			return nil, fmt.Errorf("connection %d: invalid target", i)
+		}
+		build.Edges = append(build.Edges, models.Edge{
+			ID:      uuid.NewSHA1(base.ID, []byte(dto.Source+"|"+dto.SourceHandle+"|"+dto.Target+"|"+dto.TargetHandle)),
+			BuildID: base.ID, SourceNodeID: source, SourceHandle: dto.SourceHandle,
+			TargetNodeID: target, TargetHandle: dto.TargetHandle,
+			Type: defaultString(dto.Type, "ethernet"), Speed: dto.Speed, Subnet: dto.Subnet,
+			WirelessStandard: dto.WirelessStandard, Direction: defaultString(dto.Direction, "auto"),
+			CreatedAt: at(i),
+		})
+	}
+	return build, nil
 }
 
 // detailsMap decodes stored details. The map is never nil, so callers that can

@@ -72,6 +72,17 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 	if !hasRouter {
 		warnings = append(warnings, "Topology has no router; gateway-dependent files are incomplete")
 	}
+	networkFiles := map[string][]byte{}
+	if plan, planErr := NewIPService(s.db).AddressPlan(build.ID); planErr != nil {
+		warnings = append(warnings, "Network configs were left out: the address plan could not be calculated.")
+	} else {
+		for _, file := range renderNetworkConfigs(&build, plan) {
+			networkFiles[file.Path] = []byte(file.Content)
+		}
+		if _, traffic := ReadNetworkSettings(build.Settings); traffic != nil {
+			networkFiles["network/traffic-matrix.csv"] = trafficMatrixCSV(TrafficReportFor(&build, plan))
+		}
+	}
 	sort.Strings(warnings)
 
 	manifest := exportManifest{
@@ -108,6 +119,9 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 		return nil, "", err
 	}
 	for path, contents := range gamingFiles {
+		files[path] = contents
+	}
+	for path, contents := range networkFiles {
 		files[path] = contents
 	}
 

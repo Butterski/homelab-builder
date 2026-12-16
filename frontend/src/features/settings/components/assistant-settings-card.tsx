@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { errorMessage } from '@/lib/utils';
 import {
   assistantSettingsApi,
@@ -27,7 +28,19 @@ import {
 } from '../api/assistant-settings';
 import { KeyProtectionPanel } from './key-protection-panel';
 
-type Draft = { provider?: string; model?: string; baseUrl?: string; apiKey?: string };
+type Draft = {
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  rules?: string;
+  turnLimit?: string;
+};
+
+/** Matches the server's limits. */
+const MAX_RULES_CHARS = 4000;
+const MIN_TURN_LIMIT = 20_000;
+const MAX_TURN_LIMIT = 5_000_000;
 
 /** The address a preset suggests, when this instance is allowed to call it. */
 function suggestedBaseUrl(preset: ProviderPreset | undefined, allowPrivate: boolean): string {
@@ -69,6 +82,8 @@ function AssistantSettingsForm({ settings }: { settings: AssistantSettings }) {
     model: draft.model ?? settings.model,
     baseUrl: draft.baseUrl ?? settings.base_url,
     apiKey: draft.apiKey ?? '',
+    rules: draft.rules ?? settings.rules,
+    turnLimit: draft.turnLimit ?? String(settings.turn_token_limit),
   };
   const savedPreset = settings.providers.find(preset => preset.id === settings.provider);
   const preset = settings.providers.find(candidate => candidate.id === form.provider);
@@ -76,9 +91,22 @@ function AssistantSettingsForm({ settings }: { settings: AssistantSettings }) {
   const baseUrl = preset?.custom_base_url ? form.baseUrl.trim() : '';
   const apiKey = form.apiKey.trim();
 
+  const turnLimit = Number(form.turnLimit.trim());
+  const turnLimitValid =
+    form.turnLimit.trim() !== '' &&
+    Number.isInteger(turnLimit) &&
+    (turnLimit === 0 || (turnLimit >= MIN_TURN_LIMIT && turnLimit <= MAX_TURN_LIMIT));
+
   const providerChanged = form.provider !== settings.provider;
   const destinationChanged = providerChanged || baseUrl !== settings.base_url;
-  const dirty = destinationChanged || model !== settings.model || apiKey !== '';
+  const rulesChanged = form.rules !== settings.rules;
+  const turnLimitChanged = turnLimit !== settings.turn_token_limit;
+  const dirty =
+    destinationChanged ||
+    model !== settings.model ||
+    apiKey !== '' ||
+    rulesChanged ||
+    turnLimitChanged;
   const keyWillBeRemoved = settings.has_key && destinationChanged && apiKey === '';
 
   const destination = `${settings.provider}|${settings.base_url}`;
@@ -119,6 +147,8 @@ function AssistantSettingsForm({ settings }: { settings: AssistantSettings }) {
     if (preset?.custom_base_url && destinationChanged) changes.base_url = baseUrl;
     if (providerChanged || model !== settings.model) changes.model = model;
     if (apiKey) changes.api_key = apiKey;
+    if (rulesChanged) changes.rules = form.rules;
+    if (turnLimitChanged) changes.turn_token_limit = turnLimit;
     try {
       const saved = await save.mutateAsync(changes);
       // Clearing the draft also empties the key field: the key is not kept in the page.
@@ -274,8 +304,52 @@ function AssistantSettingsForm({ settings }: { settings: AssistantSettings }) {
           </div>
         )}
 
+        <div className="space-y-2">
+          <Label htmlFor="assistant-rules">Rules for every project</Label>
+          <Textarea
+            id="assistant-rules"
+            value={form.rules}
+            onChange={event => setDraft(current => ({ ...current, rules: event.target.value }))}
+            maxLength={MAX_RULES_CHARS}
+            rows={4}
+            placeholder="e.g. Prefer quiet, low-power hardware. My budget is usually under 500 EUR."
+          />
+          <p className="text-xs text-muted-foreground">
+            The assistant follows these in every conversation unless you tell it otherwise. A
+            project can add rules of its own in the chat&apos;s header.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="assistant-turn-limit">Token limit per message</Label>
+          <Input
+            id="assistant-turn-limit"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={MAX_TURN_LIMIT}
+            step={1000}
+            value={form.turnLimit}
+            onChange={event => setDraft(current => ({ ...current, turnLimit: event.target.value }))}
+            aria-invalid={!turnLimitValid}
+            className="w-48 font-mono"
+          />
+          <p
+            className={turnLimitValid ? 'text-xs text-muted-foreground' : 'text-xs text-destructive'}
+            role={turnLimitValid ? undefined : 'alert'}
+          >
+            {turnLimitValid
+              ? 'Input and output tokens one message may take before the assistant stops and asks how to go on. 0 means no limit.'
+              : `Enter 0 for no limit, or a number from ${MIN_TURN_LIMIT.toLocaleString('en')} to ${MAX_TURN_LIMIT.toLocaleString('en')}.`}
+          </p>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="sm" disabled={!dirty || !preset || save.isPending}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!dirty || !preset || !turnLimitValid || save.isPending}
+          >
             {save.isPending ? <Loader2 className="animate-spin" /> : <Save />}
             Save
           </Button>

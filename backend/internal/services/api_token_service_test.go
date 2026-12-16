@@ -15,7 +15,7 @@ func TestAPIToken_CreateStoresOnlyAHash(t *testing.T) {
 	svc := NewAPITokenService(tx)
 	user := newTestUser(t, tx)
 
-	plaintext, token, err := svc.Create(user.ID, CreateTokenInput{Name: "  Claude Code  ", Scope: "PROPOSE"})
+	plaintext, token, err := svc.Create(user.ID, CreateTokenInput{Name: "  Claude Code  ", Scope: "PROPOSE"}, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestAPIToken_CreateStoresOnlyAHash(t *testing.T) {
 		t.Fatal("the plaintext token must never be stored")
 	}
 
-	other, _, err := svc.Create(user.ID, CreateTokenInput{Name: "Second", Scope: TokenScopeRead})
+	other, _, err := svc.Create(user.ID, CreateTokenInput{Name: "Second", Scope: TokenScopeRead}, nil)
 	if err != nil || other == plaintext {
 		t.Fatalf("tokens must be unique: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestAPIToken_AuthenticateRevokeAndExpiry(t *testing.T) {
 	tx := testTx(t)
 	svc := NewAPITokenService(tx)
 	user := newTestUser(t, tx)
-	plaintext, token, err := svc.Create(user.ID, CreateTokenInput{Name: "Cursor", Scope: TokenScopeRead})
+	plaintext, token, err := svc.Create(user.ID, CreateTokenInput{Name: "Cursor", Scope: TokenScopeRead}, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -121,14 +121,15 @@ func TestAPIToken_InputRulesAndLimit(t *testing.T) {
 		{Name: "x", Scope: "admin"},
 		{Name: "x", Scope: TokenScopeRead, ExpiresInDays: days(0)},
 		{Name: "x", Scope: TokenScopeRead, ExpiresInDays: days(maxTokenLifetime + 1)},
+		{Name: "x", Scope: TokenScopeRead, Tools: []string{"drop_tables"}},
 	}
 	for _, input := range invalid {
-		if _, _, err := svc.Create(user.ID, input); !errors.Is(err, ErrTokenInput) {
+		if _, _, err := svc.Create(user.ID, input, []string{"get_build"}); !errors.Is(err, ErrTokenInput) {
 			t.Errorf("Create(%+v) = %v, want ErrTokenInput", input, err)
 		}
 	}
 
-	_, expiring, err := svc.Create(user.ID, CreateTokenInput{Name: "Short lived", Scope: TokenScopeRead, ExpiresInDays: days(30)})
+	_, expiring, err := svc.Create(user.ID, CreateTokenInput{Name: "Short lived", Scope: TokenScopeRead, ExpiresInDays: days(30)}, nil)
 	if err != nil || expiring.ExpiresAt == nil {
 		t.Fatalf("create expiring token: %v", err)
 	}
@@ -137,11 +138,11 @@ func TestAPIToken_InputRulesAndLimit(t *testing.T) {
 	}
 
 	for i := 1; i < MaxAPITokensPerUser; i++ {
-		if _, _, err := svc.Create(user.ID, CreateTokenInput{Name: "bulk", Scope: TokenScopeRead}); err != nil {
+		if _, _, err := svc.Create(user.ID, CreateTokenInput{Name: "bulk", Scope: TokenScopeRead}, nil); err != nil {
 			t.Fatalf("create token %d: %v", i, err)
 		}
 	}
-	if _, _, err := svc.Create(user.ID, CreateTokenInput{Name: "one too many", Scope: TokenScopeRead}); !errors.Is(err, ErrTokenLimit) {
+	if _, _, err := svc.Create(user.ID, CreateTokenInput{Name: "one too many", Scope: TokenScopeRead}, nil); !errors.Is(err, ErrTokenLimit) {
 		t.Fatalf("expected the per-account limit, got %v", err)
 	}
 	tokens, err := svc.List(user.ID)
@@ -149,7 +150,7 @@ func TestAPIToken_InputRulesAndLimit(t *testing.T) {
 		t.Fatalf("list: %d tokens, %v", len(tokens), err)
 	}
 	// The limit is per account.
-	if _, _, err := svc.Create(newTestUser(t, tx).ID, CreateTokenInput{Name: "other account", Scope: TokenScopeRead}); err != nil {
+	if _, _, err := svc.Create(newTestUser(t, tx).ID, CreateTokenInput{Name: "other account", Scope: TokenScopeRead}, nil); err != nil {
 		t.Fatalf("another account must not be affected: %v", err)
 	}
 }
@@ -164,10 +165,10 @@ func TestAPIToken_BuildRestriction(t *testing.T) {
 		t.Fatalf("create build: %v", err)
 	}
 
-	if _, _, err := svc.Create(stranger.ID, CreateTokenInput{Name: "x", Scope: TokenScopeRead, BuildID: &build.ID}); !errors.Is(err, ErrTokenInput) {
+	if _, _, err := svc.Create(stranger.ID, CreateTokenInput{Name: "x", Scope: TokenScopeRead, BuildID: &build.ID}, nil); !errors.Is(err, ErrTokenInput) {
 		t.Fatalf("a token cannot be pinned to another account's build, got %v", err)
 	}
-	plaintext, token, err := svc.Create(owner.ID, CreateTokenInput{Name: "Lab only", Scope: TokenScopePropose, BuildID: &build.ID})
+	plaintext, token, err := svc.Create(owner.ID, CreateTokenInput{Name: "Lab only", Scope: TokenScopePropose, BuildID: &build.ID}, nil)
 	if err != nil || token.BuildID == nil || *token.BuildID != build.ID {
 		t.Fatalf("create restricted token: %+v, %v", token, err)
 	}

@@ -18,7 +18,7 @@ func TestBuildHandler_AddressPlan(t *testing.T) {
 	tx := testutil.Tx(t)
 	buildSvc := services.NewBuildService(tx)
 	ipSvc := services.NewIPService(tx)
-	handler := NewBuildHandler(buildSvc, ipSvc)
+	handler := NewBuildHandler(buildSvc, ipSvc, services.NewBuildVersionService(tx, buildSvc, ipSvc))
 
 	owner := testutil.User(t, tx)
 	created, err := buildSvc.Create(owner.ID, services.SyncGraphInput{Name: "Plan"})

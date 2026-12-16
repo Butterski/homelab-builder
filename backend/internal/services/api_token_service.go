@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +26,11 @@ const (
 
 	MaxAPITokensPerUser = 20
 	maxTokenNameLength  = 80
-	maxTokenLifetime    = 366 // days
-	tokenBodyLength     = 43  // base62 characters, about 256 bits
-	tokenDisplayLength  = 8   // characters kept for display, prefix included
+	// maxTokenTools bounds the tool list of a token.
+	maxTokenTools      = 30
+	maxTokenLifetime   = 366 // days
+	tokenBodyLength    = 43  // base62 characters, about 256 bits
+	tokenDisplayLength = 8   // characters kept for display, prefix included
 	// lastUsedInterval limits how often a busy token writes its last-used time.
 	lastUsedInterval = time.Minute
 )
@@ -56,6 +60,9 @@ type CreateTokenInput struct {
 	Scope         string     `json:"scope"`
 	BuildID       *uuid.UUID `json:"build_id"`
 	ExpiresInDays *int       `json:"expires_in_days"`
+	// Tools limits the token to these tools; empty means every tool its
+	// scope allows.
+	Tools []string `json:"tools"`
 }
 
 // HashAPIToken is the lookup key stored for a token. Tokens carry about 256 bits
@@ -79,7 +86,8 @@ func generateAPIToken() (string, error) {
 }
 
 // Create issues a token and returns its plaintext, which is never stored.
-func (s *APITokenService) Create(userID uuid.UUID, in CreateTokenInput) (string, *models.APIToken, error) {
+// knownTools are the tool names a token may be limited to.
+func (s *APITokenService) Create(userID uuid.UUID, in CreateTokenInput, knownTools []string) (string, *models.APIToken, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len([]rune(name)) > maxTokenNameLength {
 		return "", nil, fmt.Errorf("%w: name is required (%d characters at most)", ErrTokenInput, maxTokenNameLength)
@@ -95,6 +103,23 @@ func (s *APITokenService) Create(userID uuid.UUID, in CreateTokenInput) (string,
 		}
 		expiry := time.Now().Add(time.Duration(*in.ExpiresInDays) * 24 * time.Hour)
 		expiresAt = &expiry
+	}
+	if len(in.Tools) > maxTokenTools {
+		return "", nil, fmt.Errorf("%w: at most %d tools", ErrTokenInput, maxTokenTools)
+	}
+	tools := []string{}
+	for _, name := range in.Tools {
+		name = strings.TrimSpace(name)
+		if !slices.Contains(knownTools, name) {
+			return "", nil, fmt.Errorf("%w: unknown tool %q", ErrTokenInput, name)
+		}
+		if !slices.Contains(tools, name) {
+			tools = append(tools, name)
+		}
+	}
+	toolsJSON, err := json.Marshal(tools)
+	if err != nil {
+		return "", nil, err
 	}
 	if in.BuildID != nil {
 		var owned int64
@@ -125,11 +150,12 @@ func (s *APITokenService) Create(userID uuid.UUID, in CreateTokenInput) (string,
 		Scope:     scope,
 		BuildID:   in.BuildID,
 		ExpiresAt: expiresAt,
+		Tools:     toolsJSON,
 	}
 	if err := s.db.Create(token).Error; err != nil {
 		return "", nil, err
 	}
-	RecordEvent(s.db, &userID, "api_token.created", map[string]any{"token_id": token.ID, "scope": scope, "build_id": in.BuildID})
+	RecordEvent(s.db, &userID, "api_token.created", map[string]any{"token_id": token.ID, "scope": scope, "build_id": in.BuildID, "tools": tools})
 	return plaintext, token, nil
 }
 

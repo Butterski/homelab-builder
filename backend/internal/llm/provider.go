@@ -84,6 +84,8 @@ type TurnResult struct {
 	Native       json.RawMessage
 	InputTokens  int64
 	OutputTokens int64
+	// CacheReadTokens is the part of the input served from the prompt cache.
+	CacheReadTokens int64
 }
 
 // StreamHandlers receive a reply while it is being generated. Each may be nil.
@@ -97,6 +99,9 @@ type StreamHandlers struct {
 	ToolStart func(index int, name string)
 	// ToolProgress reports how many bytes of arguments a call has so far.
 	ToolProgress func(index int, bytes int)
+	// ToolDelta receives the arguments of a call piece by piece as they are
+	// written; joined together the pieces are the call's final input.
+	ToolDelta func(index int, fragment string)
 }
 
 func (h StreamHandlers) text(delta string) {
@@ -114,6 +119,12 @@ func (h StreamHandlers) toolStart(index int, name string) {
 func (h StreamHandlers) toolProgress(index int, bytes int) {
 	if h.ToolProgress != nil {
 		h.ToolProgress(index, bytes)
+	}
+}
+
+func (h StreamHandlers) toolDelta(index int, fragment string) {
+	if h.ToolDelta != nil && fragment != "" {
+		h.ToolDelta(index, fragment)
 	}
 }
 

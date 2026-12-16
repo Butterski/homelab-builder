@@ -35,6 +35,10 @@ const (
 	// pendingInterval is how often the growth of a tool call is reported while
 	// the model is still writing it.
 	pendingInterval = 300 * time.Millisecond
+	// maxPendingSteers bounds the messages waiting for the running turn.
+	maxPendingSteers = 5
+	// steerMarker tells the model a message arrived while it was working.
+	steerMarker = "[Sent while you were working.]"
 
 	chatSourceLabel = "In-app assistant"
 )
@@ -46,6 +50,8 @@ var (
 	ErrMessageInvalid = errors.New("invalid message")
 	// ErrThreadFull means the conversation reached its length limit.
 	ErrThreadFull = errors.New("this conversation is too long; clear the chat to start a new one")
+	// ErrNotRunning means no turn of the user is running on the build.
+	ErrNotRunning = errors.New("no turn is running on this build")
 )
 
 // Event is one server-sent event of a chat turn.
@@ -67,15 +73,23 @@ const (
 	EventNotice      = "notice"
 	EventError       = "error"
 	EventDone        = "done"
+	// EventSteer is a message the user sent while the turn was running, at
+	// the point the model reads it.
+	EventSteer = "steer"
+	// EventQuestion is a question with options the model put to the user.
+	EventQuestion = "question"
+	// EventUsage reports the tokens of a model call and of the turn so far.
+	EventUsage = "usage"
 )
 
 // AgentDeps are the collaborators of the chat agent.
 type AgentDeps struct {
-	Registry  *Registry
-	Settings  *services.AssistantSettingsService
-	Threads   *services.AssistantThreadService
-	Proposals *services.ProposalService
-	Builds    *services.BuildService
+	Registry      *Registry
+	Settings      *services.AssistantSettingsService
+	BuildSettings *services.AssistantBuildSettingsService
+	Threads       *services.AssistantThreadService
+	Proposals     *services.ProposalService
+	Builds        *services.BuildService
 	// PublicAppURL is the browser-facing origin, used in review links.
 	PublicAppURL string
 	// NewProvider builds the model client; llm.New unless replaced in tests.
@@ -85,8 +99,20 @@ type AgentDeps struct {
 // Agent runs the in-app assistant: it sends the conversation to the user's
 // model, executes the tools the model calls, and stores the turn.
 type Agent struct {
-	deps    AgentDeps
-	running sync.Map // user id -> build id of the turn in progress: one turn at a time per user
+	deps AgentDeps
+	// running maps a user id to the *Turn in progress: one turn at a time per
+	// user. The value is nil while the turn is being prepared.
+	running sync.Map
+}
+
+// runningTurn returns the user's turn in progress, if any.
+func (a *Agent) runningTurn(userID uuid.UUID) (*Turn, bool) {
+	value, ok := a.running.Load(userID)
+	if !ok {
+		return nil, false
+	}
+	turn, _ := value.(*Turn)
+	return turn, true
 }
 
 func NewAgent(deps AgentDeps) *Agent {
@@ -110,20 +136,45 @@ type Turn struct {
 	// selected are the devices the user had selected on the canvas, as the
 	// build has them.
 	selected []models.Node
-	release  func()
+	// skill is the built-in skill the user sent the message with.
+	skill *Skill
+	// buildSettings are the owner's assistant settings for this build.
+	buildSettings models.AssistantBuildSettings
+	release       func()
+
+	// steers are messages sent while the turn runs, waiting for the model.
+	// Once closed, the turn takes no more.
+	steerMu     sync.Mutex
+	steers      []string
+	steerClosed bool
+}
+
+// ChatRequest is one message to the assistant. Selection holds node ids the
+// user has selected on the canvas; Skill names a built-in skill.
+type ChatRequest struct {
+	Text      string
+	Selection []string
+	Skill     string
 }
 
 // Prepare validates a chat request and reserves the user's single turn slot.
-// The caller must run the returned turn, which releases the slot. selection
-// holds node ids the user has selected on the canvas; ids that are not nodes
-// of this build are ignored.
-func (a *Agent) Prepare(userID, buildID uuid.UUID, text string, selection []string) (*Turn, error) {
-	text = strings.TrimSpace(text)
+// The caller must run the returned turn, which releases the slot. Selected
+// ids that are not nodes of this build are ignored.
+func (a *Agent) Prepare(userID, buildID uuid.UUID, req ChatRequest) (*Turn, error) {
+	text := strings.TrimSpace(req.Text)
 	if text == "" {
 		return nil, fmt.Errorf("%w: the message is empty", ErrMessageInvalid)
 	}
 	if utf8.RuneCountInString(text) > MaxUserMessageChars {
 		return nil, fmt.Errorf("%w: the message is longer than %d characters", ErrMessageInvalid, MaxUserMessageChars)
+	}
+	var skill *Skill
+	if name := strings.TrimSpace(req.Skill); name != "" {
+		found, ok := SkillByName(name)
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown skill", ErrMessageInvalid)
+		}
+		skill = &found
 	}
 	creds, err := a.deps.Settings.ResolveCredentials(userID)
 	if err != nil {
@@ -133,7 +184,7 @@ func (a *Agent) Prepare(userID, buildID uuid.UUID, text string, selection []stri
 	if err != nil {
 		return nil, err
 	}
-	if _, busy := a.running.LoadOrStore(userID, buildID); busy {
+	if _, busy := a.running.LoadOrStore(userID, (*Turn)(nil)); busy {
 		return nil, ErrBusy
 	}
 	release := func() { a.running.Delete(userID) }
@@ -143,9 +194,59 @@ func (a *Agent) Prepare(userID, buildID uuid.UUID, text string, selection []stri
 		release()
 		return nil, err
 	}
-	turn.selected = selectedNodes(build, selection)
-	turn.release = release
+	turn.selected = selectedNodes(build, req.Selection)
+	turn.skill = skill
+	turn.release = func() {
+		turn.closeSteers()
+		release()
+	}
+	a.running.Store(userID, turn)
 	return turn, nil
+}
+
+// Steer hands a message to the user's turn running on buildID. The model
+// reads it before its next step.
+func (a *Agent) Steer(userID, buildID uuid.UUID, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fmt.Errorf("%w: the message is empty", ErrMessageInvalid)
+	}
+	if utf8.RuneCountInString(text) > MaxUserMessageChars {
+		return fmt.Errorf("%w: the message is longer than %d characters", ErrMessageInvalid, MaxUserMessageChars)
+	}
+	turn, ok := a.runningTurn(userID)
+	if !ok || turn == nil || turn.build.ID != buildID {
+		return ErrNotRunning
+	}
+	turn.steerMu.Lock()
+	defer turn.steerMu.Unlock()
+	if turn.steerClosed {
+		return ErrNotRunning
+	}
+	if len(turn.steers) >= maxPendingSteers {
+		return ErrBusy
+	}
+	turn.steers = append(turn.steers, text)
+	return nil
+}
+
+// takeSteers empties the queue of waiting messages. With last set and
+// nothing waiting, the turn takes no more: it is about to end.
+func (t *Turn) takeSteers(last bool) []string {
+	t.steerMu.Lock()
+	defer t.steerMu.Unlock()
+	taken := t.steers
+	t.steers = nil
+	if last && len(taken) == 0 {
+		t.steerClosed = true
+	}
+	return taken
+}
+
+func (t *Turn) closeSteers() {
+	t.steerMu.Lock()
+	defer t.steerMu.Unlock()
+	t.steerClosed = true
 }
 
 // selectedNodes resolves a selection sent by the browser against the build.
@@ -188,7 +289,34 @@ func (a *Agent) prepareLocked(userID uuid.UUID, build *models.Build, creds *serv
 	if err != nil {
 		return nil, err
 	}
-	return &Turn{agent: a, userID: userID, build: build, thread: thread, history: history, provider: provider, creds: creds, text: text}, nil
+	turn := &Turn{agent: a, userID: userID, build: build, thread: thread, history: history, provider: provider, creds: creds, text: text}
+	if a.deps.BuildSettings != nil {
+		settings, err := a.deps.BuildSettings.Get(userID, build.ID)
+		if err != nil {
+			return nil, err
+		}
+		turn.buildSettings = *settings
+	}
+	return turn, nil
+}
+
+// system is the system prompt of the turn: the chat instructions, then the
+// owner's standing rules when there are any.
+func (t *Turn) system() string {
+	account, build := strings.TrimSpace(t.creds.Rules), strings.TrimSpace(t.buildSettings.Rules)
+	if account == "" && build == "" {
+		return ChatInstructions
+	}
+	var prompt strings.Builder
+	prompt.WriteString(ChatInstructions)
+	prompt.WriteString("\n\nStanding rules from the owner. Follow them unless the user says otherwise in this conversation.")
+	if account != "" {
+		prompt.WriteString("\nFor every build:\n" + account)
+	}
+	if build != "" {
+		prompt.WriteString("\nFor this build:\n" + build)
+	}
+	return prompt.String()
 }
 
 func (a *Agent) newProvider(creds *services.AssistantCredentials) (llm.Provider, error) {
@@ -202,10 +330,44 @@ func (a *Agent) newProvider(creds *services.AssistantCredentials) (llm.Provider,
 	return provider, nil
 }
 
+// contextParts are the context the user message carries: the note, and an
+// outline of the build when the model has not seen this revision yet.
+func (t *Turn) contextParts() []services.MessagePart {
+	var outlined uint64
+	for _, row := range t.history {
+		if row.Role != services.AssistantRoleUser {
+			continue
+		}
+		for _, part := range services.DecodeParts(row) {
+			if part.Type == services.PartContext && part.Revision > outlined {
+				outlined = part.Revision
+			}
+		}
+	}
+	parts := []services.MessagePart{}
+	current := outlined == t.build.Revision
+	var outline string
+	if !current {
+		if text, ok := buildOutline(t.build); ok {
+			outline, current = text, true
+		}
+	}
+	parts = append(parts, services.MessagePart{Type: services.PartContext, Text: t.contextNote(current)})
+	if outline != "" {
+		parts = append(parts, services.MessagePart{Type: services.PartContext, Text: outline, Revision: t.build.Revision})
+	}
+	if t.skill != nil {
+		parts = append(parts, services.MessagePart{Type: services.PartContext,
+			Text: fmt.Sprintf("[The user picked the skill %q. Its guide:]\n%s", t.skill.Title, t.skill.Body)})
+	}
+	return parts
+}
+
 // contextNote tells the model which build is open and what happened to its
 // earlier proposals. It travels with the user message and is stored with it,
-// so the conversation replays identically later.
-func (t *Turn) contextNote() string {
+// so the conversation replays identically later. outlined says whether the
+// model has an outline of this revision.
+func (t *Turn) contextNote(outlined bool) string {
 	var note strings.Builder
 	fmt.Fprintf(&note, "[Context: the open build is %q, build_id %s, revision %d, %d nodes.",
 		t.build.Name, t.build.ID, t.build.Revision, len(t.build.Nodes))
@@ -223,7 +385,12 @@ func (t *Turn) contextNote() string {
 			for _, proposal := range resolved {
 				switch proposal.Status {
 				case services.ProposalApplied:
-					fmt.Fprintf(&note, " The user applied your proposal %q.", proposal.Summary)
+					if len(proposal.ExcludedOps) > 0 {
+						labels := t.agent.deps.Proposals.ExcludedLabels(proposal.ID, t.userID)
+						fmt.Fprintf(&note, " The user applied part of your proposal %q and left out: %s.", proposal.Summary, strings.Join(labels, "; "))
+					} else {
+						fmt.Fprintf(&note, " The user applied your proposal %q.", proposal.Summary)
+					}
 				case services.ProposalRejected:
 					fmt.Fprintf(&note, " The user rejected your proposal %q", proposal.Summary)
 					if proposal.StatusReason != "" {
@@ -243,7 +410,11 @@ func (t *Turn) contextNote() string {
 		}
 		fmt.Fprintf(&note, " The user has selected on the canvas: %s.", strings.Join(names, ", "))
 	}
-	note.WriteString(" Call get_build for the current state before proposing changes.]")
+	if outlined {
+		note.WriteString(" The outline is the build at this revision; call get_build only for what it leaves out.]")
+	} else {
+		note.WriteString(" Call get_build for the current state before proposing changes.]")
+	}
 	return note.String()
 }
 
@@ -263,17 +434,31 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 	ctx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
 
+	// Drafts are emitted from a worker while the model streams; one lock keeps
+	// the events in one sequence.
+	var emitMu sync.Mutex
+	unlocked := emit
+	emit = func(event Event) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		unlocked(event)
+	}
+
 	deps := t.agent.deps
 	actor := t.actor()
 	fail := func(code, message string) {
 		emit(Event{Type: EventError, Data: map[string]any{"code": code, "message": message}})
 	}
+	// storeNotice keeps a note for the user as an unfinished assistant row.
+	storeNotice := func(notice string) {
+		if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model,
+			[]services.MessagePart{{Type: services.PartNotice, Text: notice}}, nil, true, nil); err != nil {
+			log.Printf("assistant: storing notice failed: %v", err)
+		}
+	}
 
-	contextNote := t.contextNote()
-	userMessage, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleUser, "", "", []services.MessagePart{
-		{Type: services.PartContext, Text: contextNote},
-		{Type: services.PartText, Text: t.text},
-	}, nil, false)
+	parts := append(t.contextParts(), services.MessagePart{Type: services.PartText, Text: t.text})
+	userMessage, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleUser, "", "", parts, nil, false, nil)
 	if err != nil {
 		log.Printf("assistant: storing user message failed: %v", err)
 		fail("internal", "Could not save your message. Try again.")
@@ -290,12 +475,41 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 		tools = append(tools, llm.ToolDef{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 		titles[tool.Name] = tool.Title
 	}
+	system := t.system()
 
 	done := func() {
 		emit(Event{Type: EventDone, Data: map[string]any{"full": t.threadFull()}})
 	}
+	// steer stores the messages sent while the turn ran and hands them to the
+	// model. It reports whether there were any.
+	steer := func(last bool) (bool, error) {
+		texts := t.takeSteers(last)
+		for _, text := range texts {
+			row, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleUser, "", "", []services.MessagePart{
+				{Type: services.PartContext, Text: steerMarker},
+				{Type: services.PartSteer},
+				{Type: services.PartText, Text: text},
+			}, nil, false, nil)
+			if err != nil {
+				return false, err
+			}
+			emit(Event{Type: EventSteer, Data: map[string]any{"message_id": row.ID, "text": text}})
+			conversation = append(conversation, llm.Message{Role: llm.RoleUser, Text: steerMarker + "\n\n" + text})
+		}
+		return len(texts) > 0, nil
+	}
 
+	var turnInput, turnOutput int64
 	for step := 0; step < maxAgentSteps; step++ {
+		turnTokens := turnInput + turnOutput
+		if limit := int64(t.creds.TurnTokenLimit); step > 0 && limit > 0 && turnTokens >= limit {
+			notice := fmt.Sprintf("This turn used %d tokens, over the limit of %d set in Settings. Tell me how to continue.", turnTokens, limit)
+			storeNotice(notice)
+			emit(Event{Type: EventNotice, Data: map[string]any{"text": notice}})
+			fail("budget", notice)
+			return
+		}
+
 		var written strings.Builder
 		lastPending := map[int]time.Time{}
 		pending := func(index int, name string, bytes int) {
@@ -305,7 +519,13 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			}})
 		}
 		pendingNames := map[int]string{}
-		result, err := t.provider.Stream(ctx, llm.TurnRequest{System: ChatInstructions, Messages: conversation, Tools: tools},
+		drafters := map[int]*drafter{}
+		finishDrafts := func() {
+			for _, d := range drafters {
+				d.finish()
+			}
+		}
+		result, err := t.provider.Stream(ctx, llm.TurnRequest{System: system, Messages: conversation, Tools: tools},
 			llm.StreamHandlers{
 				Text: func(delta string) {
 					written.WriteString(delta)
@@ -316,24 +536,47 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 				ToolStart: func(index int, name string) {
 					pendingNames[index] = name
 					pending(index, name, 0)
+					if name == "propose_changes" {
+						drafters[index] = newDrafter(t, step, index, emit)
+					}
 				},
 				ToolProgress: func(index int, bytes int) {
 					if time.Since(lastPending[index]) >= pendingInterval {
 						pending(index, pendingNames[index], bytes)
 					}
 				},
+				// The operations of a proposal are drafted on the canvas while
+				// they are being written.
+				ToolDelta: func(index int, fragment string) {
+					if d, ok := drafters[index]; ok {
+						d.feed(fragment)
+					}
+				},
 			})
+		// No draft may arrive after the call it belongs to.
+		finishDrafts()
 		if err != nil {
 			// What was written before the stop is what the user saw: keep it,
 			// marked as unfinished, so the transcript and the next turn agree.
 			if text := written.String(); strings.TrimSpace(text) != "" {
 				if _, storeErr := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model,
-					[]services.MessagePart{{Type: services.PartText, Text: text}}, nil, true); storeErr != nil {
+					[]services.MessagePart{{Type: services.PartText, Text: text}}, nil, true, nil); storeErr != nil {
 					log.Printf("assistant: storing interrupted reply failed: %v", storeErr)
 				}
 			}
 			t.reportProviderError(ctx, err, fail)
 			return
+		}
+
+		turnInput += result.InputTokens
+		turnOutput += result.OutputTokens
+		usage := &services.MessageUsage{Input: result.InputTokens, Output: result.OutputTokens, CacheRead: result.CacheReadTokens}
+		// Some endpoints report no usage; there is nothing to show then.
+		if usage.Input+usage.Output+usage.CacheRead > 0 {
+			emit(Event{Type: EventUsage, Data: map[string]any{
+				"step": step, "input_tokens": result.InputTokens, "output_tokens": result.OutputTokens,
+				"cache_read_tokens": result.CacheReadTokens, "turn_tokens": turnInput + turnOutput, "limit": t.creds.TurnTokenLimit,
+			}})
 		}
 
 		parts := []services.MessagePart{}
@@ -353,7 +596,7 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			parts = append(parts, services.MessagePart{Type: services.PartNotice, Text: notice})
 			// Stored without the provider's native form: that one still holds
 			// the tool calls we are not answering.
-			if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model, parts, nil, true); err != nil {
+			if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model, parts, nil, true, usage); err != nil {
 				log.Printf("assistant: storing reply failed: %v", err)
 			}
 			fail(code, notice)
@@ -372,7 +615,7 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			}
 			parts = append(parts, services.MessagePart{Type: services.PartToolCall, ID: call.ID, Name: call.Name, Input: recorded[i].Input})
 		}
-		if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model, parts, result.Native, false); err != nil {
+		if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model, parts, result.Native, false, usage); err != nil {
 			log.Printf("assistant: storing reply failed: %v", err)
 			fail("internal", "Could not save the reply. Try again.")
 			return
@@ -382,6 +625,17 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			Native: result.Native, NativeFor: t.provider.ID(),
 		})
 		if len(result.ToolCalls) == 0 {
+			// A message sent while the model wrote its reply gets an answer
+			// of its own before the turn ends.
+			steered, err := steer(true)
+			if err != nil {
+				log.Printf("assistant: storing a message sent mid-turn failed: %v", err)
+				fail("internal", "Could not save your message. Try again.")
+				return
+			}
+			if steered {
+				continue
+			}
 			done()
 			return
 		}
@@ -389,17 +643,26 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 		// Tools run to completion even if the browser went away, so every call
 		// stored above gets its result and the conversation stays replayable.
 		toolCtx, cancelTools := context.WithTimeout(context.WithoutCancel(ctx), toolTimeout)
-		toolParts := []services.MessagePart{}
-		toolResults := []llm.ToolResult{}
-		for index, call := range result.ToolCalls {
+		announce := func(index int, call llm.ToolCall) {
 			emit(Event{Type: EventToolCall, Data: map[string]any{
 				"id": call.ID, "name": brief(call.Name), "title": titles[call.Name],
 				"detail": deps.Registry.Describe(call.Name, recorded[index].Input),
 				"step":   step, "index": index,
 			}})
+		}
+		outcomes := make([]toolOutcome, len(result.ToolCalls))
+		durations := make([]int64, len(result.ToolCalls))
+		run := func(index int, call llm.ToolCall) {
 			started := time.Now()
-			outcome := t.runTool(toolCtx, actor, call)
-			took := time.Since(started).Milliseconds()
+			outcomes[index] = t.runTool(toolCtx, actor, call)
+			durations[index] = time.Since(started).Milliseconds()
+		}
+		toolParts := []services.MessagePart{}
+		toolResults := []llm.ToolResult{}
+		questions := []services.MessagePart{}
+		report := func(index int, call llm.ToolCall) {
+			outcome := outcomes[index]
+			took := durations[index]
 			toolParts = append(toolParts, services.MessagePart{
 				Type: services.PartToolResult, ID: call.ID, Name: call.Name, Content: outcome.content, IsError: outcome.isError,
 				Summary: outcome.summary, DurationMS: took,
@@ -418,12 +681,65 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			if outcome.proposalID != nil {
 				toolParts = append(toolParts, services.MessagePart{Type: services.PartProposal, ProposalID: outcome.proposalID.String()})
 				if proposal, err := deps.Proposals.GetForUser(*outcome.proposalID, t.userID); err == nil {
-					emit(Event{Type: EventProposal, Data: map[string]any{"proposal": services.SummarizeProposal(proposal)}})
+					data := map[string]any{"proposal": services.SummarizeProposal(proposal), "auto_apply": outcome.autoApply}
+					if outcome.autoApplyReason != "" {
+						data["auto_apply_reason"] = outcome.autoApplyReason
+					}
+					emit(Event{Type: EventProposal, Data: data})
+				}
+			}
+			if call.Name == "ask_user" && !outcome.isError {
+				var question askUserInput
+				if json.Unmarshal(call.Input, &question) == nil {
+					questions = append(questions, services.MessagePart{
+						Type: services.PartQuestion, ID: call.ID, Text: question.Question,
+						Options: question.Options, Multiple: question.Multiple,
+					})
 				}
 			}
 		}
+
+		// Reads do not depend on each other: several in one step run at once.
+		parallel := len(result.ToolCalls) > 1
+		for _, call := range result.ToolCalls {
+			parallel = parallel && deps.Registry.ReadOnly(call.Name)
+		}
+		if parallel {
+			for index, call := range result.ToolCalls {
+				announce(index, call)
+			}
+			var wait sync.WaitGroup
+			for index, call := range result.ToolCalls {
+				if !deps.Registry.concurrentReads() {
+					run(index, call)
+					continue
+				}
+				wait.Add(1)
+				go func() {
+					defer wait.Done()
+					run(index, call)
+				}()
+			}
+			wait.Wait()
+			for index, call := range result.ToolCalls {
+				report(index, call)
+			}
+		} else {
+			for index, call := range result.ToolCalls {
+				announce(index, call)
+				run(index, call)
+				report(index, call)
+			}
+		}
 		cancelTools()
-		if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleTool, "", "", toolParts, nil, false); err != nil {
+
+		for _, question := range questions {
+			emit(Event{Type: EventQuestion, Data: map[string]any{
+				"id": question.ID, "question": question.Text, "options": question.Options, "multiple": question.Multiple,
+			}})
+		}
+		toolParts = append(toolParts, questions...)
+		if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleTool, "", "", toolParts, nil, false, nil); err != nil {
 			log.Printf("assistant: storing tool results failed: %v", err)
 			fail("internal", "Could not save the tool results. Try again.")
 			return
@@ -437,13 +753,23 @@ func (t *Turn) Run(ctx context.Context, emit func(Event)) {
 			}
 			return
 		}
+
+		// A question ends the turn: the answer is the user's next message. A
+		// message sent in the meantime is that answer, or adds to it.
+		steered, err := steer(len(questions) > 0)
+		if err != nil {
+			log.Printf("assistant: storing a message sent mid-turn failed: %v", err)
+			fail("internal", "Could not save your message. Try again.")
+			return
+		}
+		if len(questions) > 0 && !steered {
+			done()
+			return
+		}
 	}
 
 	notice := fmt.Sprintf("I stopped after %d steps without finishing. Tell me how to continue.", maxAgentSteps)
-	if _, err := deps.Threads.Append(t.thread.ID, services.AssistantRoleAssistant, t.creds.Provider, t.creds.Model,
-		[]services.MessagePart{{Type: services.PartNotice, Text: notice}}, nil, true); err != nil {
-		log.Printf("assistant: storing notice failed: %v", err)
-	}
+	storeNotice(notice)
 	emit(Event{Type: EventNotice, Data: map[string]any{"text": notice}})
 	done()
 }
@@ -479,6 +805,9 @@ type toolOutcome struct {
 	// summary and focus are for the chat panel only.
 	summary string
 	focus   []string
+	// autoApply and autoApplyReason go with a proposal the call made.
+	autoApply       bool
+	autoApplyReason string
 }
 
 // runTool executes one tool call.
@@ -494,6 +823,7 @@ func (t *Turn) runTool(ctx context.Context, actor Actor, call llm.ToolCall) tool
 	return toolOutcome{
 		content: truncateToolResult(result.Text()), proposalID: result.ProposalID,
 		summary: brief(result.Summary), focus: result.Focus,
+		autoApply: result.AutoApply, autoApplyReason: result.AutoApplyReason,
 	}
 }
 
@@ -598,6 +928,11 @@ type PartView struct {
 	Summary    string                    `json:"summary,omitempty"`
 	DurationMS int64                     `json:"duration_ms,omitempty"`
 	Proposal   *services.ProposalSummary `json:"proposal,omitempty"`
+	// question: Text is the question; Answered is set once the user wrote
+	// after it.
+	Options  []services.QuestionOption `json:"options,omitempty"`
+	Multiple bool                      `json:"multiple,omitempty"`
+	Answered bool                      `json:"answered,omitempty"`
 }
 
 // MessageView is a stored message as the chat panel shows it.
@@ -606,7 +941,11 @@ type MessageView struct {
 	Role        string     `json:"role"`
 	Parts       []PartView `json:"parts"`
 	Interrupted bool       `json:"interrupted,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// Steered marks a user message sent while a turn was running.
+	Steered bool `json:"steered,omitempty"`
+	// Usage is the token usage of the model call that wrote an assistant message.
+	Usage     *services.MessageUsage `json:"usage,omitempty"`
+	CreatedAt time.Time              `json:"created_at"`
 }
 
 // ThreadView is the user's conversation about a build.
@@ -626,7 +965,7 @@ func (a *Agent) Thread(userID, buildID uuid.UUID) (*ThreadView, error) {
 		return nil, err
 	}
 	view := &ThreadView{Messages: []MessageView{}}
-	if running, ok := a.running.Load(userID); ok && running == buildID {
+	if running, ok := a.runningTurn(userID); ok && running != nil && running.build.ID == buildID {
 		view.Running = true
 	}
 	thread, err := a.deps.Threads.Find(userID, buildID)
@@ -643,12 +982,29 @@ func (a *Agent) Thread(userID, buildID uuid.UUID) (*ThreadView, error) {
 	for _, tool := range a.deps.Registry.tools {
 		titles[tool.Name] = tool.Title
 	}
-	for _, row := range rows {
+	// A question is answered once the user wrote after it.
+	lastUser := -1
+	for i, row := range rows {
+		if row.Role == services.AssistantRoleUser {
+			lastUser = i
+		}
+	}
+	for i, row := range rows {
 		message := MessageView{ID: row.ID, Role: row.Role, Interrupted: row.Interrupted, CreatedAt: row.CreatedAt, Parts: []PartView{}}
+		if row.InputTokens+row.OutputTokens+row.CacheReadTokens > 0 {
+			message.Usage = &services.MessageUsage{Input: row.InputTokens, Output: row.OutputTokens, CacheRead: row.CacheReadTokens}
+		}
 		for _, part := range services.DecodeParts(row) {
 			switch part.Type {
 			case services.PartText, services.PartNotice:
 				message.Parts = append(message.Parts, PartView{Type: part.Type, Text: part.Text})
+			case services.PartSteer:
+				message.Steered = true
+			case services.PartQuestion:
+				message.Parts = append(message.Parts, PartView{
+					Type: part.Type, ID: part.ID, Text: part.Text, Options: part.Options, Multiple: part.Multiple,
+					Answered: lastUser > i,
+				})
 			case services.PartToolCall:
 				message.Parts = append(message.Parts, PartView{
 					Type: part.Type, ID: part.ID, Name: brief(part.Name), Title: titles[part.Name],
@@ -687,7 +1043,7 @@ func (a *Agent) ClearThread(userID, buildID uuid.UUID) error {
 	if _, err := a.deps.Builds.GetOwned(buildID, userID); err != nil {
 		return err
 	}
-	if _, busy := a.running.Load(userID); busy {
+	if _, busy := a.runningTurn(userID); busy {
 		return ErrBusy
 	}
 	return a.deps.Threads.Clear(userID, buildID)

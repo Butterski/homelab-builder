@@ -89,9 +89,17 @@ func (p *anthropicProvider) tools(defs []ToolDef) []anthropic.BetaToolUnionParam
 
 func (p *anthropicProvider) history(messages []Message) []anthropic.BetaMessageParam {
 	history := make([]anthropic.BetaMessageParam, 0, len(messages))
-	for _, message := range messages {
+	for i, message := range messages {
 		switch message.Role {
 		case RoleUser:
+			// A message sent while tools ran follows their results. Roles must
+			// alternate, so it joins the user message that carries the results.
+			if i > 0 && messages[i-1].Role == RoleTool && len(history) > 0 &&
+				history[len(history)-1].Role == anthropic.BetaMessageParamRoleUser {
+				last := &history[len(history)-1]
+				last.Content = append(last.Content, anthropic.NewBetaTextBlock(message.Text))
+				continue
+			}
 			history = append(history, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(message.Text)))
 		case RoleAssistant:
 			// Replay the provider's own message when it came from this model, so
@@ -126,6 +134,16 @@ func (p *anthropicProvider) history(messages []Message) []anthropic.BetaMessageP
 			}
 			if len(blocks) > 0 {
 				history = append(history, anthropic.NewBetaUserMessage(blocks...))
+			}
+		}
+	}
+	// A second cache breakpoint on the newest block caches the conversation so
+	// far, so the next step of the same turn reads it from the cache.
+	if len(history) > 0 {
+		last := history[len(history)-1]
+		if len(last.Content) > 0 {
+			if control := last.Content[len(last.Content)-1].GetCacheControl(); control != nil {
+				*control = anthropic.NewBetaCacheControlEphemeralParam()
 			}
 		}
 	}
@@ -201,6 +219,7 @@ func (p *anthropicProvider) streamOnce(ctx context.Context, params anthropic.Bet
 				if index, ok := toolOfBlock[event.Index]; ok && event.Delta.PartialJSON != "" {
 					toolBytes[index] += len(event.Delta.PartialJSON)
 					handlers.toolProgress(index, toolBytes[index])
+					handlers.toolDelta(index, event.Delta.PartialJSON)
 				}
 			}
 		}
@@ -210,9 +229,10 @@ func (p *anthropicProvider) streamOnce(ctx context.Context, params anthropic.Bet
 	}
 
 	result := &TurnResult{
-		Native:       json.RawMessage(message.RawJSON()),
-		InputTokens:  message.Usage.InputTokens,
-		OutputTokens: message.Usage.OutputTokens,
+		Native:          json.RawMessage(message.RawJSON()),
+		InputTokens:     message.Usage.InputTokens,
+		OutputTokens:    message.Usage.OutputTokens,
+		CacheReadTokens: message.Usage.CacheReadInputTokens,
 	}
 	var text strings.Builder
 	for _, block := range message.Content {

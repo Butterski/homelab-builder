@@ -685,6 +685,35 @@
   box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.24);
 }
 
+/* A card drawn far (zoomed out, or off screen): its frame and name only, at
+   the size it was measured, so its handles stay in place. No shadow: a
+   thousand blurred shadows are what made a zoomed-out canvas slow to paint. */
+.hardware-node-far-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 14px 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.hardware-node-far-selected {
+  border-color: var(--node-accent);
+  outline: 3px solid color-mix(in srgb, var(--node-accent) 60%, transparent);
+}
+
+.hardware-node-far-label {
+  overflow: hidden;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .node-accent-rail {
   position: absolute;
   inset: 0 auto 0 0;

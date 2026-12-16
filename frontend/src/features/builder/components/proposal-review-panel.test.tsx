@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type * as ProposalsModule from '../api/proposals';
+
+const previewSubset = vi.hoisted(() => vi.fn());
 
 vi.mock('../api/builds', () => ({ buildApi: {} }));
-vi.mock('../api/proposals', () => ({ proposalApi: {} }));
+// The real dependency rules, with the server's answer made up.
+vi.mock('../api/proposals', async importOriginal => ({
+  ...(await importOriginal<typeof ProposalsModule>()),
+  proposalApi: { previewSubset },
+}));
 
 import { ProposalReviewPanel } from './proposal-review-panel';
 import { useBuilderStore, type ProposalPreviewState } from '../store/builder-store';
-import type { Proposal } from '../api/proposals';
+import type { Build } from '../api/builds';
+import type { Proposal, ProposalOp } from '../api/proposals';
 
 const counts = {
   nodes_added: 1, nodes_removed: 1, nodes_changed: 1, connections_added: 1, connections_removed: 0,
@@ -50,6 +58,18 @@ function open(value: Proposal, issues: ProposalPreviewState['validationIssues'] 
 }
 
 const handlers = { onApply: vi.fn(), onReject: vi.fn(), onClose: vi.fn() };
+
+/** A NAS, its cable and a service on it: the cable and the service need the NAS. */
+const opList: ProposalOp[] = [
+  { index: 0, op: 'add_node', label: 'Add nas "Backup NAS"', node_ids: ['nas'], depends_on: [] },
+  { index: 1, op: 'connect', label: 'Connect "Switch" and "Backup NAS"', node_ids: ['sw', 'nas'], depends_on: [0] },
+  { index: 2, op: 'add_vm', label: 'Add "Jellyfin" on "Backup NAS"', node_ids: ['nas'], depends_on: [0] },
+];
+
+const emptyBuild = {
+  id: 'build-1', user_id: 'user-1', name: 'Lab', revision: 3, settings: {},
+  created_at: '', updated_at: '', nodes: [], edges: [],
+} as Build;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -189,6 +209,75 @@ describe('ProposalReviewPanel', () => {
     render(<ProposalReviewPanel busy="apply" {...handlers} />);
     expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+  });
+
+  it('leaves out what depends on an unticked change, and shows the build without them', async () => {
+    const user = userEvent.setup();
+    previewSubset.mockResolvedValue({ excluded: [0, 1, 2], diff: { ...proposal().diff, counts }, preview: { build: emptyBuild } });
+    open(proposal({ source: 'chat', op_list: opList }));
+    render(<ProposalReviewPanel busy={null} {...handlers} />);
+
+    const list = screen.getByRole('region', { name: 'Changes the assistant made' });
+    const [nas, cable, service] = within(list).getAllByRole('checkbox');
+    expect([nas, cable, service].every(box => (box as HTMLInputElement).checked)).toBe(true);
+
+    await user.click(nas);
+
+    expect(cable).not.toBeChecked();
+    expect(cable).toBeDisabled();
+    expect(service).not.toBeChecked();
+    expect(service).toBeDisabled();
+    expect(within(list).getAllByText('needs “Add nas "Backup NAS"”')).toHaveLength(2);
+    await waitFor(() => expect(previewSubset).toHaveBeenCalledWith('build-1', 'proposal-1', [0, 1, 2]));
+    expect(previewSubset).toHaveBeenCalledTimes(1);
+    expect(useBuilderStore.getState().proposalPreview?.excluded).toEqual([0, 1, 2]);
+
+    // Ticking the NAS again brings everything back.
+    await user.click(nas);
+    expect(service).toBeChecked();
+    expect(useBuilderStore.getState().proposalPreview?.excluded).toBeUndefined();
+  });
+
+  it('applies the changes that stay ticked', async () => {
+    const user = userEvent.setup();
+    previewSubset.mockResolvedValue({ excluded: [2], diff: { ...proposal().diff, counts }, preview: { build: emptyBuild } });
+    open(proposal({ source: 'chat', op_list: opList }));
+    render(<ProposalReviewPanel busy={null} {...handlers} />);
+
+    const list = screen.getByRole('region', { name: 'Changes the assistant made' });
+    await user.click(within(list).getAllByRole('checkbox')[2]);
+
+    const apply = screen.getByRole('button', { name: 'Apply 2 of 3 changes' });
+    await user.click(apply);
+    expect(handlers.onApply).toHaveBeenCalledWith([2]);
+    await waitFor(() => expect(previewSubset).toHaveBeenCalledWith('build-1', 'proposal-1', [2]));
+  });
+
+  it('asks the assistant to revise one change of its proposal', async () => {
+    const user = userEvent.setup();
+    const onRevise = vi.fn();
+    open(proposal({ source: 'chat', op_list: opList }));
+    render(<ProposalReviewPanel busy={null} {...handlers} onRevise={onRevise} />);
+
+    await user.click(screen.getAllByRole('button', { name: 'Revise' })[2]);
+    await user.type(screen.getByLabelText(/What to change about/), 'Use Plex instead{Enter}');
+    expect(onRevise).toHaveBeenCalledWith('Add "Jellyfin" on "Backup NAS"', 'Use Plex instead');
+  });
+
+  it('shows a proposal that is still being written, with nothing to decide yet', () => {
+    useBuilderStore.setState({
+      proposalPreview: {
+        proposal: proposal({ id: 'draft', source: 'chat', created_at: '', summary: '' }),
+        nodes: [], edges: [], hardwareNodes: [], validationIssues: [], changedNodeIds: [], focus: null,
+        draft: { operations: 2, error: 'port eth9 does not exist' },
+      },
+    });
+    render(<ProposalReviewPanel busy={null} {...handlers} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('The assistant is writing this proposal — 2 changes so far');
+    expect(screen.getByText('port eth9 does not exist')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Apply/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
   });
 
   it('explains a proposal that can no longer be applied and offers no Apply', () => {

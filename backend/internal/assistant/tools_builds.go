@@ -177,7 +177,13 @@ type buildView struct {
 	URL         string           `json:"url"`
 	Nodes       []nodeView       `json:"nodes"`
 	Connections []connectionView `json:"connections"`
-	Proposals   proposalsView    `json:"proposals"`
+	LocalDomain string           `json:"local_domain"`
+	// TrafficRules say which networks may reach which; the owner sets them.
+	TrafficRules []services.TrafficRule `json:"traffic_rules,omitempty"`
+	Proposals    proposalsView          `json:"proposals"`
+	// OwnerRules are the owner's standing rules, for MCP clients; the chat
+	// has them in its system prompt.
+	OwnerRules map[string]string `json:"owner_rules,omitempty"`
 }
 
 type proposalsView struct {
@@ -216,11 +222,38 @@ func getBuild(_ context.Context, r *Registry, actor Actor, args json.RawMessage)
 		return nil, err
 	}
 	view.URL = reviewURL(actor, build.ID, nil)
+	domain, traffic := services.ReadNetworkSettings(build.Settings)
+	view.LocalDomain = domain
+	if traffic != nil {
+		view.TrafficRules = traffic.Rules
+	}
 	if state, err := r.deps.Proposals.SyncState(build.ID, actor.UserID); err == nil {
 		view.Proposals = proposalsView{Pending: state.Pending, Recent: state.Recent}
 	}
+	if actor.Source == services.ProposalSourceMCP {
+		view.OwnerRules = ownerRules(r, actor.UserID, build.ID)
+	}
 	summary := count(len(view.Nodes), "device", "devices") + ", " + count(len(view.Connections), "connection", "connections")
 	return &Result{Data: view, Summary: summary}, nil
+}
+
+// ownerRules collects the owner's standing rules that are set; nil for none.
+func ownerRules(r *Registry, userID, buildID uuid.UUID) map[string]string {
+	rules := map[string]string{}
+	if r.deps.Settings != nil {
+		if account := r.deps.Settings.Rules(userID); account != "" {
+			rules["account"] = account
+		}
+	}
+	if r.deps.BuildSettings != nil {
+		if settings, err := r.deps.BuildSettings.Get(userID, buildID); err == nil && settings.Rules != "" {
+			rules["build"] = settings.Rules
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	return rules
 }
 
 // describeBuild renders a build the way an LLM needs it: ids for every entity,

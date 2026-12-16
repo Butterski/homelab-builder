@@ -19,9 +19,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { TickBox } from '@/components/ui/tick-box';
 import { useBuilds } from '@/features/builder/api/use-builds';
 import { errorMessage } from '@/lib/utils';
-import { useCreateApiToken, type CreatedToken, type TokenScope } from '../api/api-tokens';
+import {
+  useCreateApiToken,
+  useTokenTools,
+  type CreatedToken,
+  type TokenScope,
+} from '../api/api-tokens';
 import { CopyButton, McpSnippetsView } from './mcp-snippets-view';
 
 const ALL_BUILDS = 'all';
@@ -48,13 +54,17 @@ export function CreateTokenDialog({ open, onOpenChange, endpoint }: CreateTokenD
   const [scope, setScope] = useState<TokenScope>('propose');
   const [buildId, setBuildId] = useState(ALL_BUILDS);
   const [expiry, setExpiry] = useState('90');
+  // Null: every tool its scope allows. Otherwise only the ticked ones.
+  const [tools, setTools] = useState<string[] | null>(null);
   const [created, setCreated] = useState<CreatedToken | null>(null);
+  const { data: knownTools, isError: toolsFailed } = useTokenTools(open && tools !== null);
 
   const reset = () => {
     setName('');
     setScope('propose');
     setBuildId(ALL_BUILDS);
     setExpiry('90');
+    setTools(null);
     setCreated(null);
     createToken.reset();
   };
@@ -72,6 +82,7 @@ export function CreateTokenDialog({ open, onOpenChange, endpoint }: CreateTokenD
         scope,
         build_id: buildId === ALL_BUILDS ? undefined : buildId,
         expires_in_days: expiry === NO_EXPIRY ? undefined : Number(expiry),
+        tools: tools ?? undefined,
       });
       setCreated(result);
     } catch (error) {
@@ -193,11 +204,68 @@ export function CreateTokenDialog({ open, onOpenChange, endpoint }: CreateTokenD
               </div>
             </div>
 
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Tools</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="token-tools"
+                  checked={tools === null}
+                  onChange={() => setTools(null)}
+                  className="size-4 accent-primary"
+                />
+                All tools in its scope
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="token-tools"
+                  checked={tools !== null}
+                  onChange={() => setTools([])}
+                  className="size-4 accent-primary"
+                />
+                Only these
+              </label>
+              {tools !== null && (
+                <div className="pl-6">
+                  {toolsFailed && (
+                    <p className="text-xs text-destructive">Could not load the list of tools.</p>
+                  )}
+                  <ul className="grid gap-1.5 sm:grid-cols-2">
+                    {(knownTools?.tools ?? []).map(tool => (
+                      <li key={tool}>
+                        <label className="flex items-center gap-2 font-mono text-xs">
+                          <TickBox
+                            checked={tools.includes(tool)}
+                            onChange={event => {
+                              const on = event.target.checked;
+                              setTools(current =>
+                                on
+                                  ? [...(current ?? []), tool]
+                                  : (current ?? []).filter(entry => entry !== tool),
+                              );
+                            }}
+                          />
+                          {tool}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    The client sees only the ticked tools, and only those its access allows.
+                  </p>
+                </div>
+              )}
+            </fieldset>
+
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!name.trim() || createToken.isPending}>
+              <Button
+                type="submit"
+                disabled={!name.trim() || tools?.length === 0 || createToken.isPending}
+              >
                 {createToken.isPending ? <Loader2 className="animate-spin" /> : <KeyRound />}
                 Create token
               </Button>

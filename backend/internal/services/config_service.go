@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -305,6 +306,8 @@ type ConfigBundle struct {
 	Nginx            string `json:"nginx"`
 	// GameCompose holds one compose file per host that runs game servers.
 	GameCompose []GameComposeFile `json:"game_compose"`
+	// Network holds DNS, DHCP and firewall files for routers and DNS servers.
+	Network []NetworkConfigFile `json:"network"`
 }
 
 // nginxConfig renders an Nginx reverse proxy configuration for a build.
@@ -357,7 +360,14 @@ func (s *ConfigService) GenerateAll(buildID uuid.UUID, userID uuid.UUID) (*Confi
 	if build.UserID != userID {
 		return nil, fmt.Errorf("unauthorized to access this build config")
 	}
-	return configBundle(&build), nil
+	bundle := configBundle(&build)
+	network, err := s.NetworkConfigs(&build)
+	if err != nil {
+		log.Printf("network configs skipped: %v", err)
+		network = []NetworkConfigFile{}
+	}
+	bundle.Network = network
+	return bundle, nil
 }
 
 func configBundle(build *models.Build) *ConfigBundle {

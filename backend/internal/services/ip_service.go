@@ -719,9 +719,17 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 			}
 		}
 
-		// Persist assigned IPs
+		// Persist assigned IPs: only rows whose address or details changed are
+		// written, in a few statements.
+		var nodeRows []nodeAddressRow
+		var guestRows []guestAddressRow
 		for i := range nodes {
 			nid := nodes[i].ID.String()
+			storedIP, storedDetails := nodes[i].IP, nodes[i].Details
+			storedGuestIPs := make([]string, len(nodes[i].VirtualMachines))
+			for j := range nodes[i].VirtualMachines {
+				storedGuestIPs[j] = nodes[i].VirtualMachines[j].IP
+			}
 			nodes[i].IP = plan.addressAfter(nodes[i], ipByID, routerIPByID)
 			if _, isNatCapable := natGatewayIDs[nid]; isNatCapable || nodes[i].Type == "server_v2" || nodes[i].Type == "vps" {
 				details, _ := detailsMap(nodes[i].Details)
@@ -802,18 +810,72 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 				}
 			}
 
-			if err := tx.Save(&nodes[i]).Error; err != nil {
-				return err
+			if nodes[i].IP != storedIP || !bytes.Equal(nodes[i].Details, storedDetails) {
+				nodeRows = append(nodeRows, nodeAddressRow{id: nodes[i].ID, ip: nodes[i].IP, details: nodes[i].Details})
 			}
-			for j := range nodes[i].VirtualMachines {
-				if err := tx.Save(&nodes[i].VirtualMachines[j]).Error; err != nil {
-					return err
+			for j, vm := range nodes[i].VirtualMachines {
+				if vm.IP != storedGuestIPs[j] {
+					guestRows = append(guestRows, guestAddressRow{id: vm.ID, ip: vm.IP})
 				}
 			}
 		}
-
-		return nil
+		return writeAddresses(tx, nodeRows, guestRows)
 	})
+}
+
+type nodeAddressRow struct {
+	id      uuid.UUID
+	ip      string
+	details json.RawMessage
+}
+
+type guestAddressRow struct {
+	id uuid.UUID
+	ip string
+}
+
+// addressWriteBatch rows per UPDATE keep the parameters under Postgres' limit.
+const addressWriteBatch = 1000
+
+// writeAddresses stores calculated addresses and details with one UPDATE per
+// batch of rows instead of one per row.
+func writeAddresses(tx *gorm.DB, nodes []nodeAddressRow, guests []guestAddressRow) error {
+	now := time.Now()
+	for start := 0; start < len(nodes); start += addressWriteBatch {
+		batch := nodes[start:min(start+addressWriteBatch, len(nodes))]
+		values := make([]string, len(batch))
+		args := make([]any, 0, len(batch)*3+1)
+		args = append(args, now)
+		for i, row := range batch {
+			details := string(row.details)
+			if details == "" {
+				details = "{}"
+			}
+			values[i] = "(?::uuid, ?, ?::jsonb)"
+			args = append(args, row.id, row.ip, details)
+		}
+		query := "UPDATE nodes AS n SET ip = v.ip, details = v.details, updated_at = ? FROM (VALUES " +
+			strings.Join(values, ", ") + ") AS v(id, ip, details) WHERE n.id = v.id"
+		if err := tx.Exec(query, args...).Error; err != nil {
+			return err
+		}
+	}
+	for start := 0; start < len(guests); start += addressWriteBatch {
+		batch := guests[start:min(start+addressWriteBatch, len(guests))]
+		values := make([]string, len(batch))
+		args := make([]any, 0, len(batch)*2+1)
+		args = append(args, now)
+		for i, row := range batch {
+			values[i] = "(?::uuid, ?)"
+			args = append(args, row.id, row.ip)
+		}
+		query := "UPDATE virtual_machines AS g SET ip = v.ip, updated_at = ? FROM (VALUES " +
+			strings.Join(values, ", ") + ") AS v(id, ip) WHERE g.id = v.id"
+		if err := tx.Exec(query, args...).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WithDB returns a copy of the service bound to db, usually an open transaction.
@@ -850,6 +912,29 @@ func (s *IPService) callIPAM(req ipamRequest) (*ipamResponse, error) {
 	}
 
 	return &result, nil
+}
+
+// trafficValidation is what the traffic rules of a build cut off or leave
+// open. A build without traffic rules has none, and costs no extra call.
+func (s *IPService) trafficValidation(buildID uuid.UUID) ([]validationIssue, error) {
+	var build models.Build
+	if err := s.db.Select("id", "settings").First(&build, "id = ?", buildID).Error; err != nil {
+		return nil, err
+	}
+	if _, traffic := ReadNetworkSettings(build.Settings); traffic == nil {
+		return nil, nil
+	}
+	report, err := s.TrafficReport(buildID)
+	if err != nil {
+		return nil, err
+	}
+	var issues []validationIssue
+	for _, issue := range report.Issues {
+		if issue.Level == "error" || issue.Level == "warning" {
+			issues = append(issues, validationIssue{NodeID: issue.NodeID, Message: issue.Message})
+		}
+	}
+	return issues, nil
 }
 
 // validationIssue is one hlbIPAM or wiring finding, attached to a node.
@@ -904,6 +989,11 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 	for _, issue := range wiring.Warnings(wiringNodes, wiringEdges) {
 		result.Warnings = append(result.Warnings, validationIssue{NodeID: issue.NodeID, Message: issue.Message})
 	}
+	trafficIssues, err := s.trafficValidation(buildID)
+	if err != nil {
+		return nil, err
+	}
+	result.Warnings = append(result.Warnings, trafficIssues...)
 	if result.Errors == nil {
 		result.Errors = []validationIssue{}
 	}

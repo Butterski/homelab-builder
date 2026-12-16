@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CircleAlert, Info } from 'lucide-react';
-import type { ChatItem, ChatMessage, ToolStep } from '../store/assistant-store';
+import type { ChatItem, ChatMessage, MessageUsage, ToolStep } from '../store/assistant-store';
 import { ActivityTimeline } from './activity-timeline';
 import { MessageMarkdown } from './message-markdown';
+import { QuestionCard } from './question-card';
 
 type ProposalItem = Extract<ChatItem, { kind: 'proposal' }>;
 
@@ -12,7 +13,20 @@ type MessageListProps = {
   /** What the assistant is doing right now; null when the last message is finished. */
   activity: string | null;
   renderProposal: (item: ProposalItem) => ReactNode;
+  /** Whether a question can be answered now: the assistant is not working. */
+  canAnswer: boolean;
+  /** Sends the answer to a question as the next message. */
+  onAnswer: (text: string) => void;
 };
+
+/** "12k tokens · 80% from cache": what the model calls of a reply took. */
+function usageText(usage: MessageUsage): string {
+  const tokens = usage.input + usage.output;
+  const amount = tokens < 10_000 ? `${(tokens / 1000).toFixed(1)}k` : `${Math.round(tokens / 1000)}k`;
+  if (usage.cacheRead === 0) return `${amount} tokens`;
+  const cached = Math.round((100 * usage.cacheRead) / (usage.input + usage.cacheRead));
+  return `${amount} tokens · ${cached}% from cache`;
+}
 
 /** Failures the user fixes in Settings rather than by asking again. */
 const SETTINGS_CODES = new Set(['assistant_not_configured', 'assistant_disabled', 'auth', 'model']);
@@ -37,15 +51,18 @@ function blocksOf(items: ChatItem[]): Block[] {
 function Item({
   item,
   renderProposal,
+  canAnswer,
+  onAnswer,
 }: {
   item: Exclude<ChatItem, { kind: 'tool' }>;
-  renderProposal: MessageListProps['renderProposal'];
-}) {
+} & Pick<MessageListProps, 'renderProposal' | 'canAnswer' | 'onAnswer'>) {
   switch (item.kind) {
     case 'text':
       return <MessageMarkdown text={item.text} />;
     case 'proposal':
       return <>{renderProposal(item)}</>;
+    case 'question':
+      return <QuestionCard item={item} canAnswer={canAnswer} onAnswer={onAnswer} />;
     case 'notice':
       return (
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -77,17 +94,20 @@ function Item({
 }
 
 /** The conversation: the user's messages and, per turn, everything the assistant did. */
-export function MessageList({ messages, activity, renderProposal }: MessageListProps) {
+export function MessageList({ messages, activity, renderProposal, canAnswer, onAnswer }: MessageListProps) {
   return (
     <ol className="space-y-4" aria-label="Conversation">
       {messages.map((message, index) => {
         if (message.role === 'user') {
           const text = message.items.map(item => ('text' in item ? item.text : '')).join('\n\n');
           return (
-            <li key={message.id} className="flex justify-end">
+            <li key={message.id} className="flex flex-col items-end gap-1">
               <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-lg bg-primary/15 px-3 py-2 text-sm">
                 {text}
               </p>
+              {message.steered && (
+                <span className="text-[11px] text-muted-foreground">Sent while it was working</span>
+              )}
             </li>
           );
         }
@@ -104,13 +124,24 @@ export function MessageList({ messages, activity, renderProposal }: MessageListP
                   live={working && position === blocks.length - 1}
                 />
               ) : (
-                <Item key={position} item={block.item} renderProposal={renderProposal} />
+                <Item
+                  key={position}
+                  item={block.item}
+                  renderProposal={renderProposal}
+                  canAnswer={canAnswer}
+                  onAnswer={onAnswer}
+                />
               ),
             )}
             {working && (
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
                 <span className="assistant-working-dot" aria-hidden="true" />
                 {activity}
+              </p>
+            )}
+            {message.usage && (
+              <p className="text-[11px] text-muted-foreground" data-testid="message-usage">
+                {usageText(message.usage)}
               </p>
             )}
           </li>

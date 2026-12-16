@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"io"
 	"log"
 	"net/http"
 
@@ -47,6 +48,12 @@ func (h *ProposalHandler) respondError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"code": "not_pending", "error": "This proposal was already applied, rejected or replaced."})
 	case errors.Is(err, services.ErrProposalConflict):
 		c.JSON(http.StatusConflict, gin.H{"code": "proposal_conflict", "error": err.Error()})
+	case errors.Is(err, services.ErrSubsetInvalid):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"code": "subset_invalid", "error": err.Error()})
+	case errors.Is(err, services.ErrInvalidExclusion):
+		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_exclusion", "error": "Choose at least one change to keep."})
+	case errors.Is(err, services.ErrNotAutoEligible):
+		c.JSON(http.StatusConflict, gin.H{"code": "not_auto_eligible", "error": err.Error()})
 	default:
 		log.Printf("Proposal error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process the proposal: " + err.Error()})
@@ -87,7 +94,16 @@ func (h *ProposalHandler) Apply(c *gin.Context) {
 	if !ok {
 		return
 	}
-	build, validation, err := h.service.Apply(buildID, proposalID, userID)
+	var req struct {
+		Exclude []int `json:"exclude"`
+		Auto    bool  `json:"auto"`
+	}
+	// The body is optional; an empty one applies the whole proposal.
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	build, validation, err := h.service.Apply(buildID, proposalID, userID, services.ApplyProposalOptions{Exclude: req.Exclude, Auto: req.Auto})
 	if err != nil {
 		h.respondError(c, err)
 		return
@@ -97,6 +113,28 @@ func (h *ProposalHandler) Apply(c *gin.Context) {
 		response["validation"] = validation
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+// Preview shows what a proposal would do without the operations in exclude
+// and those that need them. Nothing is stored.
+func (h *ProposalHandler) Preview(c *gin.Context) {
+	userID, buildID, proposalID, ok := proposalParams(c, true)
+	if !ok {
+		return
+	}
+	var req struct {
+		Exclude []int `json:"exclude"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	preview, err := h.service.PreviewSubset(buildID, proposalID, userID, req.Exclude)
+	if err != nil {
+		h.respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, preview)
 }
 
 func (h *ProposalHandler) Reject(c *gin.Context) {

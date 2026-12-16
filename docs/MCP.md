@@ -16,6 +16,7 @@ Open **Settings → MCP access** and choose **Create token**.
 | Access: read only | The client can read builds, validate them, generate configs and search the catalogs. |
 | Access: read and propose | The client can also send proposals and create empty builds. |
 | Builds | "All my builds", or one build the token is confined to. |
+| Tools | "All tools in its scope", or only the tools you tick. A client does not even see the others. |
 | Expires | 30 days, 90 days, 1 year, or no expiry. |
 
 The token starts with `hlb_` and is shown once. HLBuilder stores only a SHA-256 hash of it, so it
@@ -100,7 +101,9 @@ An LLM client never edits a build directly.
    fades, what changes is marked, and new devices and cables come in one after another. The canvas
    is read-only while you look, and nothing is saved. A bar under the canvas steps through the
    changes; the side panel lists every one of them.
-4. **Apply** saves the changes. They are applied on top of your latest edits, the canvas shows what
+4. **Apply** saves the changes. Untick a change in the side panel to leave it out: the changes that
+   need it are left out with it, the canvas shows the rest, and the button reads "Apply 2 of 3
+   changes". They are applied on top of your latest edits, the canvas shows what
    was applied, and `Ctrl+Z` undoes them in one step. A new device is put where there is room on
    the canvas as it is when you apply, not where the client saw free space; **Polish** arranges
    everything if you want it in line. **Reject** discards the proposal; the reason you give is
@@ -125,6 +128,17 @@ conflict and cannot be applied.
 | `get_proposal` | read | Whether a proposal is pending, applied, rejected, replaced or in conflict. |
 | `propose_changes` | propose | Stages a change set for you to approve. |
 | `create_build` | propose | Creates an empty build, as a homelab, a LAN party or a game server plan. Not available to a token confined to one build. |
+| `load_skill` | read | A built-in guide for a kind of request (media server, 3-2-1 backups, Proxmox cluster, ...). |
+
+`get_build` also returns `owner_rules`: the standing rules you wrote for every project and for this
+one (Settings → AI assistant, and the assistant panel of a project). The client is told to follow them.
+
+### Prompts
+
+Every built-in skill is also an MCP prompt (`prompts/list`): `starter-homelab`, `media-server`,
+`proxmox-cluster`, `backup-321`, `network-segmentation`, `power-protection`, `lan-party` and
+`game-server`. A prompt takes an optional `build_id` and puts the skill's guide into the
+conversation. Skills ship with HLBuilder; they cannot be edited.
 
 ### Gaming builds
 

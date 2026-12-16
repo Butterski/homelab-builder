@@ -102,7 +102,7 @@ func (e *env) seedBuild(t *testing.T, userID uuid.UUID, name string) *models.Bui
 
 func (e *env) token(t *testing.T, userID uuid.UUID, scope string, buildID *uuid.UUID) string {
 	t.Helper()
-	plaintext, _, err := e.tokens.Create(userID, services.CreateTokenInput{Name: "Claude Code", Scope: scope, BuildID: buildID})
+	plaintext, _, err := e.tokens.Create(userID, services.CreateTokenInput{Name: "Claude Code", Scope: scope, BuildID: buildID}, nil)
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestMCP_RequiresAValidToken(t *testing.T) {
 		t.Fatalf("unknown token: status %d", status)
 	}
 
-	plaintext, record, err := e.tokens.Create(e.owner.ID, services.CreateTokenInput{Name: "Temp", Scope: services.TokenScopeRead})
+	plaintext, record, err := e.tokens.Create(e.owner.ID, services.CreateTokenInput{Name: "Temp", Scope: services.TokenScopeRead}, nil)
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
@@ -533,5 +533,51 @@ func TestMCP_CatalogTools(t *testing.T) {
 		"operations": []any{map[string]any{"op": "add_node", "hardware_id": pending.ID.String()}},
 	}); !result.IsError {
 		t.Fatalf("unapproved hardware must not be usable: %v", refused)
+	}
+}
+
+func TestMCP_SkillsArePrompts(t *testing.T) {
+	e := newEnv(t)
+	session := e.connect(t, e.token(t, e.owner.ID, services.TokenScopeRead, nil))
+
+	listed, err := session.ListPrompts(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list prompts: %v", err)
+	}
+	if len(listed.Prompts) != len(assistant.Skills()) || len(listed.Prompts) != 8 {
+		t.Fatalf("want one prompt per skill, got %d", len(listed.Prompts))
+	}
+	prompt, err := session.GetPrompt(context.Background(), &mcp.GetPromptParams{
+		Name: "media-server", Arguments: map[string]string{"build_id": e.build.ID.String()},
+	})
+	if err != nil {
+		t.Fatalf("get prompt: %v", err)
+	}
+	text := prompt.Messages[0].Content.(*mcp.TextContent).Text
+	if prompt.Messages[0].Role != "user" || !strings.Contains(text, "Jellyfin") || !strings.HasSuffix(text, "Apply this to build "+e.build.ID.String()+".") {
+		t.Fatalf("prompt: %q", text)
+	}
+}
+
+func TestMCP_TokenLimitedToSomeTools(t *testing.T) {
+	e := newEnv(t)
+	plaintext, _, err := e.tokens.Create(e.owner.ID, services.CreateTokenInput{
+		Name: "Only reads one build", Scope: services.TokenScopePropose, Tools: []string{"get_build"},
+	}, []string{"get_build", "list_builds"})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	session := e.connect(t, plaintext)
+
+	tools := toolNames(t, session)
+	if len(tools) != 1 || tools["get_build"] == nil {
+		t.Fatalf("the token should list get_build only: %v", tools)
+	}
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_builds", Arguments: map[string]any{}})
+	if err == nil && (result == nil || !result.IsError) {
+		t.Fatal("a tool outside the token's list must fail")
+	}
+	if err == nil && !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "unknown tool") {
+		t.Fatalf("result: %+v", result.Content[0])
 	}
 }

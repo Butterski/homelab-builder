@@ -2,6 +2,7 @@ import { useReducer, useMemo, useEffect, useEffectEvent, useState } from 'react'
 import { Link } from 'react-router-dom';
 import { useBuilderStore } from '../store/builder-store';
 import { buildApi, type Build, type ConfigBundle } from '../api/builds';
+import { ApiError } from '../../../lib/api';
 import { gameServersContent } from '../../gaming/lib/game-compose';
 import {
   generateAnsiblePlaybook,
@@ -22,9 +23,16 @@ type Tab =
   | 'nginx'
   | 'traefik'
   | 'ip-plan'
-  | 'game-servers';
+  | 'game-servers'
+  /** A network file from the server: `net-<target>`. */
+  | `net-${string}`;
 
-const TABS: { id: Tab; label: string; ext: string }[] = [
+type TabMeta = { id: Tab; label: string; ext: string };
+
+/** The DNS domain the server uses when the build names none. */
+const DEFAULT_LOCAL_DOMAIN = 'home.arpa';
+
+const TABS: TabMeta[] = [
   { id: 'docker-compose', label: 'Docker Compose', ext: 'docker-compose.yml' },
   { id: 'env', label: '.env', ext: '.env' },
   { id: 'ansible-inventory', label: 'Ansible Inventory', ext: 'inventory.ini' },
@@ -102,16 +110,21 @@ function SettingsPanel({
   showSettings,
   labName,
   domain,
+  domainError,
   onToggle,
   onLabNameChange,
   onDomainChange,
+  onDomainCommit,
 }: {
   showSettings: boolean;
   labName: string;
   domain: string;
+  domainError: string | null;
   onToggle: () => void;
   onLabNameChange: (value: string) => void;
   onDomainChange: (value: string) => void;
+  /** The field was left: save the domain with the build if it changed. */
+  onDomainCommit: () => void;
 }) {
   return (
     <div className="overflow-hidden rounded-lg border">
@@ -157,16 +170,30 @@ function SettingsPanel({
                   htmlFor="domain"
                   className="text-xs font-medium text-muted-foreground mb-1.5 block"
                 >
-                  Domain
+                  Local domain
                 </label>
                 <Input
                   id="domain"
                   value={domain}
                   onChange={e => onDomainChange(e.target.value)}
-                  placeholder="homelab.local"
-                  className="h-8 text-sm"
+                  onBlur={onDomainCommit}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                  }}
+                  placeholder={DEFAULT_LOCAL_DOMAIN}
+                  aria-invalid={domainError ? true : undefined}
+                  aria-describedby="domain-help"
+                  className="h-8 font-mono text-sm"
                 />
-                <p className="text-xs text-muted-foreground mt-1">Used in Nginx/Traefik configs</p>
+                {domainError ? (
+                  <p id="domain-help" className="mt-1 text-xs text-destructive" role="alert">
+                    {domainError}
+                  </p>
+                ) : (
+                  <p id="domain-help" className="text-xs text-muted-foreground mt-1">
+                    Used for DNS names, e.g. nas.{domain || DEFAULT_LOCAL_DOMAIN}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -180,7 +207,6 @@ function SettingsPanel({
 
 interface ConfigState {
   activeTab: Tab;
-  domain: string;
   labName: string;
   showSettings: boolean;
   builds: { id: string; name: string }[];
@@ -199,7 +225,6 @@ export default function ConfigGeneratorPage() {
     (state: ConfigState, newState: Partial<ConfigState>) => ({ ...state, ...newState }),
     {
       activeTab: 'docker-compose',
-      domain: 'homelab.local',
       labName: 'my-homelab',
       showSettings: false,
       builds: [],
@@ -211,9 +236,21 @@ export default function ConfigGeneratorPage() {
   );
   const [downloadingBundle, setDownloadingBundle] = useState(false);
 
+  // The local domain belongs to the build: it names every device in the
+  // network files, so it is saved with the build like any edit.
+  const storedDomain = useBuilderStore(state => state.buildSettings.local_domain);
+  const localDomain = storedDomain || DEFAULT_LOCAL_DOMAIN;
+  const [domainDraft, setDomainDraft] = useState(localDomain);
+  const [domainError, setDomainError] = useState<string | null>(null);
+  const [shownDomain, setShownDomain] = useState(localDomain);
+  if (shownDomain !== localDomain) {
+    // Another project was opened, or the build was loaded again.
+    setShownDomain(localDomain);
+    setDomainDraft(localDomain);
+  }
+
   const {
     activeTab,
-    domain,
     labName,
     showSettings,
     builds,
@@ -257,6 +294,31 @@ export default function ConfigGeneratorPage() {
       toast.error('Could not generate the complete export bundle.');
     } finally {
       setDownloadingBundle(false);
+    }
+  };
+
+  const commitDomain = async () => {
+    const next = domainDraft.trim().toLowerCase();
+    if (!selectedBuildId || next === localDomain) {
+      setDomainDraft(localDomain);
+      return;
+    }
+    const store = useBuilderStore.getState();
+    const before = store.buildSettings;
+    setDomainError(null);
+    store.setLocalDomain(next);
+    try {
+      await useBuilderStore.getState().reassignAllIPs();
+      await loadConfigBundle(selectedBuildId);
+    } catch (error) {
+      // Refused: the build keeps the domain it had.
+      useBuilderStore.setState({ buildSettings: before });
+      setDomainDraft(localDomain);
+      setDomainError(
+        error instanceof ApiError && error.status === 422
+          ? error.message
+          : 'The domain could not be saved.',
+      );
     }
   };
 
@@ -317,6 +379,8 @@ export default function ConfigGeneratorPage() {
 
   const hasContent = allServices.length > 0 || hardwareNodes.length > 0;
 
+  const networkFiles = configBundle?.network ?? [];
+
   function getContent(tab: Tab): string {
     const fallbacks = {
       'docker-compose': '# No containers deployed.',
@@ -339,17 +403,26 @@ export default function ConfigGeneratorPage() {
       case 'nginx':
         return configBundle?.nginx || fallbacks['nginx'];
       case 'traefik':
-        return generateTraefikLabels(allServices, domain);
+        return generateTraefikLabels(allServices, localDomain);
       case 'ip-plan':
         return generateIpPlan(hardwareNodes);
       case 'game-servers':
         return gameServersContent(configBundle?.game_compose);
     }
+    const file = networkFiles.find(entry => `net-${entry.target}` === tab);
+    return file?.content ?? '';
   }
 
   // The game server tab only appears for builds that have game servers.
   const hasGameServers = (configBundle?.game_compose?.length ?? 0) > 0;
-  const tabs = TABS.filter(tab => tab.id !== 'game-servers' || hasGameServers);
+  const tabs: TabMeta[] = [
+    ...TABS.filter(tab => tab.id !== 'game-servers' || hasGameServers),
+    ...networkFiles.map(file => ({
+      id: `net-${file.target}` as Tab,
+      label: file.title,
+      ext: file.path.split('/').pop() || file.path,
+    })),
+  ];
   const activeTabMeta = tabs.find(t => t.id === activeTab) ?? tabs[0];
   const content = getContent(activeTabMeta.id);
 
@@ -422,10 +495,15 @@ export default function ConfigGeneratorPage() {
           <SettingsPanel
             showSettings={showSettings}
             labName={labName}
-            domain={domain}
+            domain={domainDraft}
+            domainError={domainError}
             onToggle={() => dispatch({ showSettings: !showSettings })}
             onLabNameChange={value => dispatch({ labName: value })}
-            onDomainChange={value => dispatch({ domain: value })}
+            onDomainChange={value => {
+              setDomainDraft(value);
+              setDomainError(null);
+            }}
+            onDomainCommit={() => void commitDomain()}
           />
 
           {/* IP Zone Legend removed */}

@@ -7,8 +7,8 @@ import { buildHomelabPlan } from '../planner/homelab-plan';
 import { buildLanPartyPlan } from '../planner/lan-party-plan';
 import type { Plan } from '../planner/types';
 import { buildLayoutGraph } from './from-flow';
-import { computeLayout, pictureOf, withPositions, type LayoutPicture } from './index';
-import type { LayoutEdge, LayoutGraph, LayoutNode, LayoutResult, LayoutStyle, Medium } from './types';
+import { computeLayout, metricsOf, pictureOf, withPositions, type LayoutPicture } from './index';
+import type { LayoutEdge, LayoutGraph, LayoutMetrics, LayoutNode, LayoutResult, LayoutStyle, Medium } from './types';
 
 // ─── Looking at the result ───────────────────────────────────────────────────
 //
@@ -16,13 +16,19 @@ import type { LayoutEdge, LayoutGraph, LayoutNode, LayoutResult, LayoutStyle, Me
 //   LAYOUT_PREVIEW=/some/file.html npx vitest run src/features/builder/lib/layout
 // to get every canvas of this file drawn in both styles.
 
-const drawn: Array<{ label: string; style: LayoutStyle; picture: LayoutPicture; names: Map<string, string> }> = [];
+const drawn: Array<{
+  label: string;
+  style: LayoutStyle;
+  picture: LayoutPicture;
+  metrics: LayoutMetrics;
+  names: Map<string, string>;
+}> = [];
 
 afterAll(() => {
   if (!env.LAYOUT_PREVIEW) return;
   const escape = (text: string) => text.replace(/[&<>"]/g, char => `&#${char.charCodeAt(0)};`);
-  const sections = drawn.map(({ label, style, picture, names }) => {
-    const { bounds, metrics } = picture;
+  const sections = drawn.map(({ label, style, picture, metrics, names }) => {
+    const { bounds } = picture;
     const pad = 40;
     const box = `${bounds.x - pad} ${bounds.y - pad} ${bounds.width + 2 * pad} ${bounds.height + 2 * pad}`;
     const cards = picture.cards
@@ -172,6 +178,7 @@ function expectTidy(graph: LayoutGraph, label: string): Record<LayoutStyle, Layo
         label,
         style,
         picture: pictureOf(withPositions(graph, result.positions)),
+        metrics: result.metrics,
         names: new Map(graph.nodes.map(node => [node.id, node.name])),
       });
     }
@@ -711,7 +718,7 @@ describe('planner output', () => {
     for (const plan of plans) {
       const graph = planned(plan);
       // As handed out, before anything ran on it here.
-      const { metrics } = pictureOf(graph);
+      const metrics = metricsOf(graph);
       expect(metrics, plan.name).toMatchObject({ overlaps: 0, treeCrossings: 0, treeCableHits: 0 });
       const top = graph.nodes.filter(node => !node.parentId);
       expect(Math.min(...top.map(node => node.x)), plan.name).toBe(80);

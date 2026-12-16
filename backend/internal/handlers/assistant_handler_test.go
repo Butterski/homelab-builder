@@ -61,15 +61,16 @@ func newAssistantAPI(t *testing.T) *assistantAPI {
 	ip := services.NewIPService(tx)
 	proposals := services.NewProposalService(tx, builds, ip)
 	settings := services.NewAssistantSettingsService(tx, keyring, true, false)
+	buildSettings := services.NewAssistantBuildSettingsService(tx)
 	registry := assistant.NewRegistry(assistant.Deps{
 		DB: tx, Builds: builds, IP: ip, Proposals: proposals,
 		Hardware: services.NewHardwareService(tx), Services: services.NewServiceService(tx),
 		Recommendations: services.NewRecommendationService(tx), Config: services.NewConfigService(tx),
-		Gaming: services.NewGamingService(builds),
+		Gaming: services.NewGamingService(builds), Settings: settings, BuildSettings: buildSettings,
 	})
 	api := &assistantAPI{tx: tx, provider: &replyProvider{}, tokens: services.NewAPITokenService(tx)}
 	agent := assistant.NewAgent(assistant.AgentDeps{
-		Registry: registry, Settings: settings, Threads: services.NewAssistantThreadService(tx),
+		Registry: registry, Settings: settings, BuildSettings: buildSettings, Threads: services.NewAssistantThreadService(tx),
 		Proposals: proposals, Builds: builds,
 		NewProvider: func(llm.Config) (llm.Provider, error) { return api.provider, nil },
 	})
@@ -81,8 +82,8 @@ func newAssistantAPI(t *testing.T) *assistantAPI {
 	}
 	api.buildID = build.ID
 
-	handler := NewAssistantHandler(settings, agent)
-	tokenHandler := NewAPITokenHandler(api.tokens)
+	handler := NewAssistantHandler(tx, settings, buildSettings, agent)
+	tokenHandler := NewAPITokenHandler(api.tokens, registry.Names(assistant.ContextMCP))
 	api.router = gin.New()
 	session := api.router.Group("/api", func(c *gin.Context) {
 		// The caller is taken from a header so tests can act as different users.
@@ -100,6 +101,8 @@ func newAssistantAPI(t *testing.T) *assistantAPI {
 	session.GET("/assistant/threads/:buildId", handler.GetThread)
 	session.DELETE("/assistant/threads/:buildId", handler.ClearThread)
 	session.POST("/assistant/chat", handler.Chat)
+	session.POST("/assistant/steer", handler.Steer)
+	session.GET("/assistant/skills", handler.Skills)
 
 	// The real session middleware in front of the token routes.
 	real := api.router.Group("/real", middleware.AuthMiddleware(services.NewAuthService(tx), false))
@@ -330,7 +333,7 @@ func TestAssistantAPI_RefusalsArePlainJSONBeforeAnyStream(t *testing.T) {
 
 func TestAPITokenRoutes_RejectAccessTokens(t *testing.T) {
 	api := newAssistantAPI(t)
-	plaintext, _, err := api.tokens.Create(api.userID, services.CreateTokenInput{Name: "MCP", Scope: services.TokenScopePropose})
+	plaintext, _, err := api.tokens.Create(api.userID, services.CreateTokenInput{Name: "MCP", Scope: services.TokenScopePropose}, nil)
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
@@ -344,5 +347,28 @@ func TestAPITokenRoutes_RejectAccessTokens(t *testing.T) {
 	}
 	if tokens, _ := api.tokens.List(api.userID); len(tokens) != 1 {
 		t.Fatalf("an access token created another token: %d tokens", len(tokens))
+	}
+}
+
+func TestAssistantAPI_SteerNeedsARunningTurn(t *testing.T) {
+	api := newAssistantAPI(t)
+	response := api.do(http.MethodPost, "/api/assistant/steer", `{"build_id":"`+api.buildID.String()+`","message":"also add a UPS"}`)
+	if response.Code != http.StatusConflict || decode(t, response)["code"] != "not_running" {
+		t.Fatalf("steer with nothing running: %d %s", response.Code, response.Body.String())
+	}
+	if response := api.do(http.MethodPost, "/api/assistant/steer", `{"build_id":"nope","message":"x"}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid build id: %d", response.Code)
+	}
+}
+
+func TestAssistantAPI_ListsTheSkills(t *testing.T) {
+	api := newAssistantAPI(t)
+	response := api.do(http.MethodGet, "/api/assistant/skills", "")
+	var skills []map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &skills); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("skills: %d %s", response.Code, response.Body.String())
+	}
+	if len(skills) != 8 || skills[0]["name"] == "" || skills[0]["title"] == "" || skills[0]["description"] == "" {
+		t.Fatalf("skills: %v", skills)
 	}
 }

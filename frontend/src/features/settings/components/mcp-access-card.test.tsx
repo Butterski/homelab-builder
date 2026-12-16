@@ -40,9 +40,15 @@ const existingToken = {
   created_at: new Date(Date.now() - 86_400_000).toISOString(),
 };
 
+const tokenList = () => apiMock.get.mock.calls.filter(([path]) => path === '/api/tokens');
+
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMock.get.mockResolvedValue({ tokens: [existingToken], limit: 20 });
+  apiMock.get.mockImplementation(async (path: string) =>
+    path === '/api/tokens/tools'
+      ? { tools: ['get_build', 'list_builds', 'propose_changes'] }
+      : { tokens: [existingToken, { ...existingToken, id: 'token-3', name: 'Narrow', build_id: undefined, tools: ['get_build'] }], limit: 20 },
+  );
   apiMock.del.mockResolvedValue({});
   apiMock.post.mockResolvedValue({
     token: TOKEN,
@@ -59,6 +65,9 @@ describe('McpAccessCard', () => {
     expect(within(row).getByText('Home Lab')).toBeInTheDocument();
     expect(within(row).getByText('hlb_Ab12…')).toBeInTheDocument();
     expect(within(row).getByText(/Last used never/)).toBeInTheDocument();
+    // A token limited to some tools says how many.
+    expect(within(screen.getByText('Narrow').closest('li')!).getByText('1 tool')).toBeInTheDocument();
+    expect(within(row).queryByText(/tools?$/)).not.toBeInTheDocument();
 
     // The endpoint is shown, and setup snippets only carry a placeholder.
     expect(screen.getAllByText(/\/mcp$/).length).toBeGreaterThan(0);
@@ -94,7 +103,30 @@ describe('McpAccessCard', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(document.body.textContent).not.toContain(TOKEN);
-    expect(apiMock.get).toHaveBeenCalledTimes(2);
+    expect(tokenList()).toHaveLength(2);
+  });
+
+  it('limits a new token to the tools that are ticked', async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await screen.findByText('Cursor at home');
+
+    await user.click(screen.getByRole('button', { name: /create token/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'Reader');
+    await user.click(within(dialog).getByRole('radio', { name: 'Only these' }));
+    const submit = within(dialog).getByRole('button', { name: /create token/i });
+    // Nothing ticked would be a token that can do nothing.
+    expect(submit).toBeDisabled();
+
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'get_build' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'list_builds' }));
+    await user.click(submit);
+
+    expect(apiMock.post).toHaveBeenCalledWith(
+      '/api/tokens',
+      expect.objectContaining({ name: 'Reader', tools: ['get_build', 'list_builds'] }),
+    );
   });
 
   it('revokes a token only after confirmation', async () => {

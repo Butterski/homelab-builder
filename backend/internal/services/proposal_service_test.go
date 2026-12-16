@@ -383,7 +383,7 @@ func TestProposal_ForeignBuildLooksMissing(t *testing.T) {
 	if _, err := f.proposals.GetForUser(proposal.ID, stranger); !errors.Is(err, ErrProposalNotFound) {
 		t.Fatalf("GetForUser: %v", err)
 	}
-	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, stranger); !errors.Is(err, ErrProposalNotFound) {
+	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, stranger, ApplyProposalOptions{}); !errors.Is(err, ErrProposalNotFound) {
 		t.Fatalf("Apply: %v", err)
 	}
 	if _, err := f.proposals.Reject(f.build.ID, proposal.ID, stranger, ""); !errors.Is(err, ErrProposalNotFound) {
@@ -432,7 +432,7 @@ func TestProposal_ApplyReplaysOnLatestRevision(t *testing.T) {
 		t.Fatalf("user edit: %v", err)
 	}
 
-	build, validation, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID)
+	build, validation, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -457,7 +457,7 @@ func TestProposal_ApplyReplaysOnLatestRevision(t *testing.T) {
 		t.Fatalf("proposal not marked applied: %+v", applied)
 	}
 
-	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID); !errors.Is(err, ErrProposalNotPending) {
+	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{}); !errors.Is(err, ErrProposalNotPending) {
 		t.Fatalf("second apply: %v", err)
 	}
 	if _, err := f.proposals.Reject(f.build.ID, proposal.ID, f.userID, "too late"); !errors.Is(err, ErrProposalNotPending) {
@@ -481,7 +481,7 @@ func TestProposal_ApplyConflictLeavesBuildUntouched(t *testing.T) {
 		t.Fatalf("user edit: %v", err)
 	}
 
-	_, _, err = f.proposals.Apply(f.build.ID, proposal.ID, f.userID)
+	_, _, err = f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{})
 	if !errors.Is(err, ErrProposalConflict) || !strings.Contains(err.Error(), "operations[1]") {
 		t.Fatalf("expected a conflict that names the failing operation, got %v", err)
 	}
@@ -547,7 +547,7 @@ func TestProposal_RefreshRebasesThePreviewOnLaterEdits(t *testing.T) {
 	if err != nil || conflicted.Status != ProposalConflict || conflicted.StatusReason == "" {
 		t.Fatalf("expected a recorded conflict, got %+v, %v", conflicted, err)
 	}
-	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID); !errors.Is(err, ErrProposalNotPending) {
+	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{}); !errors.Is(err, ErrProposalNotPending) {
 		t.Fatalf("a conflicted proposal cannot be applied: %v", err)
 	}
 }
@@ -565,7 +565,7 @@ func TestProposal_RejectStoresReason(t *testing.T) {
 	if current := f.reload(t); current.Revision != f.build.Revision {
 		t.Fatal("rejecting must not change the build")
 	}
-	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID); !errors.Is(err, ErrProposalNotPending) {
+	if _, _, err := f.proposals.Apply(f.build.ID, proposal.ID, f.userID, ApplyProposalOptions{}); !errors.Is(err, ErrProposalNotPending) {
 		t.Fatalf("apply after reject: %v", err)
 	}
 }

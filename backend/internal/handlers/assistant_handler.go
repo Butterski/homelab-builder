@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/Butterski/homelab-builder/backend/internal/services"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const (
@@ -23,12 +25,14 @@ const (
 // AssistantHandler serves the in-app assistant: its per-user settings and the
 // chat stream. All routes use the browser session.
 type AssistantHandler struct {
-	settings *services.AssistantSettingsService
-	agent    *assistant.Agent
+	db            *gorm.DB
+	settings      *services.AssistantSettingsService
+	buildSettings *services.AssistantBuildSettingsService
+	agent         *assistant.Agent
 }
 
-func NewAssistantHandler(settings *services.AssistantSettingsService, agent *assistant.Agent) *AssistantHandler {
-	return &AssistantHandler{settings: settings, agent: agent}
+func NewAssistantHandler(db *gorm.DB, settings *services.AssistantSettingsService, buildSettings *services.AssistantBuildSettingsService, agent *assistant.Agent) *AssistantHandler {
+	return &AssistantHandler{db: db, settings: settings, buildSettings: buildSettings, agent: agent}
 }
 
 func respondAssistantError(c *gin.Context, err error) {
@@ -45,6 +49,8 @@ func respondAssistantError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"code": "busy", "error": "The assistant is still working on your previous message."})
 	case errors.Is(err, assistant.ErrThreadFull):
 		c.JSON(http.StatusConflict, gin.H{"code": "thread_full", "error": "This conversation is too long. Clear the chat to start a new one."})
+	case errors.Is(err, assistant.ErrNotRunning):
+		c.JSON(http.StatusConflict, gin.H{"code": "not_running", "error": "The assistant is not working on this build right now."})
 	case errors.Is(err, services.ErrBuildNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Build not found"})
 	default:
@@ -130,6 +136,105 @@ func (h *AssistantHandler) TestSettings(c *gin.Context) {
 	}
 }
 
+// Steer hands a message to the turn that is running on a build. The model
+// reads it before its next step.
+func (h *AssistantHandler) Steer(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		BuildID string `json:"build_id"`
+		Message string `json:"message"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	buildID, err := uuid.Parse(req.BuildID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid build ID"})
+		return
+	}
+	if err := h.agent.Steer(userID, buildID, req.Message); err != nil {
+		respondAssistantError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{})
+}
+
+// Skills lists the built-in skills a message can be sent with.
+func (h *AssistantHandler) Skills(c *gin.Context) {
+	if _, ok := currentUser(c); !ok {
+		return
+	}
+	type skillView struct {
+		Name        string `json:"name"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	skills := assistant.Skills()
+	views := make([]skillView, 0, len(skills))
+	for _, skill := range skills {
+		views = append(views, skillView{Name: skill.Name, Title: skill.Title, Description: skill.Description})
+	}
+	c.JSON(http.StatusOK, views)
+}
+
+func (h *AssistantHandler) GetBuildSettings(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	buildID, ok := uuidParam(c, "buildId")
+	if !ok {
+		return
+	}
+	settings, err := h.buildSettings.Get(userID, buildID)
+	if err != nil {
+		respondAssistantError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
+func (h *AssistantHandler) UpdateBuildSettings(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	buildID, ok := uuidParam(c, "buildId")
+	if !ok {
+		return
+	}
+	var req services.UpdateBuildAssistantInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid settings"})
+		return
+	}
+	settings, err := h.buildSettings.Update(userID, buildID, req)
+	if err != nil {
+		respondAssistantError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
+// Activity lists what LLMs did on the user's account, newest first.
+func (h *AssistantHandler) Activity(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	entries, err := services.ListAIActivity(h.db, userID, limit)
+	if err != nil {
+		respondAssistantError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"entries": entries})
+}
+
 func (h *AssistantHandler) GetThread(c *gin.Context) {
 	userID, ok := currentUser(c)
 	if !ok {
@@ -177,6 +282,8 @@ func (h *AssistantHandler) Chat(c *gin.Context) {
 		// Selection is what the user has selected on the canvas. It is checked
 		// against the build; the model is told about it from the build's data.
 		Selection []string `json:"selection"`
+		// Skill names a built-in skill whose guide goes with the message.
+		Skill string `json:"skill"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
@@ -190,7 +297,7 @@ func (h *AssistantHandler) Chat(c *gin.Context) {
 	if len(req.Selection) > maxChatSelection {
 		req.Selection = req.Selection[:maxChatSelection]
 	}
-	turn, err := h.agent.Prepare(userID, buildID, req.Message, req.Selection)
+	turn, err := h.agent.Prepare(userID, buildID, assistant.ChatRequest{Text: req.Message, Selection: req.Selection, Skill: req.Skill})
 	if err != nil {
 		respondAssistantError(c, err)
 		return

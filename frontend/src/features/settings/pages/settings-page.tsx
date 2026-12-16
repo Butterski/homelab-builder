@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Page, PageHeader } from '@/components/layout/page';
 import { ThemeSettingsCard } from '@/features/auth/components/theme-settings-card';
+import { AiActivityCard } from '../components/ai-activity-card';
 import { AssistantSettingsCard } from '../components/assistant-settings-card';
 import { McpAccessCard } from '../components/mcp-access-card';
 
@@ -27,6 +28,7 @@ export default function SettingsPage() {
         </section>
         <AssistantSettingsCard />
         <McpAccessCard />
+        <AiActivityCard />
       </div>
     </Page>
   );
