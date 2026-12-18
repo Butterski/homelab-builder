@@ -42,6 +42,18 @@ func newOpenAICompatible(cfg Config, preset Preset) *openAIProvider {
 	if cfg.APIKey != "" {
 		opts = append(opts, option.WithAPIKey(cfg.APIKey))
 	}
+	if preset.ID == ProviderOpenCodeGo {
+		// OpenCode Go asks third-party clients to send their own user agent
+		// and one stable session id per conversation.
+		userAgent := strings.TrimSpace(cfg.UserAgent)
+		if userAgent == "" {
+			userAgent = "hlbuilder"
+		}
+		opts = append(opts, option.WithHeader("User-Agent", userAgent))
+		if session := strings.TrimSpace(cfg.SessionID); session != "" {
+			opts = append(opts, option.WithHeader("x-opencode-session", session))
+		}
+	}
 	return &openAIProvider{
 		chat:   openai.NewChatCompletionService(opts...),
 		models: openai.NewModelService(opts...),
