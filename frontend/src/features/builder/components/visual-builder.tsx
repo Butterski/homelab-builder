@@ -14,11 +14,12 @@ import {
 import { toast } from 'sonner';
 import '@xyflow/react/dist/style.css';
 import { Joyride, type EventData, STATUS, type Step } from 'react-joyride';
-import { BuildConflictError, useBuilderStore } from '../store/builder-store';
+import { useBuilderStore } from '../store/builder-store';
 import { useShallow } from 'zustand/react/shallow';
 import { startAutosave } from '../store/autosave';
 import { ApiError } from '../../../lib/api';
-import { SaveStateChip } from './save-state-chip';
+import { saveErrorMessage } from '../lib/save-state';
+import { ProjectMenu } from './project-menu';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { HardwareToolbox } from './hardware-toolbox';
 import { HardwareNode as HardwareNodeComponent } from './hardware-node';
@@ -32,24 +33,7 @@ import {
 import { NodePropertiesPanel } from './node-properties-panel';
 import { LiveResourceDashboard } from './live-resource-dashboard';
 import { Button } from '../../../components/ui/button';
-import {
-  Wand2,
-  Menu,
-  Save,
-  Folder,
-  Download,
-  LogOut,
-  Route,
-  Image as ImageIcon,
-  Map as MapIcon,
-  ClipboardCheck,
-  Gamepad2,
-  LayoutGrid,
-  Sparkles,
-  Network,
-  History,
-  ShieldCheck,
-} from 'lucide-react';
+import { ChevronDown, Eye, Network, ShieldCheck } from 'lucide-react';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
 import {
@@ -68,7 +52,6 @@ import {
   powerInputCount,
   powerOutputCount,
 } from '../lib/power-ports';
-import { polishCanvas } from '../lib/polish';
 import { isNatDownstreamEdge } from '../lib/network-zone';
 import { withFreshChildIds } from '../lib/hardware-instance';
 import { installComponent, placeDevice } from '../../inventory/lib/place';
@@ -102,6 +85,7 @@ import { ProposalReviewPanel } from './proposal-review-panel';
 import { SidePanelShell } from './side-panel-shell';
 import { useProposals } from '../hooks/use-proposals';
 import { AssistantActivityPill } from '../../assistant/components/activity-pill';
+import { AssistantLauncher } from '../../assistant/components/assistant-launcher';
 import { AssistantPanel } from '../../assistant/components/assistant-panel';
 import { useAssistantStore, type ChatProposal } from '../../assistant/store/assistant-store';
 import type { DraftEvent } from '../../assistant/api/chat';
@@ -114,7 +98,6 @@ import { HistoryDialog } from '../../versions/components/history-dialog';
 import { VersionCompareBar } from '../../versions/components/version-compare-bar';
 import { VersionComparePanel } from '../../versions/components/version-compare-panel';
 import { useBatchedNodeInternals } from '../lib/node-internals';
-import { useHistoryPanel } from '../../versions/store/history-panel';
 import { TrafficPanel } from '../../traffic/components/traffic-panel';
 import { useTrafficPanel } from '../../traffic/store/traffic-panel';
 
@@ -192,7 +175,7 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
   // The zones are worked out again whenever a card moves; most come out the same.
 }, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
 
-/** The zone overlays the Visual Settings menu switches on and off. */
+/** The zone overlays the View menu switches on and off. */
 const ZONE_TOGGLES = [
   ['showNetworkZones', 'Show zone overlays'],
   ['showNatZones', 'NAT / Firewall zones'],
@@ -369,9 +352,10 @@ const Flow = React.memo(function Flow() {
   const navigate = useNavigate();
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const canvasMoving = useCanvasMoving(reactFlowWrapper);
-  const { logout, updatePreferences } = useAuth();
+  const { updatePreferences } = useAuth();
+  const projectName = useBuilderStore(state => state.projectName);
 
-  const downloadImage = (format: 'png' | 'svg') => {
+  const downloadImage = useCallback((format: 'png' | 'svg') => {
     if (!reactFlowWrapper.current) return;
     const elem = reactFlowWrapper.current;
 
@@ -407,13 +391,15 @@ const Flow = React.memo(function Flow() {
         console.error('Failed to export image', err);
         toast.error('Failed to export image.');
       });
-  };
+  }, [projectName]);
 
   const [runTour, setRunTour] = useState(false);
   const [readinessOpen, setReadinessOpen] = useState(false);
   const [gamePlanOpen, setGamePlanOpen] = useState(false);
+  const startTour = useCallback(() => setRunTour(true), []);
+  const openReadiness = useCallback(() => setReadinessOpen(true), []);
+  const openGamePlan = useCallback(() => setGamePlanOpen(true), []);
   const openAddressPlan = useAddressPlanPanel(state => state.setOpen);
-  const openHistory = useHistoryPanel(state => state.setOpen);
   const openTraffic = useTrafficPanel(state => state.setOpen);
 
   // Defensive cleanup: strip any scroll locks left behind by Radix dialogs or Joyride
@@ -452,7 +438,6 @@ const Flow = React.memo(function Flow() {
     reassignAllIPs,
     openBuild,
     hardwareNodes,
-    projectName,
     edgePreferences,
     setEdgePreferences,
     validationIssues,
@@ -477,7 +462,6 @@ const Flow = React.memo(function Flow() {
       reassignAllIPs: state.reassignAllIPs,
       openBuild: state.openBuild,
       hardwareNodes: state.hardwareNodes,
-      projectName: state.projectName,
       edgePreferences: state.edgePreferences,
       setEdgePreferences: state.setEdgePreferences,
       validationIssues: state.validationIssues,
@@ -874,10 +858,6 @@ const Flow = React.memo(function Flow() {
 
   const clipboardNodeIdRef = useRef<string | null>(null);
 
-  // The save state lives in the store, so the sidebar shows the same thing.
-  const saveState = useBuilderStore(state => state.saveState);
-  const saveError = useBuilderStore(state => state.saveError);
-  const serverReachable = useBuilderStore(state => state.serverReachable);
   // Nothing of another build is shown while this one is still on its way.
   const buildReady = useBuilderStore(
     state => state.currentBuildId === id && state.buildStatus === 'ready',
@@ -915,28 +895,28 @@ const Flow = React.memo(function Flow() {
   const upgradeHintTexts = useMemo(() => upgradeHints.map(upgradeHintText), [upgradeHints]);
   const openConfigGenerator = useCallback(() => navigate('/generate'), [navigate]);
 
-  const saveErrorText = (err: unknown, fallback: string) =>
-    err instanceof BuildConflictError || (err instanceof ApiError && err.status === 422)
-      ? err.message
-      : fallback;
-
   // Manual save wrapper (immediate)
   const handleManualSave = useCallback(() => {
     toast.promise(saveNow(), {
       loading: 'Saving…',
       success: 'Project saved',
-      error: (err: unknown) => saveErrorText(err, 'Failed to save'),
+      error: (err: unknown) => saveErrorMessage(err, 'Failed to save'),
     });
   }, [saveNow]);
 
-  const handleReassignIPs = useCallback(() => {
-    toast.promise(saveNow(), {
-      loading: 'Reassigning IPs…',
-      success: 'IP addresses reassigned',
-      error: (err: unknown) =>
-        err instanceof Error && err.message ? err.message : 'Failed to reassign IPs',
-    });
-  }, [saveNow]);
+  // Ctrl+J opens and closes the assistant, wherever the focus is.
+  useEffect(() => {
+    if (!assistantEnabled || !id) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 'j' || useBuilderStore.getState().virtualHostId) return;
+      event.preventDefault();
+      const assistant = useAssistantStore.getState();
+      assistant.setOpen(!assistant.open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [assistantEnabled, id]);
 
   // One place moves the camera: an applied proposal, a Polish, "show on canvas".
   const canvasFocus = useBuilderStore(state => state.canvasFocus);
@@ -1480,7 +1460,6 @@ const Flow = React.memo(function Flow() {
           edges={edges}
           validationIssues={validationIssues}
           onGenerateConfig={openConfigGenerator}
-          onReassignIPs={handleReassignIPs}
           hints={upgradeHintTexts}
         />
         <GamingPlanDialog
@@ -1571,95 +1550,14 @@ const Flow = React.memo(function Flow() {
                 .filter(Boolean)
                 .join(' ')}
             >
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="builder-control-button size-10 shrink-0"
-                    aria-label="Open Project Menu"
-                  >
-                    <Menu className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-56">
-                  <DropdownMenuLabel>Project Menu</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={handleManualSave}>
-                    <Save className="mr-2 size-4" /> Save Project{' '}
-                    <span className="ml-auto text-xs text-muted-foreground opacity-60">Ctrl+S</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate('/')}>
-                    <Folder className="mr-2 size-4" /> My Projects
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate('/generate')}>
-                    <Download className="mr-2 size-4" /> Generate Config
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setReadinessOpen(true)}>
-                    <ClipboardCheck className="mr-2 size-4" /> Readiness Report
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setGamePlanOpen(true)}>
-                    <Gamepad2 className="mr-2 size-4" /> Game Plan
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => polishCanvas()}>
-                    <LayoutGrid className="mr-2 size-4" /> Polish Layout
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => downloadImage('png')}>
-                    <ImageIcon className="mr-2 size-4" /> Export Diagram (PNG)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => downloadImage('svg')}>
-                    <ImageIcon className="mr-2 size-4" /> Export Diagram (SVG)
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate('/services')}>
-                    <Wand2 className="mr-2 size-4" /> Component Catalog
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setRunTour(true)}>
-                    <MapIcon className="mr-2 size-4" /> Start Guided Tour
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={logout} className="text-red-500 focus:text-red-500">
-                    <LogOut className="mr-2 size-4" /> Sign Out
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <div className="builder-project-title builder-glass-panel flex h-12 min-w-0 flex-col justify-center px-3 py-2">
-                <h2 className="text-sm font-semibold leading-none truncate max-w-52">
-                  {projectName || 'Untitled project'}
-                </h2>
-                <SaveStateChip
-                  className="mt-1"
-                  state={saveState}
-                  error={saveError}
-                  reachable={serverReachable}
-                  onRetry={handleManualSave}
-                />
-              </div>
-
-              <Button
-                variant="secondary"
-                onClick={handleReassignIPs}
-                title="Fix IP Conflicts"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <Wand2 className="size-4" />
-                <span className="builder-action-label ml-2">Reassign IPs</span>
-              </Button>
-
-              <Button
-                variant="outline"
-                onClick={() => setReadinessOpen(true)}
-                title="Open Readiness Report"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <ClipboardCheck className="size-4" />
-                <span className="builder-action-label ml-2">Readiness</span>
-              </Button>
+              <ProjectMenu
+                showGamePlan={showGamePlan}
+                onSave={handleManualSave}
+                onOpenReadiness={openReadiness}
+                onOpenGamePlan={openGamePlan}
+                onExport={downloadImage}
+                onStartTour={startTour}
+              />
 
               <Button
                 variant="outline"
@@ -1674,17 +1572,6 @@ const Flow = React.memo(function Flow() {
 
               <Button
                 variant="outline"
-                onClick={() => openHistory(true)}
-                title="Open the version history"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <History className="size-4" />
-                <span className="builder-action-label ml-2">History</span>
-              </Button>
-
-              <Button
-                variant="outline"
                 onClick={() => openTraffic(true)}
                 title="Open the traffic matrix"
                 size="sm"
@@ -1694,40 +1581,19 @@ const Flow = React.memo(function Flow() {
                 <span className="builder-action-label ml-2">Traffic</span>
               </Button>
 
-              {showGamePlan && (
-                <Button
-                  variant="outline"
-                  onClick={() => setGamePlanOpen(true)}
-                  title="Open the game plan and its report"
-                  size="sm"
-                  className="builder-control-button h-10 px-3"
-                >
-                  <Gamepad2 className="size-4" />
-                  <span className="builder-action-label ml-2">Game plan</span>
-                </Button>
-              )}
-
               <PolishMenu />
-
-              {assistantEnabled && (
-                <Button
-                  variant={assistantOpen ? 'secondary' : 'outline'}
-                  onClick={() => setAssistantOpen(!assistantOpen)}
-                  title={assistantOpen ? 'Close the assistant' : 'Open the assistant'}
-                  aria-pressed={assistantOpen}
-                  size="sm"
-                  className="builder-control-button h-10 px-3"
-                >
-                  <Sparkles className="size-4" />
-                  <span className="builder-action-label ml-2">Assistant</span>
-                </Button>
-              )}
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="builder-control-button h-10 px-3">
-                    <Route className="size-4 shrink-0" />
-                    <span className="builder-action-label ml-2">Visual Settings</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    title="How the canvas is drawn"
+                    className="builder-control-button h-10 px-3"
+                  >
+                    <Eye className="size-4 shrink-0" />
+                    <span className="builder-action-label ml-2">View</span>
+                    <ChevronDown className="ml-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64">
@@ -1847,6 +1713,7 @@ const Flow = React.memo(function Flow() {
             {!reviewingProposal && <LiveResourceDashboard />}
           </ReactFlow>
           {id && assistantEnabled && <AssistantActivityPill buildId={id} />}
+          {id && assistantEnabled && !assistantOpen && !reviewingProposal && <AssistantLauncher />}
           {proposals.pending && (
             <ProposalBanner
               proposal={proposals.pending}

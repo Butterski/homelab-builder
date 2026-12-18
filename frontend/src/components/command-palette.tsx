@@ -15,6 +15,7 @@ import {
   Network,
   Package,
   Route,
+  Save,
   Search,
   Settings,
   ShieldCheck,
@@ -28,11 +29,12 @@ import {
   DialogDescription,
   DialogTitle,
 } from './ui/dialog';
-import { cn, errorMessage } from '../lib/utils';
+import { cn } from '../lib/utils';
 import { useAuth } from '../features/auth/hooks/use-auth';
 import { useBuilderStore } from '../features/builder/store/builder-store';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
+import { saveErrorMessage } from '../features/builder/lib/save-state';
 import { useAddressPlanPanel } from '../features/address-plan/store/address-plan-panel';
 import { useHistoryPanel } from '../features/versions/store/history-panel';
 import { useTrafficPanel } from '../features/traffic/store/traffic-panel';
@@ -220,24 +222,24 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
     items.push(
       {
-        id: 'network-calculate',
+        id: 'save-project',
         group: 'builder',
-        label: 'Recalculate network IPs',
+        label: 'Save project',
         hint: canvasLoaded
-          ? 'Save, calculate, reload'
+          ? 'Save now; every save recalculates the addresses'
           : currentBuildId
             ? 'Open the project first'
             : 'Requires an active project',
-        icon: Network,
-        keywords: ['ip', 'assign', 'calculate', 'router'],
+        icon: Save,
+        keywords: ['save', 'ip', 'assign', 'reassign', 'recalculate', 'addresses'],
         disabled: !canvasLoaded,
         run: async () => {
           if (!canvasLoaded) return;
           onOpenChange(false);
           await toast.promise(reassignAllIPs(), {
-            loading: 'Recalculating network IPs...',
-            success: 'Network IPs recalculated',
-            error: (err: unknown) => errorMessage(err, 'Failed to recalculate network IPs'),
+            loading: 'Saving…',
+            success: 'Project saved',
+            error: (err: unknown) => saveErrorMessage(err, 'Failed to save'),
           });
         },
       },

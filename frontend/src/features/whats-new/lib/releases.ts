@@ -42,7 +42,7 @@ export const RELEASES: Release[] = [
       {
         id: 'versions',
         title: 'Version history',
-        body: 'A version of the project is kept every 15 minutes while you work, before a proposal is applied and before a restore, and you can save named versions of your own. Compare any two on the canvas, and restore one with History in the canvas header; Ctrl+Z takes a restore back.',
+        body: 'A version of the project is kept every 15 minutes while you work, before a proposal is applied and before a restore, and you can save named versions of your own. Compare any two on the canvas, and restore one with History in the project menu (click the project\'s name above the canvas); Ctrl+Z takes a restore back.',
         show: { kind: 'canvas', types: [] },
       },
       {

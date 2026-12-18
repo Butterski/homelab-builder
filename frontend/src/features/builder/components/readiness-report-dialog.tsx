@@ -10,7 +10,6 @@ import {
   Network,
   Route,
   Server,
-  Wand2,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -39,7 +38,6 @@ type ReadinessReportDialogProps = {
   edges: Edge[];
   validationIssues: HardwareNodeValidationIssue[];
   onGenerateConfig: () => void;
-  onReassignIPs: () => void | Promise<void>;
   /** What the owner's own spare hardware would fix, each in a sentence. */
   hints?: string[];
 };
@@ -464,7 +462,6 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
   edges,
   validationIssues,
   onGenerateConfig,
-  onReassignIPs,
   hints = [],
 }: ReadinessReportDialogProps) {
   const report = useMemo(
@@ -608,10 +605,6 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
         </div>
 
         <DialogFooter className="border-t bg-muted/20 px-6 py-4">
-          <Button variant="outline" onClick={() => void onReassignIPs()}>
-            <Wand2 className="size-4" />
-            Reassign IPs
-          </Button>
           <Button onClick={onGenerateConfig}>
             <Download className="size-4" />
             Generate Config

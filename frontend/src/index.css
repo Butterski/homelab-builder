@@ -459,6 +459,10 @@
   max-width: calc(100vw - 15rem);
 }
 
+.builder-project-name {
+  max-width: 13rem;
+}
+
 .builder-resource-dashboard {
   max-width: calc(100vw - 2rem);
 }
@@ -478,8 +482,9 @@
 }
 
 @media (max-width: 680px) {
-  .builder-project-title {
-    display: none;
+  /* The project menu stays: it is the only way to history, readiness and export. */
+  .builder-project-name {
+    max-width: 7rem;
   }
 
   .builder-resource-label {
@@ -498,7 +503,7 @@
   max-width: calc(100cqw - 1.5rem);
 }
 
-@container builder-canvas (max-width: 1000px) {
+@container builder-canvas (max-width: 900px) {
   .builder-action-label {
     display: none;
   }

@@ -20,9 +20,9 @@ that cannot be forwarded, not enough addresses or switch ports, a breaker that t
   or *Game server*, answer a few questions and you get a wired, addressed build to refine.
   `/planner?kind=lan_party` and `/planner?kind=game_server` go straight to that plan.
 - **New project** on the Projects page: the dialog asks what the project is for.
-- **An existing homelab**: open *Game Plan* from the project menu and change the kind under
-  *Plan details*. Game servers you place in a homelab are checked in the report even if you leave
-  the kind alone, and the *Game plan* button appears in the toolbar once there is one.
+- **An existing homelab**: click the project's name above the canvas, open *Game plan* and change
+  the kind under *Plan details*. Game servers you place in a homelab are checked in the report even
+  if you leave the kind alone; *Game plan* appears in that menu once there is one.
 
 ## Plan a LAN party
 
@@ -79,8 +79,9 @@ from a workstation, not a benchmark. Mods and large worlds need more.
 
 ## The Game plan report
 
-*Game plan* in the builder toolbar opens the report for the saved build. It is recalculated after
-every save. Each finding says what is wrong and what to do; *Show on canvas* selects the device.
+*Game plan* in the project menu (the project's name above the canvas) opens the report for the
+saved build. It is recalculated after every save. Each finding says what is wrong and what to do;
+*Show on canvas* selects the device.
 
 For game servers it checks:
 
