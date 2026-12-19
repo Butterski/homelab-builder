@@ -1,0 +1,24 @@
+apiVersion: v2
+name: homelab-builder
+description: HLBuilder - plan, size and address your homelab (web app, API, IPAM service and PostgreSQL)
+type: application
+version: 0.1.0
+# The images default to the tag `sha-<appVersion>`, which the publish workflow gives
+# to the images built from that commit. When CI publishes the chart it sets
+# appVersion to the commit being released; the value here is what an install from
+# a checkout and the pull request tests use.
+appVersion: "5048037"
+kubeVersion: ">=1.23.0-0"
+home: "https://github.com/Butterski/homelab-builder"
+sources:
+  - "https://github.com/Butterski/homelab-builder"
+icon: https://raw.githubusercontent.com/Butterski/homelab-builder/master/frontend/public/logo.svg
+keywords:
+  - homelab
+  - network
+  - planner
+maintainers:
+  - name: Butterski
+    url: https://github.com/Butterski
+  - name: james-otten
+    url: https://github.com/james-otten

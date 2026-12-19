@@ -1,0 +1,63 @@
+{{- $v := .Values.ipam }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "ipam") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "ipam") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "ipam") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "ipam") | nindent 8 }}
+        {{- with $v.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "homelab-builder.podSpec" (dict "root" . "v" $v) | nindent 6 }}
+      containers:
+        - name: ipam
+          image: {{ include "homelab-builder.image" (dict "root" . "image" $v.image) | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- with $v.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8081"
+            {{- with .Values.timezone }}
+            - name: TZ
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $v.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

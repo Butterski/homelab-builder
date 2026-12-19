@@ -1,0 +1,92 @@
+{{ template "chart.header" . }}
+
+{{ template "chart.badgesSection" . }}
+
+{{ template "chart.description" . }}
+
+{{ template "chart.homepageLine" . }}
+
+## Maintainers
+
+* [Butterski](https://github.com/Butterski)
+* [james-otten](https://github.com/james-otten)
+
+{{ template "chart.sourcesSection" . }}
+
+## Quick start
+
+The chart will not render without a database password and a JWT secret. Generate them yourself and keep them in a Secret, so they survive upgrades:
+
+```sh
+kubectl create secret generic hlb-secrets \
+  --from-literal=DB_PASSWORD="$(openssl rand -hex 16)" \
+  --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=SECRETS_KEY="$(openssl rand -base64 32)"
+
+helm install hlb oci://ghcr.io/butterski/charts/homelab-builder --set secret.existingSecret=hlb-secrets
+kubectl port-forward svc/hlb-homelab-builder-frontend 8080:80
+```
+
+Or put the values in `secret.data` (see below) if you manage the values file as a secret yourself. `DB_PASSWORD` is used by PostgreSQL on its first start only, so changing it later does not change the database's password.
+
+## What is deployed
+
+| Component | What | Port | State |
+| --------- | ---- | ---- | ----- |
+| `frontend` | nginx serving the web app, proxying `/api`, `/auth`, `/mcp` and `/health` to the backend | 8080 (Service: 80) | none |
+| `backend` | the Go API; creates its schema and seeds its catalogs at start | 8080 | none |
+| `ipam` | the stateless IP allocation service | 8081 | none |
+| `postgresql` | a single PostgreSQL 17 instance (StatefulSet), or your own with `postgresql.enabled=false` | 5432 | PVC |
+
+Only the frontend needs to be reachable from outside the cluster: expose it with `ingress` or `frontend.service`.
+
+## Login
+
+With `config.googleClientId` empty (the default) **login is disabled and everyone who can reach the app is a full admin** of one shared workspace. That is fine on a trusted network and wrong behind a public ingress. Set a Google OAuth client ID to turn login on; the frontend picks it up from the backend at runtime, so the stock images work.
+
+`config.ginMode` defaults to `release`, which makes `JWT_SECRET` mandatory. `SECRETS_KEY` encrypts the AI provider keys and Proxmox tokens users store; without it those two features stay off when login is enabled.
+
+## Using your own database
+
+```yaml
+postgresql:
+  enabled: false
+externalDatabase:
+  host: postgres.example.com
+  sslmode: require
+  existingSecret: my-db-credentials   # e.g. created by a PostgreSQL operator
+  existingSecretPasswordKey: password
+```
+
+The user needs to be able to create tables and the `pgcrypto` extension. The backend uses a plain `key=value` connection string, so keep the password to letters and digits.
+
+## Exposing it
+
+```yaml
+config:
+  googleClientId: 1234.apps.googleusercontent.com
+ingress:
+  enabled: true
+  className: nginx
+  hosts: [hlb.example.com]
+  tls:
+    - secretName: hlb-tls
+```
+
+`config.publicAppUrl` is derived from the ingress (https when `tls` is set); set it yourself when TLS ends in front of the cluster. The assistant streams its answers, so with ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and raise the proxy timeouts (see the example in `ingress.annotations`).
+
+## Security defaults
+
+Every container runs as a non-root user with all capabilities dropped, no privilege escalation, a read-only root filesystem and the `RuntimeDefault` seccomp profile. The pods get no Kubernetes API token. Set `networkPolicy.enabled` to restrict who can talk to the backend, IPAM and PostgreSQL.
+
+The stock nginx image runs as root on port 80 and its config proxies to a Service named `backend`. The chart does not ship its own copy of that config. An init container takes the image's `default.conf`, points it at this release's backend Service and moves it to port 8080. If a future image changes those lines, the init container fails with the original config in its log instead of starting a proxy that goes nowhere.
+
+## Versions and upgrades
+
+The chart is published to GitHub's container registry as an OCI artifact, so there is no `helm repo add`. Helm 3.8 or newer installs the newest chart version unless you pass `--version`.
+
+A published chart runs the images built from the commit it was released from (`appVersion`, image tag `sha-<commit>`). Set `backend.image.tag`, `ipam.image.tag` and `frontend.image.tag` to `latest` to follow `master` instead, and keep the three on the same version.
+
+The backend creates and migrates its schema every time it starts, with no locking, so start with one backend replica. PostgreSQL stays on major version 17; a new major version cannot start on an old data directory and needs a dump and restore.
+
+{{ template "chart.valuesSection" . }}

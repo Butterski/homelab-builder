@@ -1,0 +1,38 @@
+HLBuilder {{ .Chart.AppVersion }} has been installed as "{{ .Release.Name }}".
+
+{{- if .Values.ingress.enabled }}
+
+Open it at:
+{{- range .Values.ingress.hosts }}
+  {{ if $.Values.ingress.tls }}https{{ else }}http{{ end }}://{{ . }}
+{{- end }}
+{{- else if eq .Values.frontend.service.type "NodePort" }}
+
+Open it on any node:
+  export NODE_PORT=$(kubectl get -n {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "homelab-builder.componentName" (dict "root" . "component" "frontend") }})
+  export NODE_IP=$(kubectl get nodes -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo http://$NODE_IP:$NODE_PORT
+{{- else if eq .Values.frontend.service.type "LoadBalancer" }}
+
+Open it on the load balancer address (it can take a minute to appear):
+  kubectl get -n {{ .Release.Namespace }} svc {{ include "homelab-builder.componentName" (dict "root" . "component" "frontend") }} -w
+{{- else }}
+
+Reach it from your machine with:
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "homelab-builder.componentName" (dict "root" . "component" "frontend") }} 8080:{{ .Values.frontend.service.port }}
+  then open http://localhost:8080
+{{- end }}
+{{- if not .Values.config.googleClientId }}
+
+WARNING: config.googleClientId is empty, so login is disabled. Everyone who can
+reach the app is a full admin of a single shared workspace. Keep it on a trusted
+network, or set config.googleClientId.
+{{- end }}
+{{- if not .Values.secret.data.SECRETS_KEY }}
+{{- if and (not .Values.secret.existingSecret) .Values.config.googleClientId }}
+
+NOTE: secret.data.SECRETS_KEY is empty, so the AI assistant and the Proxmox
+integration stay disabled while login is enabled. Generate one with:
+  openssl rand -base64 32
+{{- end }}
+{{- end }}

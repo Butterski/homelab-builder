@@ -26,11 +26,12 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 5. [Frontend Architecture](#frontend-architecture)
 6. [Data Model](#data-model)
 7. [IP Assignment Algorithm](#ip-assignment-algorithm)
-8. [Testing Infrastructure](#testing-infrastructure)
-9. [Running Tests](#running-tests)
-10. [Common Issues & Pitfalls](#common-issues--pitfalls)
-11. [Fixed Bugs (Historical)](#fixed-bugs-historical)
-12. [Environment Variables](#environment-variables)
+8. [Helm Chart](#helm-chart)
+9. [Testing Infrastructure](#testing-infrastructure)
+10. [Running Tests](#running-tests)
+11. [Common Issues & Pitfalls](#common-issues--pitfalls)
+12. [Fixed Bugs (Historical)](#fixed-bugs-historical)
+13. [Environment Variables](#environment-variables)
 
 ---
 
@@ -64,6 +65,7 @@ homelab-builder/
 ├── docker-compose.test.yml     # test-specific compose overrides
 ├── Makefile                    # dev and test commands
 ├── AGENTS.md                   # this file
+├── charts/homelab-builder/     # Helm chart, published to ghcr.io as an OCI artifact (see Helm Chart)
 ├── backend/
 │   ├── cmd/
 │   │   ├── server/main.go      # HTTP server entrypoint
@@ -884,6 +886,23 @@ Change these together:
 - **Local domain** (`settings.local_domain`, default `home.arpa`) and **traffic rules** (`settings.traffic.rules`) are saved through the one save path and validated in `validateBuildSettings`. LLM operations never write settings; `get_build` shows both.
 - **Traffic policy**: networks are separated unless a rule allows ports between them, every network reaches the Internet unless blocked, nothing comes in from the Internet unless allowed. A zone is a network of the address plan; a container answers in its host's zone. Service ports come from the game registry and `serviceImages` only. `ValidateNetwork` adds the traffic errors and warnings only when `settings.traffic` exists. The client repeats the cell rules in `features/traffic/lib/cells.ts` and the port grammar in `lib/ports.ts` (`ParsePortToken`): change them together.
 - **Network files** need hlbIPAM: when the address plan cannot be calculated the bundle carries `network: []` and the export a manifest warning.
+
+## Helm Chart
+
+`charts/homelab-builder/` installs the frontend, backend, hlbIPAM and PostgreSQL on Kubernetes.
+
+- **Publishing**: the `publish-chart` job of `docker_publish.yml` pushes it to `oci://ghcr.io/<owner>/charts` after the images of a `master` push are built. Only a new `version` in `Chart.yaml` is released, so bump it with every chart change, and when a new app version should reach chart users. CI sets `appVersion` to the released commit, which picks the `sha-<commit>` images.
+- **Testing**: `chart_test.yml` runs `ct lint` and `ct install` (on kind) on pull requests, once per values file in `charts/homelab-builder/ci/`.
+- **Docs**: the chart README is generated; edit `values.yaml` or `README.md.gotmpl`, then `make helm-docs`.
+
+Change these together with the chart:
+
+| Change | In the chart |
+|---|---|
+| A new backend environment variable | `templates/backend-deployment.yaml` (or `homelab-builder.backendOptionalEnv`) and `values.yaml` |
+| `listen 80` or `http://backend:8080` in `frontend/nginx.conf` | the `nginx-config` init container in `templates/frontend-deployment.yaml` rewrites both |
+
+---
 
 ## Testing Infrastructure
 
