@@ -1,0 +1,5 @@
+# Throwaway credentials for `ct lint` and `ct install` only.
+secret:
+  data:
+    DB_PASSWORD: ci0nlyPassw0rd
+    JWT_SECRET: ci-only-jwt-secret-do-not-use-anywhere-else-0123456789abcdef

@@ -1,0 +1,89 @@
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "frontend") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- with .Values.networkPolicy.frontendIngressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "backend") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "frontend") | nindent 14 }}
+      ports:
+        - port: http
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "ipam") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "ipam") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "ipam") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 14 }}
+      ports:
+        - port: http
+          protocol: TCP
+{{- if .Values.postgresql.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "postgresql") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "postgresql") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # The backend, and its init container waiting for the database
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 14 }}
+      ports:
+        - port: postgresql
+          protocol: TCP
+{{- end }}
+{{- end }}

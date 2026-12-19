@@ -89,3 +89,36 @@ jobs:
           # Cache layers between runs to speed up builds
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  publish-chart:
+    name: Publish Helm chart
+    # After the images, because the chart points at the ones built from this commit
+    needs: build-and-push
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      # Only a new `version` in Chart.yaml is released: a published one is never overwritten
+      - name: Package and push the chart
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          repo="oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          echo "$REGISTRY_TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          version=$(helm show chart charts/homelab-builder | awk '$1 == "version:" {print $2}')
+          if helm show chart "$repo/homelab-builder" --version "$version" >/dev/null 2>&1; then
+            echo "Chart $version is already published. Bump its version in Chart.yaml to release a new one."
+            exit 0
+          fi
+          helm package charts/homelab-builder --app-version "${GITHUB_SHA::7}" --destination "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP/homelab-builder-$version.tgz" "$repo"
