@@ -69,7 +69,7 @@ An inventory of what is on your shelf, and a look at what really runs on it. See
 | **IPAM Microservice**| Go 1.24+, Standard Library REST API |
 | **Database** | PostgreSQL 17 |
 | **Auth & Security** | Google OAuth 2.0 + JWT |
-| **Deploy** | Docker & Docker Compose |
+| **Deploy** | Docker Compose, Helm |
 
 ---
 
@@ -218,6 +218,16 @@ docker compose up -d --build
 
 # Open http://localhost:3000
 ```
+
+### Kubernetes
+
+A Helm chart is published to GitHub's container registry:
+
+```bash
+helm install hlb oci://ghcr.io/butterski/charts/homelab-builder --set secret.existingSecret=hlb-secrets
+```
+
+Create the `hlb-secrets` Secret first. The [chart README](./charts/homelab-builder/README.md#quick-start) shows how, and lists every value.
 
 ## 👨‍💻 Local Development
 
