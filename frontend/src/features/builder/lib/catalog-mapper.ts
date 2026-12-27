@@ -75,6 +75,18 @@ export function parseCatalogSpec(spec: Record<string, unknown>): HardwareSpec {
   if (ports !== undefined) parsed.ports = ports;
   if (rackUnits !== undefined) parsed.rack_units = rackUnits;
 
+  // PoE: a switch's "400W" budget becomes poe_budget_w; an access point's "802.3af" means it is PoE-powered.
+  const raw = parsed as Record<string, unknown>;
+  if (spec.poe_budget !== undefined) {
+    const budget = parseFloat(String(spec.poe_budget).replace(/w\s*$/i, ''));
+    if (Number.isFinite(budget) && budget > 0) parsed.poe_budget_w = budget;
+    delete raw.poe_budget;
+  }
+  if (typeof spec.poe === 'string') {
+    if (spec.poe.trim()) parsed.poe_powered = true;
+    delete raw.poe;
+  }
+
   return parsed;
 }
 
@@ -84,7 +96,6 @@ export function hardwareComponentToDragData(component: HardwareComponent): Bluep
     model: `${component.brand} ${component.model}`,
     price_est: component.price_est,
     currency: component.currency,
-    ...(component.spec || {}),
     ...parseCatalogSpec(component.spec || {}),
   };
   // An unmanaged switch has no address of its own; it still passes traffic.

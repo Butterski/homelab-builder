@@ -168,7 +168,14 @@ const HOME_PRESETS: PresetItem[] = DEVICE_CATEGORIES.filter(
   type: 'device',
   icon: category.icon,
   sub: `~${category.watts} W`,
-  data: { name: category.label, power_draw: category.watts, details: { category: category.id } },
+  data: {
+    name: category.label,
+    power_draw: category.watts,
+    details:
+      category.id === 'camera' || category.id === 'doorbell'
+        ? { category: category.id, poe_powered: true }
+        : { category: category.id },
+  },
 }));
 
 const PRESETS: { category: string; items: PresetItem[] }[] = [

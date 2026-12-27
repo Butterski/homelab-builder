@@ -31,6 +31,7 @@ type PortSettings struct {
 	UntaggedVLAN  int
 	TaggedVLANs   []int
 	Comment       string
+	PoE           string // off | af | at | bt; empty when unset
 }
 
 // VLAN is one VLAN definition of a switch (details.vlans).
@@ -72,6 +73,7 @@ func ReadPortConfig(details map[string]any) map[string]PortSettings {
 		settings.DHCP, _ = entry["dhcp"].(bool)
 		settings.UntaggedVLAN, _ = integer(entry["untagged_vlan"])
 		settings.Comment, _ = entry["comment"].(string)
+		settings.PoE, _ = entry["poe"].(string)
 		if list, ok := entry["tagged_vlans"].([]any); ok {
 			for _, item := range list {
 				if id, ok := integer(item); ok {
@@ -150,14 +152,14 @@ func ValidatePortConfig(nodeType string, details map[string]any, portCount int) 
 		if !ok {
 			return fmt.Errorf("the settings of port %s must be an object", handle)
 		}
-		if err := validatePortEntry(nodeType, entry, defined); err != nil {
+		if err := validatePortEntry(nodeType, handle, entry, defined); err != nil {
 			return fmt.Errorf("port %s: %w", handle, err)
 		}
 	}
 	return nil
 }
 
-func validatePortEntry(nodeType string, entry map[string]any, defined map[int]bool) error {
+func validatePortEntry(nodeType, handle string, entry map[string]any, defined map[int]bool) error {
 	gateway := isGateway(nodeType)
 	keys := make([]string, 0, len(entry))
 	for key := range entry {
@@ -212,6 +214,13 @@ func validatePortEntry(nodeType string, entry map[string]any, defined map[int]bo
 			}
 			if utf8.RuneCountInString(comment) > maxCommentRunes {
 				return fmt.Errorf("comment is longer than %d characters", maxCommentRunes)
+			}
+		case "poe":
+			if handle == "target-0" {
+				return errors.New("PoE is supplied on downlink ports only")
+			}
+			if class, _ := value.(string); !poeClasses[class] {
+				return fmt.Errorf("poe must be off, af, at or bt, not %v", value)
 			}
 		default:
 			return fmt.Errorf("unknown port setting %q", key)

@@ -60,6 +60,7 @@ function readCount(details: Details, key: string, fallback: number): number {
 /** How many power inputs a device has: details.psu_count, default 1, 0..4. */
 export function powerInputCount(type: string | undefined, details: Details): number {
   if (!type || NO_POWER_INPUT[type]) return 0;
+  if ((details as Record<string, unknown> | null | undefined)?.poe_powered === true) return 0;
   return Math.min(MAX_POWER_INPUTS, Math.max(0, readCount(details, 'psu_count', 1)));
 }
 

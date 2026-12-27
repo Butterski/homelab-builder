@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import type { HardwareNode, HardwareSpec, PortRole, PortSettings, VlanDef } from '../../../types';
+import type { HardwareNode, HardwareSpec, PoEClass, PortRole, PortSettings, VlanDef } from '../../../types';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { TickBox } from '../../../components/ui/tick-box';
@@ -18,6 +18,12 @@ import {
 
 const ROLES: PortRole[] = ['wan', 'lan', 'dmz', 'vpn', 'unused'];
 const MAX_VLANS = 64;
+const POE_OPTIONS: { value: PoEClass; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'af', label: '802.3af (15 W)' },
+  { value: 'at', label: '802.3at (30 W)' },
+  { value: 'bt', label: '802.3bt (90 W)' },
+];
 const DEFAULT_VLAN_COLOR = '#3b82f6';
 
 const selectClass =
@@ -36,6 +42,7 @@ function cleanSettings(settings: PortSettings): PortSettings | null {
   if (settings.untagged_vlan !== undefined) clean.untagged_vlan = settings.untagged_vlan;
   if (settings.tagged_vlans?.length) clean.tagged_vlans = [...settings.tagged_vlans].sort((a, b) => a - b);
   if (settings.comment) clean.comment = settings.comment;
+  if (settings.poe) clean.poe = settings.poe;
   return Object.keys(clean).length > 0 ? clean : null;
 }
 
@@ -144,6 +151,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
 
   const isGateway = node.type === 'router' || node.type === 'firewall';
   const isSwitch = node.type === 'switch';
+  const pse = Number(node.details?.poe_budget_w) > 0;
   if (!isGateway && !isSwitch) return null;
 
   // Read the latest details at write time: other fields of the panel save on a delay.
@@ -465,6 +473,30 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
                       </div>
                     )}
                   </>
+                )}
+
+                {pse && handle !== 'target-0' && (
+                  <div className="space-y-1">
+                    <label htmlFor={`${fieldId}-${handle}-poe`} className={labelClass}>
+                      PoE
+                    </label>
+                    <select
+                      id={`${fieldId}-${handle}-poe`}
+                      aria-label={`PoE on ${handle}`}
+                      className={selectClass}
+                      value={settings.poe ?? 'at'}
+                      onChange={event => {
+                        const poe = event.target.value as PoEClass;
+                        patchPort(handle, { poe: poe === 'at' ? undefined : poe });
+                      }}
+                    >
+                      {POE_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
 
                 <div className="space-y-1">

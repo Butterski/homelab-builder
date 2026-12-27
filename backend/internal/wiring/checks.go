@@ -33,6 +33,8 @@ type SourceLoad struct {
 	CapacityW   *int `json:"capacity_w"`
 	SocketsUsed int  `json:"sockets_used"`
 	Sockets     int  `json:"sockets"`
+	// RuntimeMin is how long a UPS holds its load, in minutes; nil when unknown.
+	RuntimeMin *float64 `json:"runtime_min"`
 }
 
 // feed is one power cable into a node, by input index.
@@ -48,10 +50,20 @@ type powerGraph struct {
 	// leaving each source, in edge order.
 	in  map[string][]feed
 	out map[string][]Edge
+	// poe maps each PoE-powered device to the port feeding it; poeFed lists
+	// the devices each PSE feeds.
+	poe    map[string]PoEFeed
+	poeFed map[string][]string
 }
 
 func newPowerGraph(nodes []Node, edges []Edge) *powerGraph {
-	graph := &powerGraph{nodes: make(map[string]*Node, len(nodes)), in: map[string][]feed{}, out: map[string][]Edge{}}
+	graph := &powerGraph{nodes: make(map[string]*Node, len(nodes)), in: map[string][]feed{}, out: map[string][]Edge{}, poeFed: map[string][]string{}}
+	graph.poe = PoEFeeds(nodes, edges)
+	for _, node := range nodes {
+		if feed, ok := graph.poe[node.ID]; ok {
+			graph.poeFed[feed.PSE] = append(graph.poeFed[feed.PSE], node.ID)
+		}
+	}
 	for i := range nodes {
 		graph.nodes[nodes[i].ID] = &nodes[i]
 	}
@@ -139,6 +151,13 @@ func (c *loadCalc) demandOf(id string) float64 {
 	if IsPowerSource(node.Type) {
 		value += c.loadOf(id)
 	}
+	if fed := c.graph.poeFed[id]; len(fed) > 0 {
+		c.visiting[id] = true
+		for _, device := range fed {
+			value += c.demandOf(device)
+		}
+		delete(c.visiting, id)
+	}
 	c.demand[id] = value
 	return value
 }
@@ -168,6 +187,9 @@ func (g *powerGraph) sourceLoads(nodes []Node) map[string]SourceLoad {
 		if capacity := int(math.Round(CapacityW(node.Type, node.Details, voltage))); capacity > 0 {
 			entry.CapacityW = &capacity
 		}
+		if node.Type == "ups" {
+			entry.RuntimeMin = upsRuntimeMin(node.Details, calc.loadOf(node.ID))
+		}
 		out[node.ID] = entry
 	}
 	return out
@@ -188,6 +210,9 @@ func Warnings(nodes []Node, edges []Edge) []Issue {
 			if load.Sockets > 0 && load.SocketsUsed >= load.Sockets {
 				issues = append(issues, Issue{node.ID, fmt.Sprintf("All %d sockets of %s are in use", load.Sockets, name), "power_sockets_full"})
 			}
+			if load.RuntimeMin != nil && *load.RuntimeMin < 5 {
+				issues = append(issues, Issue{node.ID, fmt.Sprintf("%s holds its load of %d W for about %s minutes", name, load.LoadW, formatWatts(*load.RuntimeMin)), "ups_short_runtime"})
+			}
 		}
 		inputs := PowerInputCount(node.Type, node.Details)
 		plugged := graph.pluggedInputs(node.ID)
@@ -200,6 +225,7 @@ func Warnings(nodes []Node, edges []Edge) []Issue {
 			}
 		}
 	}
+	issues = append(issues, poeWarnings(nodes, edges, graph.poe)...)
 	for _, edge := range edges {
 		issues = append(issues, cableIssues(graph, edge)...)
 	}

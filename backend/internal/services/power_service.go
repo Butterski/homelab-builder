@@ -64,10 +64,13 @@ func writePowerLoads(tx *gorm.DB, buildID uuid.UUID) error {
 		return err
 	}
 	loads := wiring.PowerLoads(nodes, edges)
+	poeLoads := wiring.PoELoads(nodes, edges)
 	for _, node := range nodes {
 		load, isSource := loads[node.ID]
+		poe, isPSE := poeLoads[node.ID]
 		_, stale := node.Details["power_load"]
-		if !isSource && !stale {
+		_, stalePoE := node.Details["poe_load"]
+		if !isSource && !stale && !isPSE && !stalePoE {
 			continue
 		}
 		details := node.Details
@@ -78,6 +81,11 @@ func writePowerLoads(tx *gorm.DB, buildID uuid.UUID) error {
 			details["power_load"] = load
 		} else {
 			delete(details, "power_load")
+		}
+		if isPSE {
+			details["poe_load"] = poe
+		} else {
+			delete(details, "poe_load")
 		}
 		raw, err := json.Marshal(details)
 		if err != nil {

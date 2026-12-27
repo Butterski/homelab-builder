@@ -13,6 +13,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/wiring"
 	"github.com/google/uuid"
 )
 
@@ -88,6 +89,16 @@ func catalogHardwareDetails(hardware *models.HardwareComponent) (map[string]any,
 	if units, ok := parseRackUnits(spec); ok {
 		details["rack_units"] = units
 	}
+	delete(details, "poe_budget")
+	if budget := wiring.PoEBudgetW(map[string]any{"poe_budget_w": spec["poe_budget"]}); budget > 0 {
+		details["poe_budget_w"] = budget
+	}
+	if poe, _ := spec["poe"].(string); poe != "" {
+		delete(details, "poe")
+		if hardware.Category == "access_point" {
+			details["poe_powered"] = true
+		}
+	}
 	power := hardware.PowerDraw
 	if tdp, ok := spec["tdp_w"].(float64); ok && tdp > 0 {
 		power = tdp
@@ -158,6 +169,9 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 	if (key == "nic_count" || key == "bmc") && !multiNICNodeTypes[nodeType] {
 		return nil, fmt.Errorf("details.%s: only servers, NAS, PCs, mini PCs and SBCs take extra network interfaces", key)
 	}
+	if key == "poe_powered" && (nodeType == nodeTypeInternet || nodeType == "rack" || wiring.IsPowerSource(nodeType)) {
+		return nil, errors.New("details.poe_powered only applies to networked devices")
+	}
 	if numberDetailKeys[key] {
 		number, ok := asNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
@@ -174,6 +188,20 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 		case "nic_count":
 			if number < 1 || number > maxNICCount || number != math.Trunc(number) {
 				return nil, fmt.Errorf("details.nic_count must be a whole number from 1 to %d", maxNICCount)
+			}
+		case "poe_budget_w":
+			if nodeType != "switch" && nodeType != "router" && nodeType != "firewall" {
+				return nil, errors.New("details.poe_budget_w only applies to switches, routers and firewalls")
+			}
+			if number > 10000 {
+				return nil, errors.New("details.poe_budget_w must be from 0 to 10000")
+			}
+		case "battery_wh":
+			if nodeType != "ups" {
+				return nil, errors.New("details.battery_wh only applies to a UPS")
+			}
+			if number > 100000 {
+				return nil, errors.New("details.battery_wh must be from 0 to 100000")
 			}
 		case "uplink_down_mbps", "uplink_up_mbps":
 			if number > maxUplinkMbps {

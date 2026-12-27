@@ -65,6 +65,7 @@ const DERIVED_DETAIL_KEYS: Array<keyof HardwareSpec> = [
   'lan_subnet',
   'interfaces',
   'power_load',
+  'poe_load',
   'port_networks',
   'iface_addresses',
 ];

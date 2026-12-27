@@ -364,3 +364,45 @@ describe('HardwareNode zoomed out', () => {
     expect(screen.getByText('10.0.0.3')).toBeInTheDocument();
   });
 });
+
+describe('HardwareNode power telemetry', () => {
+  const card = (data: Record<string, unknown>) => (
+    <HardwareNode
+      id="node-1"
+      selected={false}
+      data={{ vms: [], internal_components: [], ...data } as never}
+      dragging={false}
+      draggable
+      selectable
+      deletable
+      zIndex={1}
+      type="hardware"
+      positionAbsoluteX={0}
+      positionAbsoluteY={0}
+      isConnectable
+    />
+  );
+
+  it('shows the runtime of a UPS', () => {
+    render(
+      card({
+        label: 'UPS',
+        type: 'ups',
+        details: {
+          power_load: { load_w: 180, capacity_w: 900, sockets_used: 2, sockets: 6, runtime_min: 33.7 },
+        },
+      }),
+    );
+    expect(screen.getByText('~33.7 min')).toBeInTheDocument();
+  });
+
+  it('shows the PoE load of a switch and the PoE power of a camera', () => {
+    const { unmount } = render(
+      card({ label: 'PoE switch', type: 'switch', details: { poe_budget_w: 64, poe_load: { load_w: 75, budget_w: 64, ports: 3 } } }),
+    );
+    expect(screen.getByText('75/64 W')).toBeInTheDocument();
+    unmount();
+    render(card({ label: 'Cam', type: 'device', details: { category: 'camera', poe_powered: true } }));
+    expect(screen.getByText('PoE')).toBeInTheDocument();
+  });
+});

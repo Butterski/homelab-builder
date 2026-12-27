@@ -186,10 +186,11 @@ var defaultNodeNames = map[string]string{
 var reservedDetailKeys = map[string]bool{
 	"virtual_network": true, "interfaces": true, "wan_ip": true,
 	"lan_gateway_ip": true, "lan_subnet": true, "rack_position": true,
-	"dhcp_pool": true, "port_config": true, "vlans": true, "port_networks": true, "power_load": true,
+	"dhcp_pool": true, "port_config": true, "vlans": true, "port_networks": true, "power_load": true, "poe_load": true,
 	"address_mode": true, "address_plan": true, "dhcp_locked": true,
 	"storage_pools": true,
 	"host_ifaces":   true, "bonds": true, "iface_addresses": true,
+	"ipv6_mode": true, "ipv6_address": true, "ipv6": true,
 }
 
 var numberDetailKeys = map[string]bool{
@@ -197,14 +198,16 @@ var numberDetailKeys = map[string]bool{
 	"rack_size": true, "rack_units": true, "price_est": true, "capacity_va": true,
 	"psu_count": true, "outlets": true, "capacity_w": true, "amps": true, "breaker_amps": true, "voltage": true,
 	"uplink_down_mbps": true, "uplink_up_mbps": true,
-	"nic_count": true,
+	"nic_count":    true,
+	"poe_budget_w": true, "battery_wh": true,
 }
 
 var boolDetailKeys = map[string]bool{
 	"dhcp_enabled": true, "routing_enabled": true, "nat_enabled": true,
 	"firewall_enabled": true, "hypervisor_enabled": true, "app_host_enabled": true,
 	"storage_enabled": true, "managed": true,
-	"bmc": true,
+	"bmc": true, "holds_data": true,
+	"poe_powered": true,
 }
 
 var enumDetailKeys = map[string][]string{

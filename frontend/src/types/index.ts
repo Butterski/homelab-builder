@@ -228,6 +228,11 @@ export interface HardwareSpec {
   voltage?: number; // Power outlet: mains voltage
   /** Derived on save for a UPS, PDU or power outlet. */
   power_load?: PowerLoad;
+  poe_budget_w?: number; // Switch, router, firewall: PoE budget; above 0 makes it a PSE
+  poe_powered?: boolean; // Draws its power over its network cable
+  battery_wh?: number; // UPS: battery size
+  /** Derived on save for a PSE: the PoE it supplies. */
+  poe_load?: PoELoad;
   /** Hosts with disks: the pools of their disk components. */
   storage_pools?: StoragePool[];
   // Port settings of routers, firewalls and switches
@@ -309,6 +314,17 @@ export interface PortSettings {
   untagged_vlan?: number;
   tagged_vlans?: number[];
   comment?: string;
+  poe?: PoEClass; // PSE ethN ports: the PoE class supplied; unset means at
+}
+
+/** The PoE class a port of a PSE supplies. */
+export type PoEClass = 'off' | 'af' | 'at' | 'bt';
+
+/** The PoE a PSE supplies. A null budget is unknown. */
+export interface PoELoad {
+  load_w: number;
+  budget_w: number | null;
+  ports: number;
 }
 
 /** A VLAN defined on a switch. */
@@ -325,6 +341,7 @@ export interface PowerLoad {
   capacity_w: number | null;
   sockets_used: number;
   sockets: number;
+  runtime_min?: number | null; // UPS: minutes on battery at this load; null when unknown
 }
 
 /** The network IPAM built behind a gateway port. */

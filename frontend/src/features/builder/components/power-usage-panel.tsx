@@ -4,6 +4,7 @@ import { Card } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { Button } from '../../../components/ui/button';
+import { buildPowerWatts, heatBtuPerHour } from '../lib/power-totals';
 import { Zap, Info, ChevronDown } from 'lucide-react';
 import { isPowerSource } from '../../../lib/hardware-config';
 import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
@@ -141,6 +142,8 @@ export function PowerUsagePanel() {
     return { totalPower, devicePowers, monthlyCost, yearlyCost: monthlyCost * 12 };
   }, [hardwareNodes, costPerKwh]);
 
+  const heatBtu = useMemo(() => heatBtuPerHour(buildPowerWatts(hardwareNodes)), [hardwareNodes]);
+
   const powerSources = useMemo(
     () => hardwareNodes.filter(node => isPowerSource(node.type)),
     [hardwareNodes],
@@ -184,6 +187,10 @@ export function PowerUsagePanel() {
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Year:</span>
             <span className="font-bold text-sky-600 dark:text-sky-400">${stats.yearlyCost.toFixed(2)}</span>
+          </div>
+          <div className="flex justify-between items-center">
+            <span className="text-muted-foreground">Heat:</span>
+            <span className="font-mono">{heatBtu} BTU/h</span>
           </div>
         </div>
 

@@ -467,6 +467,9 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const powerInputs = powerInputCount(nodeData.type, nodeData.details);
   const powerOutputs = powerOutputCount(nodeData.type, nodeData.details);
   const powerLoad = isSource ? details.power_load : undefined;
+  const poeBudget = Number(details.poe_budget_w) || 0;
+  const poeLoad = poeBudget > 0 ? details.poe_load : undefined;
+  const upsRuntime = nodeData.type === 'ups' ? powerLoad?.runtime_min : null;
   const powerOverloaded =
     !!powerLoad && powerLoad.capacity_w !== null && powerLoad.load_w > powerLoad.capacity_w;
 
@@ -604,6 +607,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     nodeData.details?.ram ||
     nodeData.details?.storage ||
     nodeData.details?.notes ||
+    Number(nodeData.details?.poe_budget_w) > 0 ||
+    nodeData.details?.poe_powered === true ||
     (isNetworkNode(nodeData.type) && (!!nodeData.ip || !!addressLabel));
 
   const hasSpecs = !!(
@@ -933,6 +938,36 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                     {powerLoad ? `${powerLoad.sockets_used}/${powerLoad.sockets}` : `—/${powerOutputs}`}
                   </span>
                 </div>
+              </div>
+            )}
+
+            {(poeBudget > 0 || upsRuntime != null || details.poe_powered === true) && (
+              <div className="node-telemetry-grid">
+                {poeBudget > 0 && (
+                  <div className="node-telemetry-cell">
+                    <span className="node-telemetry-label">PoE:</span>
+                    <span
+                      className={cn(
+                        'node-telemetry-value font-mono',
+                        poeLoad && poeLoad.load_w > poeBudget ? 'text-red-300' : 'text-foreground',
+                      )}
+                    >
+                      {`${poeLoad ? poeLoad.load_w : '—'}/${poeBudget} W`}
+                    </span>
+                  </div>
+                )}
+                {upsRuntime != null && (
+                  <div className="node-telemetry-cell">
+                    <span className="node-telemetry-label">Runtime:</span>
+                    <span className="node-telemetry-value font-mono text-foreground">~{upsRuntime} min</span>
+                  </div>
+                )}
+                {details.poe_powered === true && (
+                  <div className="node-telemetry-cell">
+                    <span className="node-telemetry-label">Power:</span>
+                    <span className="node-telemetry-value text-foreground">PoE</span>
+                  </div>
+                )}
               </div>
             )}
 

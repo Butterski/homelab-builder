@@ -52,7 +52,7 @@ func PowerSourceTypes() []string {
 
 // PowerInputCount is the number of power inputs (one per PSU) of a node.
 func PowerInputCount(nodeType string, details map[string]any) int {
-	if noPowerInputTypes[nodeType] {
+	if noPowerInputTypes[nodeType] || PoEPowered(details) {
 		return 0
 	}
 	return clamp(countDetail(details, "psu_count", 1), 0, maxPowerInputs)

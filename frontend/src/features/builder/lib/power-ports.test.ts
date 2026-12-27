@@ -86,3 +86,10 @@ describe('normalizePowerConnection', () => {
     expect(normalizePowerConnection({ source: 'a', sourceHandle: 'eth0', target: 'b', targetHandle: 'target-0' })).toBeNull();
   });
 });
+
+describe('PoE-powered devices', () => {
+  it('have no power input', () => {
+    expect(powerInputCount('access_point', { poe_powered: true })).toBe(0);
+    expect(powerInputCount('access_point', { poe_powered: false })).toBe(1);
+  });
+});

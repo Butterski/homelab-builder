@@ -1,4 +1,4 @@
-import type { HardwareSpec, PortRole, PortSettings, VlanDef } from '../../../types';
+import type { HardwareSpec, PoEClass, PortRole, PortSettings, VlanDef } from '../../../types';
 import { isPowerHandle } from './power-ports';
 
 // Port settings of routers, firewalls and switches: roles, addresses and
@@ -26,6 +26,7 @@ export interface CableEnds {
 
 const PORT_ROLES: Record<string, true> = { wan: true, lan: true, dmz: true, vpn: true, unused: true };
 const VLAN_TYPES: Record<string, true> = { router: true, firewall: true, switch: true };
+const POE_CLASSES: Record<string, true> = { off: true, af: true, at: true, bt: true };
 
 const MAX_PORTS = 96;
 
@@ -53,6 +54,7 @@ export function readPortConfig(details: unknown): Record<string, PortSettings> {
       if (tagged.length > 0) settings.tagged_vlans = tagged;
     }
     if (typeof entry.comment === 'string' && entry.comment) settings.comment = entry.comment;
+    if (typeof entry.poe === 'string' && POE_CLASSES[entry.poe]) settings.poe = entry.poe as PoEClass;
     config[handle] = settings;
   }
   return config;

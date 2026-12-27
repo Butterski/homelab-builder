@@ -128,3 +128,11 @@ describe('cableVlan', () => {
     expect(cableVlan(core, 'pwr-out-0', core, 'pwr-in-0')).toEqual({ vlans: [], mismatch: false });
   });
 });
+
+describe('readPortConfig PoE', () => {
+  it('keeps a known PoE class and drops an unknown one', () => {
+    const config = readPortConfig({ port_config: { eth0: { poe: 'af' }, eth1: { poe: 'xx' } } });
+    expect(config.eth0).toEqual({ poe: 'af' });
+    expect(config.eth1).toEqual({});
+  });
+});

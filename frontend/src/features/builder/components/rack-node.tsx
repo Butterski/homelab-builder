@@ -3,6 +3,7 @@ import { type NodeProps } from '@xyflow/react';
 import type { HardwareSpec } from '../../../types';
 import { useBuilderStore } from '../store/builder-store';
 import { RACK_U_HEIGHT_PX, RACK_WIDTH_PX, RACK_RAIL_WIDTH, DEFAULT_DEVICE_U, rackHeightPx } from './rack-node-constants';
+import { buildPowerWatts, heatBtuPerHour } from '../lib/power-totals';
 import { BrandIcon } from '../../icons/components/brand-icon';
 
 type RackNodeData = {
@@ -22,6 +23,15 @@ const RackNode = memo(({ data, selected, id }: NodeProps) => {
     (state.proposalPreview?.hardwareNodes ?? state.hardwareNodes)
       .filter(n => n.parent_id === id)
       .reduce((sum, n) => sum + (n.details?.rack_units || DEFAULT_DEVICE_U[n.type] || 1), 0),
+  );
+
+  // A number, so the card renders again only when the heat of its devices changes.
+  const heatBtu = useBuilderStore(state =>
+    heatBtuPerHour(
+      buildPowerWatts(
+        (state.proposalPreview?.hardwareNodes ?? state.hardwareNodes).filter(n => n.parent_id === id),
+      ),
+    ),
   );
 
   const totalHeight = rackHeightPx(rackSize);
@@ -70,6 +80,9 @@ const RackNode = memo(({ data, selected, id }: NodeProps) => {
         </div>
         <span className={`rack-node-capacity ${isNearFull ? 'rack-node-capacity-warn' : ''}`}>
           {usedU}/{rackSize}U
+        </span>
+        <span className="rack-node-capacity" title="Heat of the devices in this rack">
+          Heat: {heatBtu} BTU/h
         </span>
       </div>
 
