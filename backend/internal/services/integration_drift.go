@@ -38,7 +38,7 @@ func readDrift(raw json.RawMessage) *IntegrationDrift {
 }
 
 // driftDifferences counts what differs in a comparison: guests that differ,
-// planned guests the cluster lacks, guests the plan lacks that run, and paired
+// planned vm and lxc guests the cluster lacks, guests the plan lacks that run, and paired
 // hosts whose size differs.
 func driftDifferences(hosts []ImportHost) int {
 	count := 0
@@ -50,7 +50,10 @@ func driftDifferences(hosts []ImportHost) int {
 					count++
 				}
 			case proxmox.GuestMissing:
-				count++
+				// Docker containers and other guests are never on the cluster's guest list.
+				if guest.Kind == proxmox.GuestVM || guest.Kind == proxmox.GuestLXC {
+					count++
+				}
 			case proxmox.GuestDiscovered:
 				if guest.Status != proxmox.StatusStopped {
 					count++

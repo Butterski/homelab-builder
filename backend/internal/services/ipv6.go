@@ -190,9 +190,12 @@ func ipv6Choice(details map[string]any, ipv4Mode string) (mode, override string)
 // defaultSubnetIDs: explicit ids first; every other network, in the order given, takes the smallest unused id from 0.
 func defaultSubnetIDs(networkIDs []string, explicit map[string]int) map[string]int {
 	out := make(map[string]int, len(networkIDs))
+	// Only networks that exist reserve their explicit id: a stale key reserves nothing.
 	used := make(map[int]bool, len(explicit))
-	for _, id := range explicit {
-		used[id] = true
+	for _, networkID := range networkIDs {
+		if id, ok := explicit[networkID]; ok {
+			used[id] = true
+		}
 	}
 	next := 0
 	for _, networkID := range networkIDs {

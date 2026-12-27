@@ -17,13 +17,14 @@ export function NetworksSection({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const ipv6 = useBuilderStore(state => state.buildSettings.ipv6?.enabled ?? false);
+  const networkIds = plan.networks.map(network => network.id);
   const selected =
     plan.networks.find(network => network.id === selectedId) ?? plan.networks[0] ?? null;
 
   if (!selected) {
     return (
       <div className="space-y-6">
-        <IPv6Section locked={locked} />
+        <IPv6Section locked={locked} networkIds={networkIds} />
         <p className="app-empty-state text-sm text-muted-foreground">
           There is no network yet. Add a router and connect devices to it.
         </p>
@@ -33,7 +34,7 @@ export function NetworksSection({
 
   return (
     <div className="space-y-6">
-      <IPv6Section locked={locked} />
+      <IPv6Section locked={locked} networkIds={networkIds} />
       <div className="app-table-scroll">
         <table className="app-table min-w-[48rem]">
           <thead>
@@ -88,6 +89,7 @@ export function NetworksSection({
                       key={String(plan.revision)}
                       networkId={network.id}
                       name={network.name}
+                      networkIds={networkIds}
                       locked={locked}
                     />
                   </td>

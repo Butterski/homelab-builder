@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -182,6 +183,23 @@ func applyKindAndPlan(build *models.Build, input SyncGraphInput) error {
 	return nil
 }
 
+var proxmoxNodeNamePattern = regexp.MustCompile(`^[A-Za-z0-9.-]{1,63}$`)
+
+// validateProxmoxNodeNames keeps details.proxmox_node a host name: it is written
+// into generated files (OpenTofu, import ids) as it is.
+func validateProxmoxNodeNames(nodes []NodeDTO) error {
+	for _, node := range nodes {
+		raw, present := node.Details[DetailProxmoxNode]
+		if !present || raw == nil {
+			continue
+		}
+		if name, ok := raw.(string); !ok || (name != "" && !proxmoxNodeNamePattern.MatchString(name)) {
+			return fmt.Errorf("%w: %s: the Proxmox node name may hold only letters, digits, - and . (at most 63)", ErrInvalidTopology, oneLine(node.Name))
+		}
+	}
+	return nil
+}
+
 func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraphInput) error {
 	if err := validateVirtualNetworks(input.Nodes); err != nil {
 		return err
@@ -193,6 +211,9 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 		return err
 	}
 	if err := validateStoragePools(input.Nodes); err != nil {
+		return err
+	}
+	if err := validateProxmoxNodeNames(input.Nodes); err != nil {
 		return err
 	}
 	if err := validateAddressSettings(input.Nodes); err != nil {
@@ -920,6 +941,74 @@ func (s *BuildService) Delete(buildID uuid.UUID, userID uuid.UUID) error {
 	})
 }
 
+// remapNodeStoragePools points the pools of a copied node at the copied disks.
+func remapNodeStoragePools(raw json.RawMessage, ids map[string]string) (json.RawMessage, error) {
+	if len(raw) == 0 || !strings.Contains(string(raw), "storage_pools") {
+		return raw, nil
+	}
+	var details map[string]any
+	if err := json.Unmarshal(raw, &details); err != nil {
+		return nil, err
+	}
+	remapStoragePoolDisks(details, ids)
+	return json.Marshal(details)
+}
+
+// remapSettingsIDs points the settings of a copied build at the copied devices:
+// the sources and targets of backup jobs, and the networks of settings.ipv6.subnets
+// (a network id is a node id, or "<node id>:<handle>" for a port network).
+func remapSettingsIDs(raw json.RawMessage, ids map[string]string) (json.RawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw, nil
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, err
+	}
+	remap := func(id string) string {
+		if fresh, ok := ids[id]; ok {
+			return fresh
+		}
+		if node, handle, found := strings.Cut(id, ":"); found {
+			if fresh, ok := ids[node]; ok {
+				return fresh + ":" + handle
+			}
+		}
+		return id
+	}
+	if backups, ok := settings["backups"].(map[string]any); ok {
+		jobs, _ := backups["jobs"].([]any)
+		for _, j := range jobs {
+			job, ok := j.(map[string]any)
+			if !ok {
+				continue
+			}
+			if sources, ok := job["sources"].([]any); ok {
+				for k, source := range sources {
+					if id, ok := source.(string); ok {
+						sources[k] = remap(id)
+					}
+				}
+			}
+			if target, ok := job["target"].(map[string]any); ok {
+				if id, ok := target["id"].(string); ok {
+					target["id"] = remap(id)
+				}
+			}
+		}
+	}
+	if ipv6, ok := settings["ipv6"].(map[string]any); ok {
+		if subnets, ok := ipv6["subnets"].(map[string]any); ok {
+			fresh := make(map[string]any, len(subnets))
+			for key, value := range subnets {
+				fresh[remap(key)] = value
+			}
+			ipv6["subnets"] = fresh
+		}
+	}
+	return json.Marshal(settings)
+}
+
 func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.Build, error) {
 	build, err := s.GetByID(buildID)
 	if err != nil {
@@ -930,6 +1019,25 @@ func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.B
 		return nil, errors.New("unauthorized to duplicate this build")
 	}
 
+	// Every node, guest and component gets a fresh id up front, so details and
+	// settings that point at them can be rewritten.
+	idMap := make(map[uuid.UUID]uuid.UUID, len(build.Nodes))
+	ids := map[string]string{}
+	for _, node := range build.Nodes {
+		idMap[node.ID] = uuid.New()
+		ids[node.ID.String()] = idMap[node.ID].String()
+		for _, vm := range node.VirtualMachines {
+			ids[vm.ID.String()] = uuid.NewString()
+		}
+		for _, comp := range node.InternalComponents {
+			ids[comp.ID.String()] = uuid.NewString()
+		}
+	}
+	settings, err := remapSettingsIDs(build.Settings, ids)
+	if err != nil {
+		return nil, err
+	}
+
 	// Create a new independent copy with a new UUID
 	newBuild := &models.Build{
 		UserID:     userID,
@@ -937,7 +1045,7 @@ func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.B
 		Kind:       build.Kind,
 		GamingPlan: build.GamingPlan,
 		Thumbnail:  build.Thumbnail,
-		Settings:   build.Settings,
+		Settings:   settings,
 	}
 
 	// Start a transaction to insert the new build and sync its data
@@ -947,27 +1055,21 @@ func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.B
 			return err
 		}
 
-		idMap := make(map[uuid.UUID]uuid.UUID, len(build.Nodes))
-		for _, node := range build.Nodes {
-			idMap[node.ID] = uuid.New()
-		}
-
 		for _, node := range build.Nodes {
 			newUID := idMap[node.ID]
 
-			// Guests get their new ids first, so the copied virtual network can
-			// point at them when the node is written.
-			vmIDs := make(map[string]string, len(node.VirtualMachines))
 			newVMs := make([]models.VirtualMachine, len(node.VirtualMachines))
 			for i, vm := range node.VirtualMachines {
 				newVM := vm
-				newVM.ID = uuid.New()
+				newVM.ID = uuid.MustParse(ids[vm.ID.String()])
 				newVM.NodeID = newUID
-				vmIDs[vm.ID.String()] = newVM.ID.String()
 				newVMs[i] = newVM
 			}
-			details, err := remapVirtualNetwork(node.Details, vmIDs)
+			details, err := remapVirtualNetwork(node.Details, ids)
 			if err != nil {
+				return err
+			}
+			if details, err = remapNodeStoragePools(details, ids); err != nil {
 				return err
 			}
 
@@ -1001,7 +1103,7 @@ func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.B
 
 			for _, comp := range node.InternalComponents {
 				newComp := comp
-				newComp.ID = uuid.New()
+				newComp.ID = uuid.MustParse(ids[comp.ID.String()])
 				newComp.NodeID = newUID
 				if err := tx.Create(&newComp).Error; err != nil {
 					return err

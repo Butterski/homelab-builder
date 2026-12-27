@@ -4,6 +4,7 @@ import { addressModeOf, type AddressMode } from '@/lib/address-mode';
 import { defaultIPv6Mode } from '@/lib/ipv6';
 import type { HardwareNode, HardwareSpec, HostInterface, IPv6Mode, NetworkPlan, PortSettings } from '@/types';
 import { prunePlan } from './plan-rules';
+import type { IPv6Settings } from '@/features/builder/api/builds';
 
 // Every edit of the address plan goes through the builder store, and the
 // builder's autosave persists it. Each write reads the device from the store
@@ -189,4 +190,14 @@ export function setInterfaceMode(nodeId: string, handle: string, mode: AddressMo
   else delete details.host_ifaces;
   useBuilderStore.getState().updateHardware(nodeId, { details });
   return true;
+}
+
+/** The IPv6 settings without subnet ids of networks the address plan no longer has. */
+export function withLiveSubnets(settings: IPv6Settings, networkIds: readonly string[]): IPv6Settings {
+  if (!settings.subnets) return settings;
+  const live = new Set(networkIds);
+  const subnets = Object.fromEntries(Object.entries(settings.subnets).filter(([id]) => live.has(id)));
+  const next: IPv6Settings = { ...settings, subnets };
+  if (Object.keys(subnets).length === 0) delete next.subnets;
+  return next;
 }

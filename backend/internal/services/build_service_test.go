@@ -674,3 +674,62 @@ func TestBuildService_UpdateAndCalculateRollsBackWhenIPAMFails(t *testing.T) {
 		t.Fatalf("failed topology update was partially committed: name=%q revision=%d nodes=%d", reloaded.Name, reloaded.Revision, len(reloaded.Nodes))
 	}
 }
+
+func TestBuildService_DuplicateRemapsSettingsAndPools(t *testing.T) {
+	tx := testTx(t)
+	svc := NewBuildService(tx)
+	user := models.User{Email: uuid.NewString() + "@t.com", GoogleID: uuid.NewString()}
+	tx.Create(&user)
+
+	nasID, diskA, diskB := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	build, err := svc.Create(user.ID, SyncGraphInput{
+		Name: "Pools",
+		Nodes: []NodeDTO{{ID: nasID, Type: "nas", Name: "NAS",
+			Details: map[string]any{"storage_pools": []any{map[string]any{"id": uuid.NewString(), "name": "tank", "layout": "mirror", "disks": []any{diskA, diskB}}}},
+			InternalComponents: []ComponentDTO{
+				{ID: diskA, Type: "disk", Name: "A", Details: map[string]any{"storage": 4000}},
+				{ID: diskB, Type: "disk", Name: "B", Details: map[string]any{"storage": 4000}},
+			}}},
+	})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	settings := `{"backups":{"jobs":[{"id":"j","name":"N","sources":["` + nasID + `"],"target":{"kind":"node","id":"` + nasID + `"},"tool":"restic","schedule":"daily"}]},` +
+		`"ipv6":{"enabled":true,"prefix":"fd00::/48","subnets":{"` + nasID + `":1,"` + nasID + `:eth1":2}}}`
+	if err := tx.Model(&models.Build{}).Where("id = ?", build.ID).Update("settings", json.RawMessage(settings)).Error; err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+
+	dup, err := svc.Duplicate(build.ID, user.ID)
+	if err != nil {
+		t.Fatalf("Duplicate failed: %v", err)
+	}
+	node := dup.Nodes[0]
+	fresh := node.ID.String()
+	raw := string(dup.Settings)
+	if strings.Contains(raw, nasID) || strings.Count(raw, fresh) != 4 || !strings.Contains(raw, `"`+fresh+`:eth1"`) {
+		t.Fatalf("settings not remapped to %s: %s", fresh, raw)
+	}
+	for _, comp := range node.InternalComponents {
+		if !strings.Contains(string(node.Details), comp.ID.String()) {
+			t.Fatalf("pool does not use copied disk %s: %s", comp.ID, node.Details)
+		}
+	}
+	if strings.Contains(string(node.Details), diskA) || strings.Contains(string(node.Details), diskB) {
+		t.Fatalf("pool still names the original disks: %s", node.Details)
+	}
+}
+
+func TestBuildService_ProxmoxNodeNameIsAHostName(t *testing.T) {
+	tx := testTx(t)
+	svc := NewBuildService(tx)
+	user := models.User{Email: uuid.NewString() + "@t.com", GoogleID: uuid.NewString()}
+	tx.Create(&user)
+	for name, want := range map[string]bool{"pve-01.lab": true, `pve" }`: false, "pve 1": false} {
+		_, err := svc.Create(user.ID, SyncGraphInput{Name: "PVE", Nodes: []NodeDTO{{ID: uuid.NewString(), Type: "server", Name: "PVE",
+			Details: map[string]any{DetailProxmoxNode: name}}}})
+		if (err == nil) != want || (err != nil && !errors.Is(err, ErrInvalidTopology)) {
+			t.Errorf("%q: err = %v", name, err)
+		}
+	}
+}

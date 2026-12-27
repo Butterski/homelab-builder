@@ -1,12 +1,12 @@
 import type { HardwareNode } from '../../../types';
 
-/** The draw of one node: its own power_draw plus that of its components, each times its quantity. */
+/**
+ * The draw of one node: its own power_draw plus that of its components. A component
+ * placed with a quantity already stores the draw of all its units.
+ */
 export function nodePowerWatts(node: HardwareNode): number {
   let watts = Number(node.power_draw) || 0;
-  for (const component of node.internal_components ?? []) {
-    const quantity = Math.max(1, Math.trunc(Number(component.details?.inventory_quantity) || 1));
-    watts += (Number(component.power_draw) || 0) * quantity;
-  }
+  for (const component of node.internal_components ?? []) watts += Number(component.power_draw) || 0;
   return watts;
 }
 

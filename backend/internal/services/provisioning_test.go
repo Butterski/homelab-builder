@@ -52,3 +52,40 @@ func TestProvisioning_NoProxmoxHostNoFiles(t *testing.T) {
 		t.Fatalf("files: %+v", files)
 	}
 }
+
+func TestProvisioning_AdoptedGuestsDisksAndDatastore(t *testing.T) {
+	web := testGuest("web01", "vm", nil)
+	dns := testGuest("dns01", "lxc", map[string]any{"proxmox_vmid": 105, "disk_gb": 12.3})
+	host := testHost("PVE", "server", "192.168.1.10", web, dns)
+	host.Details = []byte(`{"proxmox_node":"pve"}`)
+	build := &models.Build{Name: "Lab", Nodes: []models.Node{host}}
+	files := provisioningFiles(build, nil, buildLabels(build))
+	main := files[0].Content
+	_, container, _ := strings.Cut(main, `resource "proxmox_virtual_environment_container"`)
+	container, _, _ = strings.Cut(container, "\nresource ")
+	_, vm, _ := strings.Cut(main, `resource "proxmox_virtual_environment_vm"`)
+	vm, _, _ = strings.Cut(vm, "\nresource ")
+	if !strings.Contains(container, "lifecycle {\n    prevent_destroy = true\n    ignore_changes  = all\n  }") {
+		t.Errorf("adopted container lacks lifecycle:\n%s", container)
+	}
+	if strings.Contains(vm, "lifecycle") {
+		t.Errorf("a new vm has no lifecycle:\n%s", vm)
+	}
+	if !strings.Contains(container, "size         = 13\n") {
+		t.Errorf("disk 12.3 GB is not rounded up to 13:\n%s", container)
+	}
+	if !strings.Contains(vm, "initialization {\n    datastore_id = var.datastore_id\n") {
+		t.Errorf("vm initialization lacks the datastore:\n%s", vm)
+	}
+	if !strings.Contains(files[2].Content, "lifecycle") {
+		t.Errorf("README does not explain adoption: %s", files[2].Content)
+	}
+}
+
+func TestHCLString(t *testing.T) {
+	got := hclString("a\"b\\c ${x} %{y} $z\nq")
+	want := `"a\"b\\c $${x} %%{y} $z\nq"`
+	if got != want {
+		t.Fatalf("hclString = %s, want %s", got, want)
+	}
+}

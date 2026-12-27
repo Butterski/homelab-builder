@@ -36,7 +36,8 @@ func TestNet64AndSubnetIDs(t *testing.T) {
 		t.Fatalf("net64 of a /56 = %s", got)
 	}
 	ids := defaultSubnetIDs([]string{"a", "b", "c", "d"}, map[string]int{"c": 0, "x": 2})
-	if ids["a"] != 1 || ids["b"] != 3 || ids["c"] != 0 || ids["d"] != 4 {
+	// "x" is no network of the plan, so its id 2 stays free.
+	if ids["a"] != 1 || ids["b"] != 2 || ids["c"] != 0 || ids["d"] != 3 {
 		t.Fatalf("subnet ids: %v", ids)
 	}
 }

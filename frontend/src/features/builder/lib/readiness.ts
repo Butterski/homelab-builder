@@ -6,7 +6,7 @@ import type { BackupReport } from '../../backups/api/backups';
 import { getVmResourceUsage, hostStorageGb } from './resource-usage';
 import { networkHasLoop } from './network-loop';
 import { isGatewayNode } from './gateways';
-import { POWER_IN_PREFIX, powerHandleIndex, powerInputCount } from './power-ports';
+import { POWER_IN_PREFIX, carriesPoE, powerHandleIndex, powerInputCount } from './power-ports';
 import type { Spof } from './resilience/blast-radius';
 
 export type ReadinessSectionId = 'topology' | 'addressing' | 'capacity' | 'power' | 'resilience' | 'deployment';
@@ -129,7 +129,7 @@ function poeBudget(node: HardwareNode): number {
 
 /**
  * Who powers each device: the sources its plugged inputs end on, and the PSE of a
- * PoE device (the far end of its first wired cable, when that end has a PoE budget).
+ * PoE device (the far end of its first cable that may carry PoE, when that end has a PoE budget).
  */
 function powerFeeds(nodes: HardwareNode[], edges: Edge[]) {
   const byId = new Map(nodes.map(node => [node.id, node]));
@@ -145,7 +145,7 @@ function powerFeeds(nodes: HardwareNode[], edges: Edge[]) {
       plugged.set(consumer, list);
       continue;
     }
-    if (connectionType(edge) !== 'ethernet') continue;
+    if (!carriesPoE(connectionType(edge) ?? '', byId.get(edge.source)!.type, byId.get(edge.target)!.type)) continue;
     if (!firstWired.has(edge.source)) firstWired.set(edge.source, edge.target);
     if (!firstWired.has(edge.target)) firstWired.set(edge.target, edge.source);
   }

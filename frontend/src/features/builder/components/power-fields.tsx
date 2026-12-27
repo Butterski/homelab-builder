@@ -1,7 +1,8 @@
 import type { HardwareNode, HardwareSpec } from '../../../types';
 import { useBuilderStore } from '../store/builder-store';
 import { NumberInput } from '../../gaming/components/number-input';
-import { isPowerSource, powerInputCount, powerOutputCount } from '../lib/power-ports';
+import { POWER_IN_PREFIX, isPowerSource, powerInputCount, powerOutputCount } from '../lib/power-ports';
+import { useState } from 'react';
 import { isNetworkNode } from '../../../lib/hardware-config';
 import { TickBox } from '../../../components/ui/tick-box';
 
@@ -30,6 +31,7 @@ type PowerKey =
  */
 export function PowerFields({ node }: { node: HardwareNode }) {
   const updateHardware = useBuilderStore(state => state.updateHardware);
+  const [poeNote, setPoeNote] = useState<string | null>(null);
 
   // Read the latest details at write time: other fields of the panel save on a delay.
   // An unset rating (null) removes the key.
@@ -105,11 +107,26 @@ export function PowerFields({ node }: { node: HardwareNode }) {
         <label className="flex items-center gap-2 text-xs">
           <TickBox
             checked={poePowered}
-            onChange={event => patchDetails('poe_powered', event.target.checked ? true : null)}
+            onChange={event => {
+              const on = event.target.checked;
+              // PoE removes the power inputs: a power cable on one would be left dangling.
+              const cabled =
+                on &&
+                useBuilderStore
+                  .getState()
+                  .edges.some(
+                    edge =>
+                      (edge.source === node.id && edge.sourceHandle?.startsWith(POWER_IN_PREFIX)) ||
+                      (edge.target === node.id && edge.targetHandle?.startsWith(POWER_IN_PREFIX)),
+                  );
+              setPoeNote(cabled ? 'A power supply has a cable; remove it first' : null);
+              if (!cabled) patchDetails('poe_powered', on ? true : null);
+            }}
           />
           Powered over Ethernet
         </label>
       )}
+      {poeNote && <p className="text-xs text-muted-foreground">{poeNote}</p>}
       {source && (
         <p className="text-xs text-muted-foreground">
           {load

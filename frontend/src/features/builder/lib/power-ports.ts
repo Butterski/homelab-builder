@@ -105,3 +105,19 @@ export function normalizePowerConnection(c: Connection): Connection | null {
   }
   return null;
 }
+
+const POE_UPLINK_TYPES: ReadonlySet<string> = new Set(['switch', 'router', 'firewall']);
+
+/**
+ * Whether a non-power link may carry a device's PoE feed: any link but a wireless one, or the wireless link
+ * between an access point and a switch, router or firewall, because the canvas
+ * draws an access point's uplink cable as wireless (pitfall 16). Mirrors
+ * dataEdge in backend/internal/wiring/poe.go.
+ */
+export function carriesPoE(connection: string, sourceType: string, targetType: string): boolean {
+  if (connection !== 'wireless') return true;
+  return (
+    (sourceType === 'access_point' && POE_UPLINK_TYPES.has(targetType)) ||
+    (targetType === 'access_point' && POE_UPLINK_TYPES.has(sourceType))
+  );
+}

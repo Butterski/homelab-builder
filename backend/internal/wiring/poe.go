@@ -56,13 +56,29 @@ func PoEClass(nodeType string, details map[string]any, handle string) string {
 	return "at"
 }
 
-// dataEdge reports whether an edge is a network cable that can carry PoE.
-func dataEdge(edge Edge) bool {
-	return edge.Type != EdgeTypePower && edge.Type != "wireless"
+// poeUplinkTypes are the devices an access point's uplink may end on.
+var poeUplinkTypes = map[string]bool{"switch": true, "router": true, "firewall": true}
+
+// dataEdge reports whether an edge is a network cable that can carry PoE:
+// any edge that is neither power nor wireless, plus a wireless edge between
+// an access_point and a switch, router or firewall, because the canvas draws
+// an access point's uplink cable as wireless (pitfall 16).
+func dataEdge(edge Edge, byID map[string]*Node) bool {
+	if edge.Type == EdgeTypePower {
+		return false
+	}
+	if edge.Type != "wireless" {
+		return true
+	}
+	source, target := byID[edge.Source], byID[edge.Target]
+	if source == nil || target == nil {
+		return false
+	}
+	return (source.Type == "access_point" && poeUplinkTypes[target.Type]) || (target.Type == "access_point" && poeUplinkTypes[source.Type])
 }
 
 // PoEFeeds maps each PoE-powered device to the PSE port feeding it: the far
-// end of its first non-power, non-wireless edge (edge order) whose far end is
+// end of its first data edge (dataEdge, edge order) whose far end is
 // a PSE port with a class other than "off". A device with no such edge is
 // absent from the map.
 func PoEFeeds(nodes []Node, edges []Edge) map[string]PoEFeed {
@@ -72,7 +88,7 @@ func PoEFeeds(nodes []Node, edges []Edge) map[string]PoEFeed {
 	}
 	out := map[string]PoEFeed{}
 	for _, edge := range edges {
-		if !dataEdge(edge) {
+		if !dataEdge(edge, byID) {
 			continue
 		}
 		for _, end := range [2][3]string{{edge.Source, edge.Target, edge.TargetHandle}, {edge.Target, edge.Source, edge.SourceHandle}} {
@@ -150,7 +166,7 @@ func poeWarnings(nodes []Node, edges []Edge, feeds map[string]PoEFeed) []Issue {
 		}
 		var cables []Edge
 		for _, edge := range edges {
-			if dataEdge(edge) && (edge.Source == node.ID || edge.Target == node.ID) && byID[edge.Source] != nil && byID[edge.Target] != nil {
+			if dataEdge(edge, byID) && (edge.Source == node.ID || edge.Target == node.ID) && byID[edge.Source] != nil && byID[edge.Target] != nil {
 				cables = append(cables, edge)
 			}
 		}

@@ -97,7 +97,7 @@ func validateBackupSettings(raw any) error {
 
 func validBackupText(text string) bool {
 	runes := utf8.RuneCountInString(text)
-	return runes >= 1 && runes <= maxBackupNameRune && utf8.ValidString(text) && !strings.ContainsRune(text, 0)
+	return runes >= 1 && runes <= maxBackupNameRune && utf8.ValidString(text) && !hasControlChars(text)
 }
 
 func validateBackupJob(job BackupJob, ids map[string]bool) error {
@@ -109,7 +109,7 @@ func validateBackupJob(job BackupJob, ids map[string]bool) error {
 	}
 	ids[job.ID] = true
 	if !validBackupText(job.Name) {
-		return errors.New("name must be 1-80 characters")
+		return errors.New("name must be 1-80 characters on one line")
 	}
 	if len(job.Sources) < 1 || len(job.Sources) > maxBackupSources {
 		return errors.New("sources must list 1 to 100 devices")
@@ -131,7 +131,7 @@ func validateBackupJob(job BackupJob, ids map[string]bool) error {
 		}
 	case "external":
 		if !validBackupText(job.Target.Label) {
-			return errors.New("target label must be 1-80 characters")
+			return errors.New("target label must be 1-80 characters on one line")
 		}
 	default:
 		return errors.New("unknown target kind")
@@ -363,7 +363,7 @@ func backupHolderOf(item backupItem, jobs []BackupJob, targetMachine map[string]
 	keys := map[string]bool{}
 	for _, job := range jobs {
 		target, exists := targetMachine[job.ID]
-		if !exists || !backupJobCovers(job, holder) {
+		if !exists || !backupJobCovers(job, item) {
 			continue
 		}
 		holder.Jobs = append(holder.Jobs, job.ID)
@@ -383,10 +383,20 @@ func backupHolderOf(item backupItem, jobs []BackupJob, targetMachine map[string]
 	return holder
 }
 
-// backupJobCovers: the holder is a source, or a guest whose host a pbs job lists.
-func backupJobCovers(job BackupJob, holder BackupHolder) bool {
+// backupJobCovers: the item is a source. A pbs job backs up virtual machines
+// and LXC guests only: those it names and those on a host it names.
+func backupJobCovers(job BackupJob, item backupItem) bool {
+	id, hostID := "", ""
+	if item.vm != nil {
+		id, hostID = item.vm.ID.String(), item.host.ID.String()
+	} else {
+		id = item.node.ID.String()
+	}
+	if job.Tool == "pbs" && (item.vm == nil || (item.vm.Type != "vm" && item.vm.Type != "lxc")) {
+		return false
+	}
 	for _, source := range job.Sources {
-		if source == holder.ID || (job.Tool == "pbs" && holder.Kind == "guest" && source == holder.HostID) {
+		if source == id || (job.Tool == "pbs" && source == hostID) {
 			return true
 		}
 	}

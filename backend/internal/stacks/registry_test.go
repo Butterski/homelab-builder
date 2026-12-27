@@ -106,11 +106,15 @@ func TestLookup(t *testing.T) {
 
 func TestByImage(t *testing.T) {
 	cases := map[string]string{
-		"ghcr.io/immich-app/immich-server:v1.2@sha256:ab": "Immich",
-		"jellyfin/jellyfin:10.8":                          "Jellyfin",
-		"docker.io/library/nextcloud:29":                  "Nextcloud",
-		"homeassistant/home-assistant":                    "Home Assistant",
-		"localhost:5000/gitea/gitea:1.2":                  "Gitea",
+		"ghcr.io/immich-app/immich-server:v1.2@sha256:ab":                            "Immich",
+		"jellyfin/jellyfin:10.8":                                                     "Jellyfin",
+		"docker.io/library/nextcloud:29":                                             "Nextcloud",
+		"homeassistant/home-assistant":                                               "Home Assistant",
+		"localhost:5000/gitea/gitea:1.2":                                             "Gitea",
+		"ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}":                "Immich",
+		"${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server}:${AUTHENTIK_TAG:-2025.10.1}": "Authentik",
+		"jellyfin/jellyfin:${TAG-latest}":                                            "Jellyfin",
+		"jellyfin/jellyfin:${TAG}":                                                   "Jellyfin",
 	}
 	for image, want := range cases {
 		if s, ok := ByImage(image); !ok || s.Name != want {

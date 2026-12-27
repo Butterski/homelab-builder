@@ -154,7 +154,7 @@ export function poolProblem(
   const others = storagePoolsOf(host).filter(entry => entry.id !== pool.id);
   const name = pool.name.trim();
   if (others.length >= 16) return `${host.name}: at most 16 storage pools`;
-  if (name.length < 1 || [...name].length > 40 || others.some(entry => entry.name.trim() === name)) {
+  if (name.length < 1 || [...name].length > 40 || others.some(entry => entry.name.trim().toLowerCase() === name.toLowerCase())) {
     return `${host.name}: pool names must be 1-40 characters and used once`;
   }
   if (!isPoolLayout(pool.layout)) return `${host.name}: pool ${name} has an unknown layout`;
@@ -181,4 +181,44 @@ export function poolProblem(
     return `${host.name}: pool ${name} needs an even number of disks`;
   }
   return null;
+}
+
+type PoolHost = Pick<HardwareNode, 'details' | 'vms' | 'internal_components'>;
+
+/** The host without the given pools: guests that used one no longer name it. */
+export function withoutPools<T extends PoolHost>(node: T, poolIds: ReadonlySet<string>): T {
+  if (poolIds.size === 0) return node;
+  const pools = storagePoolsOf(node).filter(pool => !poolIds.has(pool.id));
+  const details = { ...node.details };
+  if (pools.length > 0) details.storage_pools = pools;
+  else delete details.storage_pools;
+  const vms = node.vms?.map(vm => {
+    if (typeof vm.details?.pool !== 'string' || !poolIds.has(vm.details.pool)) return vm;
+    const rest = { ...vm.details };
+    delete rest.pool;
+    return { ...vm, details: rest };
+  });
+  return { ...node, details, ...(vms ? { vms } : {}) };
+}
+
+/**
+ * The host after its components changed: pools lose disks that are gone, and a pool
+ * left under its layout's minimum is removed with the guests' links to it.
+ */
+export function withPoolsOfComponents<T extends PoolHost>(node: T): T {
+  const pools = storagePoolsOf(node);
+  if (pools.length === 0) return node;
+  const disks = new Set(
+    (node.internal_components ?? []).filter(component => component.type === 'disk').map(component => component.id),
+  );
+  const dropped = new Set<string>();
+  const kept = pools.map(pool => {
+    const remaining = pool.disks.filter(id => disks.has(id));
+    if (remaining.length === pool.disks.length) return pool;
+    const next = { ...pool, disks: remaining };
+    if (diskSizes(node, next).length < minPoolDisks(pool.layout)) dropped.add(pool.id);
+    return next;
+  });
+  const details = { ...node.details, storage_pools: kept };
+  return withoutPools({ ...node, details }, dropped);
 }

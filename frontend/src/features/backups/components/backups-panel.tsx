@@ -25,6 +25,7 @@ import {
 import { removeJob, stopChecking, upsertJob } from '../lib/backup-writes';
 import { guestHoldsData, nodeHoldsData } from '../lib/holds-data';
 import { useBackupsPanel } from '../store/backups-panel';
+import { randomUUID } from '../../../lib/uuid';
 
 const NO_JOBS: readonly BackupJob[] = [];
 const MAX_NAME = 80;
@@ -84,7 +85,7 @@ function useChoices() {
 
 function newJob(): BackupJob {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     name: '',
     sources: [],
     target: { kind: 'external', label: '', offsite: true },

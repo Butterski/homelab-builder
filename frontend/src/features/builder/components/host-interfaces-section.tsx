@@ -112,8 +112,20 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
     if (result.count !== count) write(result.details);
   };
 
+  const [bmcNote, setBmcNote] = useState<string | null>(null);
+  // An interface set to Static without an address to start from: nothing is written until one is typed.
+  const [pendingStatic, setPendingStatic] = useState<string | null>(null);
   const setBmc = (on: boolean) => {
     const next: HardwareSpec = { ...details };
+    const cabled =
+      !on &&
+      edges.some(
+        edge =>
+          (edge.source === node.id && edge.sourceHandle === 'bmc') ||
+          (edge.target === node.id && edge.targetHandle === 'bmc'),
+      );
+    setBmcNote(cabled ? 'The BMC has a cable' : null);
+    if (cabled) return;
     if (on) next.bmc = true;
     else {
       delete next.bmc;
@@ -190,6 +202,7 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
         </label>
       </div>
       {clampNote && <p className={hintClass}>{clampNote}</p>}
+      {bmcNote && <p className={hintClass}>{bmcNote}</p>}
 
       <div className="space-y-2">
         <p className="text-xs">
@@ -199,7 +212,7 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
         {handles.map(handle => {
           const name = interfaceName(handle);
           const iface = ifaces[handle] ?? {};
-          const mode: AddressMode = iface.mode ?? 'auto';
+          const mode: AddressMode = pendingStatic === handle ? 'static' : (iface.mode ?? 'auto');
           const planned = details.iface_addresses?.[handle]?.ip;
           return (
             <div key={handle} className="space-y-1.5 rounded-md border p-2">
@@ -236,6 +249,12 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
                     disabled={locked}
                     onChange={event => {
                       const next = event.target.value as AddressMode;
+                      const start = iface.ip ?? planned;
+                      if (next === 'static' && !start) {
+                        setPendingStatic(handle);
+                        return;
+                      }
+                      if (pendingStatic === handle) setPendingStatic(null);
                       patchIface(handle, {
                         mode: next === 'auto' ? undefined : next,
                         ip: next === 'static' ? (iface.ip ?? planned) : undefined,
@@ -259,7 +278,8 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
                   disabled={locked}
                   commit={text => {
                     if (!isIPv4Address(text)) return 'Type an IPv4 address, such as 192.168.1.40';
-                    patchIface(handle, { ip: text });
+                    patchIface(handle, { mode: 'static', ip: text });
+                    if (pendingStatic === handle) setPendingStatic(null);
                     return null;
                   }}
                 />

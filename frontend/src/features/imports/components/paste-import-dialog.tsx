@@ -134,9 +134,14 @@ function PasteImportBody({ onProposal, close }: { onProposal: (proposalId: strin
         const notes = result.notes ?? [];
         toast.success(notes.length ? `${result.summary} · ${notes.length} notes` : result.summary, {
           // At most five notes, then an ellipsis.
-          description: notes.length
-            ? [...notes.slice(0, MAX_NOTES), ...(notes.length > MAX_NOTES ? ['…'] : [])].join('\n')
-            : undefined,
+          // One line each: a toast collapses newlines in plain text.
+          description: notes.length ? (
+            <span className="flex flex-col">
+              {[...notes.slice(0, MAX_NOTES), ...(notes.length > MAX_NOTES ? ['…'] : [])].map((note, i) => (
+                <span key={i}>{note}</span>
+              ))}
+            </span>
+          ) : undefined,
         });
       } else {
         setNothing(result.summary);

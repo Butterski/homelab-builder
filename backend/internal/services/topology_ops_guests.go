@@ -379,9 +379,61 @@ func (ed *topologyEditor) removeComponent(op TopologyOp) (TopologyOp, error) {
 	node := &ed.graph.Nodes[nodeIdx]
 	componentID := node.InternalComponents[componentIdx].ID
 	node.InternalComponents = append(node.InternalComponents[:componentIdx], node.InternalComponents[componentIdx+1:]...)
+	dropDiskFromPools(node, componentID)
 	resolved := op
 	resolved.Component = componentID
 	return resolved, nil
+}
+
+// dropDiskFromPools takes a removed component out of the host's storage
+// pools. A pool left too small for its layout is removed, and guests on a
+// removed pool lose details.pool.
+func dropDiskFromPools(node *NodeDTO, componentID string) {
+	pools, ok := readStoragePools(node.Details)
+	if !ok || len(pools) == 0 {
+		return
+	}
+	disks := map[string]storageDisk{}
+	for _, component := range node.InternalComponents {
+		if component.Type == "disk" {
+			disks[component.ID] = storageDiskOf(component.Name, component.Details)
+		}
+	}
+	changed := false
+	removed := map[string]bool{}
+	kept := make([]map[string]any, 0, len(pools))
+	for _, pool := range pools {
+		members := pool.Disks[:0:0]
+		touched := false
+		for _, id := range pool.Disks {
+			if id == componentID {
+				touched = true
+				continue
+			}
+			members = append(members, id)
+		}
+		pool.Disks = members
+		changed = changed || touched
+		count := len(diskSizes(disks, pool))
+		if touched && count < minPoolDisks(pool.Layout) || (pool.Layout == "single" && count != 1) || (pool.Layout == "raid10" && count%2 != 0) {
+			removed[pool.ID] = true
+			continue
+		}
+		kept = append(kept, map[string]any{"id": pool.ID, "name": pool.Name, "layout": pool.Layout, "disks": members})
+	}
+	if !changed {
+		return
+	}
+	if len(kept) == 0 {
+		delete(node.Details, "storage_pools")
+	} else {
+		node.Details["storage_pools"] = kept
+	}
+	for i := range node.VMs {
+		if pool, _ := node.VMs[i].Details["pool"].(string); pool != "" && removed[pool] {
+			delete(node.VMs[i].Details, "pool")
+		}
+	}
 }
 
 func (ed *topologyEditor) renameBuild(op TopologyOp) (TopologyOp, error) {

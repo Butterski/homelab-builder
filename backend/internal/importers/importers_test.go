@@ -3,7 +3,9 @@ package importers
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -62,7 +64,7 @@ func TestParseOPNsense(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Hostname != "edge" || len(config.Interfaces) != 3 {
+	if config.Hostname != "edge" || len(config.Interfaces) != 5 {
 		t.Fatalf("config = %+v", config)
 	}
 	byKey := map[string]FirewallInterface{}
@@ -77,6 +79,14 @@ func TestParseOPNsense(t *testing.T) {
 	}
 	if opt := byKey["opt1"]; opt.VLAN != 20 || opt.Name != "IoT DMZ" || opt.DHCPServer {
 		t.Fatalf("opt1 = %+v", opt)
+	}
+	if !byKey["opt2"].DHCPServer || !byKey["opt3"].DHCPServer {
+		t.Fatalf("Kea/dnsmasq DHCP not read: %+v %+v", byKey["opt2"], byKey["opt3"])
+	}
+	for _, key := range []string{"lo0", "lo1", "openvpn"} {
+		if _, ok := byKey[key]; ok {
+			t.Fatalf("%s should be skipped", key)
+		}
 	}
 	if len(config.StaticMaps) != 2 || config.StaticMaps[0].IP != "192.168.1.10" || config.StaticMaps[0].Hostname != "nas" || config.StaticMaps[1].Description != "Printer" {
 		t.Fatalf("maps = %+v", config.StaticMaps)
@@ -111,11 +121,36 @@ func TestGuessType(t *testing.T) {
 		{"Hikvision", "", "device", "camera"},
 		{"", "shelly-plug", "device", "smart_plug"},
 		{"Unknown", "box", "device", "other"},
+		{"Murata Manufacturing Co.", "", "device", "other"},
+		{"", "monitoring", "device", "other"},
+		{"Ring LLC", "", "device", "doorbell"},
+		{"", "ring-doorbell", "device", "doorbell"},
 	}
 	for _, c := range cases {
 		nodeType, category := GuessType(c.vendor, c.host)
 		if nodeType != c.nodeType || category != c.category {
 			t.Errorf("GuessType(%q, %q) = %s, %s", c.vendor, c.host, nodeType, category)
 		}
+	}
+}
+
+func TestParseFirewallHostileInputIsFast(t *testing.T) {
+	inputs := map[string]string{
+		"text":     "<opnsense><a>" + strings.Repeat("x&amp;", 300000) + "</a></opnsense>",
+		"comments": "<opnsense>" + strings.Repeat("<!---->x", 225000) + "</opnsense>",
+		"chunks":   "<opnsense><a>" + strings.Repeat("x<![CDATA[y]]>", 130000) + "</a></opnsense>",
+	}
+	for name, input := range inputs {
+		if len(input) < 1_700_000 || len(input) > 2_000_000 {
+			t.Fatalf("%s: %d bytes", name, len(input))
+		}
+		start := time.Now()
+		_, _ = ParseFirewall([]byte(input), "opnsense")
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("%s took %s", name, elapsed)
+		}
+	}
+	if _, err := ParseFirewall([]byte("<opnsense>"+strings.Repeat("<!---->", 200001)+"</opnsense>"), "opnsense"); err == nil || !strings.Contains(err.Error(), "more than 200000") {
+		t.Fatalf("comments are not counted: %v", err)
 	}
 }

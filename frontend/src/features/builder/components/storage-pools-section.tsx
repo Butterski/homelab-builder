@@ -19,6 +19,7 @@ import {
   poolUsedGb,
   poolWastedGb,
   storagePoolsOf,
+  withoutPools,
 } from '../lib/storage';
 
 /** Replaces the host's pools, unless the build is under review or not loaded. */
@@ -31,6 +32,17 @@ function writePools(nodeId: string, pools: StoragePool[]): boolean {
   if (pools.length > 0) details.storage_pools = pools;
   else delete details.storage_pools;
   state.updateHardware(nodeId, { details });
+  return true;
+}
+
+/** Removes a pool; the guests that used it no longer name it. */
+function removePool(nodeId: string, poolId: string): boolean {
+  const state = useBuilderStore.getState();
+  if (state.proposalPreview !== null || state.buildStatus !== 'ready') return false;
+  const node = state.hardwareNodes.find(entry => entry.id === nodeId);
+  if (!node) return false;
+  const next = withoutPools(node, new Set([poolId]));
+  state.updateHardware(nodeId, { details: next.details, vms: next.vms });
   return true;
 }
 
@@ -116,7 +128,7 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
                   className="size-7"
                   title={`Remove ${pool.name}`}
                   disabled={locked}
-                  onClick={() => writePools(nodeId, pools.filter(entry => entry.id !== pool.id))}
+                  onClick={() => removePool(nodeId, pool.id)}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>

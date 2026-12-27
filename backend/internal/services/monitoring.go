@@ -190,7 +190,30 @@ func writeNodeTarget(out *strings.Builder, ip, label, role string) {
 
 type gatusEndpoint struct {
 	name, url, condition string
+	host                 string // what tells two endpoints of one name apart
 	extra                []string
+}
+
+// uniqueGatusNames makes the names of one group unique, ignoring case: a name
+// used twice gets " (<host>)", and one still taken then gets -2, -3.
+func uniqueGatusNames(endpoints []gatusEndpoint) {
+	count := map[string]int{}
+	for _, endpoint := range endpoints {
+		count[strings.ToLower(endpoint.name)]++
+	}
+	taken := map[string]bool{}
+	for i := range endpoints {
+		name := endpoints[i].name
+		if count[strings.ToLower(name)] > 1 && endpoints[i].host != "" {
+			name += " (" + endpoints[i].host + ")"
+		}
+		unique := name
+		for n := 2; taken[strings.ToLower(unique)]; n++ {
+			unique = name + "-" + strconv.Itoa(n)
+		}
+		taken[strings.ToLower(unique)] = true
+		endpoints[i].name = unique
+	}
 }
 
 func gatusConfig(build *models.Build, guests []monitoredGuest, published map[string][]PublishedPort, labels map[string]string, domain string) string {
@@ -199,13 +222,13 @@ func gatusConfig(build *models.Build, guests []monitoredGuest, published map[str
 		if !isIPv4(node.IP) || wiring.IsPowerSource(node.Type) || node.Type == "internet" {
 			continue
 		}
-		devices = append(devices, gatusEndpoint{name: node.Name, url: "icmp://" + node.IP, condition: "[CONNECTED] == true"})
+		devices = append(devices, gatusEndpoint{name: node.Name, host: node.IP, url: "icmp://" + node.IP, condition: "[CONNECTED] == true"})
 	}
 	queryName := firstNodeLabel(build, labels)
 	for _, guest := range guests {
 		if check := guest.service.Check; check != nil {
 			if port := guest.port(check.Port, published); port != 0 {
-				endpoint := gatusEndpoint{name: guest.vm.Name}
+				endpoint := gatusEndpoint{name: guest.vm.Name, host: guest.node.Name}
 				hostPort := hostPort(guest.address, port)
 				if check.Kind == "tcp" {
 					endpoint.url, endpoint.condition = "tcp://"+hostPort, "[CONNECTED] == true"
@@ -225,7 +248,7 @@ func gatusConfig(build *models.Build, guests []monitoredGuest, published map[str
 			}
 		}
 		if guest.service.DNSServer && queryName != "" {
-			dns = append(dns, gatusEndpoint{name: guest.vm.Name, url: guest.address, condition: "[DNS_RCODE] == NOERROR", extra: []string{
+			dns = append(dns, gatusEndpoint{name: guest.vm.Name, host: guest.node.Name, url: guest.address, condition: "[DNS_RCODE] == NOERROR", extra: []string{
 				"    dns:",
 				"      query-name: " + composeValue(queryName+"."+domain),
 				"      query-type: A",
@@ -245,6 +268,7 @@ func gatusConfig(build *models.Build, guests []monitoredGuest, published map[str
 		endpoints []gatusEndpoint
 	}{{"devices", devices}, {"services", services}, {"dns", dns}} {
 		sort.SliceStable(group.endpoints, func(i, j int) bool { return group.endpoints[i].name < group.endpoints[j].name })
+		uniqueGatusNames(group.endpoints)
 		for _, endpoint := range group.endpoints {
 			fmt.Fprintf(&out, "  - name: %s\n    group: %s\n    url: %s\n    interval: 60s\n    conditions:\n      - %s\n",
 				composeValue(endpoint.name), group.name, composeValue(endpoint.url), gaming.YAMLQuote(endpoint.condition))
@@ -300,10 +324,10 @@ func homepageServices(build *models.Build, endpoints []ServiceEndpoint) string {
 			gaming.YAMLQuote(scheme+"://"+hostPort(endpoint.Address, endpoint.Port)+"/"))
 		groups[endpoint.Service.Category] = append(groups[endpoint.Service.Category], entry)
 	}
-	var routers []string
+	// Routers and firewalls join the group of the networking services: one Network group.
 	for _, node := range nodesByName(build.Nodes) {
 		if (node.Type == "router" || node.Type == "firewall") && isIPv4(node.IP) {
-			routers = append(routers, fmt.Sprintf("    - %s:\n        icon: mdi-router-network\n        href: %s\n        ping: %s\n",
+			groups["networking"] = append(groups["networking"], fmt.Sprintf("    - %s:\n        icon: mdi-router-network\n        href: %s\n        ping: %s\n",
 				composeValue(node.Name), gaming.YAMLQuote("http://"+node.IP+"/"), node.IP))
 		}
 	}
@@ -329,13 +353,6 @@ func homepageServices(build *models.Build, endpoints []ServiceEndpoint) string {
 		written = true
 		fmt.Fprintf(&out, "- %s:\n", composeValue(homepageGroupLabel(category)))
 		for _, entry := range entries {
-			out.WriteString(entry)
-		}
-	}
-	if len(routers) > 0 {
-		written = true
-		out.WriteString("- Network:\n")
-		for _, entry := range routers {
 			out.WriteString(entry)
 		}
 	}

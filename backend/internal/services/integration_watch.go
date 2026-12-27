@@ -50,7 +50,12 @@ func autoSyncRoundOnce(ctx context.Context, db *gorm.DB, integrations *Integrati
 			continue
 		}
 		if _, err := integrations.Sync(ctx, row.UserID, row.ID); err != nil {
-			if !errors.Is(err, ErrIntegrationBusy) {
+			if errors.Is(err, ErrIntegrationBusy) {
+				// Nothing was read: restore the previous attempt so the next round tries again.
+				if err := db.Model(&models.Integration{}).Where("id = ?", row.ID).Update("auto_sync_attempt_at", row.AutoSyncAttemptAt).Error; err != nil {
+					log.Printf("integration watch: %v", err)
+				}
+			} else {
 				log.Printf("integration watch: reading %s failed: %v", row.ID, err)
 			}
 			continue
@@ -64,7 +69,7 @@ func autoSyncRoundOnce(ctx context.Context, db *gorm.DB, integrations *Integrati
 // dueForAutoSync lists the integrations the watcher reads in this round.
 func dueForAutoSync(db *gorm.DB, now time.Time) ([]models.Integration, error) {
 	var rows []models.Integration
-	err := db.Select("id", "user_id").
+	err := db.Select("id", "user_id", "auto_sync_attempt_at").
 		Where("auto_sync = ? AND source = ?", true, proxmox.SourceAPI).
 		Where("synced_at IS NULL OR synced_at < ?", now.Add(-autoSyncEvery)).
 		Where("auto_sync_attempt_at IS NULL OR auto_sync_attempt_at < ?", now.Add(-autoSyncRetry)).

@@ -102,8 +102,12 @@ func TestBackupReport_PBSCoversGuestsOfHost(t *testing.T) {
 	build, _, nas, server := backupBuild()
 	job := backupJob("PBS", "pbs", "daily", BackupTarget{Kind: "node", ID: server.ID.String()}, nas.ID.String())
 	report := BackupReportFor(withBackups(build, job))
-	if holderOf(t, report, "Plex").Copies != 2 || holderOf(t, report, "Nextcloud").Copies != 2 {
-		t.Fatalf("pbs job should cover the host's guests: %+v", report.Holders)
+	if holderOf(t, report, "Plex").Copies != 2 {
+		t.Fatalf("pbs job should cover the host's vm: %+v", report.Holders)
+	}
+	// PBS backs up vm and lxc guests only: not the Docker container, not the host.
+	if holderOf(t, report, "Nextcloud").Copies != 1 || holderOf(t, report, "NAS").Copies != 1 {
+		t.Fatalf("pbs job covers only vm and lxc guests: %+v", report.Holders)
 	}
 }
 
@@ -217,5 +221,48 @@ func TestValidateNetworkBackupIssuesOptIn(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"message":"NAS holds data and no backup job covers it.","code":"backup_missing"`) {
 		t.Fatalf("missing backup_missing: %s", raw)
+	}
+}
+
+func TestBackupFiles_ResticSafetyAndLeftOut(t *testing.T) {
+	build, _, nas, server := backupBuild()
+	nas.VirtualMachines = append(nas.VirtualMachines, testGuest("My App", "container", nil))
+	build.Nodes[1] = nas
+	job := backupJob(`100% done\`, "restic", "daily", BackupTarget{Kind: "node", ID: server.ID.String()},
+		nas.VirtualMachines[0].ID.String(), nas.VirtualMachines[2].ID.String())
+	files := configBundle(withBackups(build, job), nil).Backups
+	service := backupFile(t, files, ".service")
+	if !strings.Contains(service, `Description=restic backup "100%% done" of NAS`+"\n") {
+		t.Fatalf("description not escaped:\n%s", service)
+	}
+	if !strings.Contains(service, "restic forget --prune --retry-lock 10m ") {
+		t.Fatalf("forget without retry-lock:\n%s", service)
+	}
+	if env := backupFile(t, files, ".env.example"); !strings.Contains(env, "restic init") {
+		t.Fatalf("env does not say to init:\n%s", env)
+	}
+	if readme := backupFile(t, files, "/README.md"); !strings.Contains(readme, "My App on NAS was left out") {
+		t.Fatalf("readme:\n%s", readme)
+	}
+}
+
+func TestBackupSettingsRefuseControlCharacters(t *testing.T) {
+	for _, job := range []BackupJob{
+		backupJob("Night\nExecStart=/bin/sh", "restic", "daily", BackupTarget{Kind: "external", Label: "B2"}, "x"),
+		backupJob("Nightly", "restic", "daily", BackupTarget{Kind: "external", Label: "B2\r\nx"}, "x"),
+	} {
+		if err := validateBuildSettings(map[string]any{"backups": map[string]any{"jobs": []any{job}}}); !errors.Is(err, ErrInvalidTopology) {
+			t.Fatalf("control character accepted: %v", err)
+		}
+	}
+}
+
+func TestBackupFiles_PBSExternalServerIsOneWord(t *testing.T) {
+	pve := testHost("PVE", "server", "192.168.1.10", testGuest("Web", "vm", nil))
+	build := &models.Build{Name: "Lab", Nodes: []models.Node{pve}}
+	job := backupJob("Guests", "pbs", "daily", BackupTarget{Kind: "external", Label: "PBS box; rm -rf /"}, pve.VirtualMachines[0].ID.String())
+	script := backupFile(t, configBundle(withBackups(build, job), nil).Backups, "pbs-guests.sh")
+	if !strings.Contains(script, `--server 'PBS box; rm -rf /' `) {
+		t.Fatalf("server is not one shell word:\n%s", script)
 	}
 }

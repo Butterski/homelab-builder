@@ -110,6 +110,7 @@ describe('poolProblem', () => {
 
   it('gives the reason the save would refuse', () => {
     expect(poolProblem(node, pool({ name: 'tank' }))).toBe('NAS: pool names must be 1-40 characters and used once');
+    expect(poolProblem(node, pool({ name: 'Tank' }))).toBe('NAS: pool names must be 1-40 characters and used once');
     expect(poolProblem(node, pool({ disks: ['a'] }))).toBe('NAS: disk Disk a is in two pools');
     expect(poolProblem(node, pool({ disks: ['zz'] }))).toBe(
       'NAS: pool fast uses zz, which is not a disk of this host',

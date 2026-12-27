@@ -5,9 +5,10 @@ import { Label } from '@/components/ui/label';
 import type { IPv6Settings } from '@/features/builder/api/builds';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { generatePrivatePrefix, ipv6PrefixError } from '@/lib/ipv6';
+import { withLiveSubnets } from '../lib/plan-writes';
 
 /** The IPv6 settings of the build: whether it is planned, and the prefix every network's /64 comes from. */
-export function IPv6Section({ locked }: { locked: boolean }) {
+export function IPv6Section({ locked, networkIds }: { locked: boolean; networkIds: readonly string[] }) {
   const settings = useBuilderStore(state => state.buildSettings.ipv6);
   const setIPv6Settings = useBuilderStore(state => state.setIPv6Settings);
   const stored = settings?.prefix ?? '';
@@ -22,7 +23,7 @@ export function IPv6Section({ locked }: { locked: boolean }) {
 
   const write = (enabled: boolean, prefix: string) => {
     if (locked) return;
-    setIPv6Settings({ ...settings, enabled, prefix });
+    setIPv6Settings(withLiveSubnets({ ...settings, enabled, prefix }, networkIds));
   };
 
   const commitPrefix = (text: string) => {
@@ -119,10 +120,12 @@ export function IPv6Section({ locked }: { locked: boolean }) {
 export function SubnetInput({
   networkId,
   name,
+  networkIds,
   locked,
 }: {
   networkId: string;
   name: string;
+  networkIds: readonly string[];
   locked: boolean;
 }) {
   const settings = useBuilderStore(state => state.buildSettings.ipv6);
@@ -139,7 +142,7 @@ export function SubnetInput({
       setError(null);
       return;
     }
-    const subnets = { ...settings.subnets };
+    const subnets = { ...withLiveSubnets(settings, networkIds).subnets };
     if (text === '') {
       delete subnets[networkId];
     } else {

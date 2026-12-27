@@ -1,6 +1,9 @@
 package importers
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 type vendorRule struct {
 	substrings     []string
@@ -23,7 +26,26 @@ var vendorRules = []vendorRule{
 	{[]string{"nintendo", "sony interactive", "microsoft"}, "console", ""},
 }
 
-// GuessType picks a node type (and a device category) from the MAC vendor, then the hostname; case-insensitive substrings.
+var uswPattern = regexp.MustCompile(`(^|[^a-z])usw`)
+
+var vendorPatterns = func() map[string]*regexp.Regexp {
+	out := map[string]*regexp.Regexp{}
+	for _, rule := range vendorRules {
+		for _, s := range rule.substrings {
+			out[s] = wordPattern(s)
+		}
+	}
+	return out
+}()
+
+// wordPattern matches a name as whole words: not inside a longer run of
+// letters, so "ring" matches "Ring LLC" and "ring-doorbell" but not
+// "Murata Manufacturing" or "monitoring". Digits may follow ("pi4").
+func wordPattern(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^a-z])` + regexp.QuoteMeta(name) + `($|[^a-z])`)
+}
+
+// GuessType picks a node type (and a device category) from the MAC vendor, then the hostname; case-insensitive whole words.
 func GuessType(vendor, hostname string) (nodeType, category string) {
 	host := strings.ToLower(hostname)
 	for _, text := range []string{strings.ToLower(vendor), host} {
@@ -32,8 +54,8 @@ func GuessType(vendor, hostname string) (nodeType, category string) {
 		}
 		for _, rule := range vendorRules {
 			for _, s := range rule.substrings {
-				if strings.Contains(text, s) {
-					if rule.nodeType == "access_point" && strings.Contains(host, "usw") {
+				if vendorPatterns[s].MatchString(text) {
+					if rule.nodeType == "access_point" && uswPattern.MatchString(host) {
 						return "switch", ""
 					}
 					return rule.nodeType, rule.kind

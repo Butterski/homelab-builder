@@ -135,36 +135,42 @@ variable "ssh_public_keys" {
 		}
 		diskGB := detailFloat(details, guestDiskKey)
 		ipConfig := tofuIPConfig(g.vm, entries[vmID], networks)
+		existing := int(detailFloat(details, guestVMIDKey))
+		// An adopted guest is never replaced or changed by a plan made from HLBuilder's figures.
+		lifecycle := ""
+		if existing > 0 {
+			lifecycle = "  lifecycle {\n    prevent_destroy = true\n    ignore_changes  = all\n  }\n"
+		}
 
 		if g.vm.Type == "vm" {
 			fmt.Fprintf(&out, "\nresource \"proxmox_virtual_environment_vm\" %q {\n", resource)
-			fmt.Fprintf(&out, "  node_name       = %q\n  vm_id           = %d\n  name            = %q\n  tags            = [\"hlbuilder\"]\n  stop_on_destroy = true\n",
-				nodeName, vmids[vmID], label)
+			fmt.Fprintf(&out, "  node_name       = %s\n  vm_id           = %d\n  name            = %s\n  tags            = [\"hlbuilder\"]\n  stop_on_destroy = true\n",
+				hclString(nodeName), vmids[vmID], hclString(label))
 			if diskGB > 0 {
 				fmt.Fprintf(&out, "  # disk: %s GB planned; resize the clone's disk to it after the first apply.\n", formatTofuNumber(diskGB))
 			}
 			fmt.Fprintf(&out, "  clone { vm_id = var.vm_template_id }\n  agent { enabled = false }\n  cpu { cores = %d }\n  memory { dedicated = %d }\n"+
-				"  network_device { bridge = var.bridge }\n  initialization {\n%s    user_account {\n      username = var.vm_username\n      keys     = var.ssh_public_keys\n    }\n  }\n}\n",
-				cores, memory, ipConfig)
+				"  network_device { bridge = var.bridge }\n  initialization {\n    datastore_id = var.datastore_id\n%s    user_account {\n      username = var.vm_username\n      keys     = var.ssh_public_keys\n    }\n  }\n%s}\n",
+				cores, memory, ipConfig, lifecycle)
 		} else {
-			size := "8"
+			size := 8
 			if diskGB > 0 {
-				size = formatTofuNumber(diskGB)
+				size = int(math.Ceil(diskGB))
 			}
 			fmt.Fprintf(&out, "\nresource \"proxmox_virtual_environment_container\" %q {\n", resource)
-			fmt.Fprintf(&out, "  node_name    = %q\n  vm_id        = %d\n  tags         = [\"hlbuilder\"]\n  unprivileged = true\n"+
-				"  initialization {\n    hostname = %q\n%s    user_account { keys = var.ssh_public_keys }\n  }\n"+
-				"  cpu { cores = %d }\n  memory { dedicated = %d }\n  disk {\n    datastore_id = var.datastore_id\n    size         = %s\n  }\n"+
+			fmt.Fprintf(&out, "  node_name    = %s\n  vm_id        = %d\n  tags         = [\"hlbuilder\"]\n  unprivileged = true\n"+
+				"  initialization {\n    hostname = %s\n%s    user_account { keys = var.ssh_public_keys }\n  }\n"+
+				"  cpu { cores = %d }\n  memory { dedicated = %d }\n  disk {\n    datastore_id = var.datastore_id\n    size         = %d\n  }\n"+
 				"  network_interface {\n    name   = \"eth0\"\n    bridge = var.bridge\n  }\n"+
-				"  operating_system {\n    template_file_id = var.lxc_template_file_id\n    type             = \"debian\"\n  }\n}\n",
-				nodeName, vmids[vmID], label, ipConfig, cores, memory, size)
+				"  operating_system {\n    template_file_id = var.lxc_template_file_id\n    type             = \"debian\"\n  }\n%s}\n",
+				hclString(nodeName), vmids[vmID], hclString(label), ipConfig, cores, memory, size, lifecycle)
 		}
-		if existing := int(detailFloat(details, guestVMIDKey)); existing > 0 {
+		if existing > 0 {
 			kind := "proxmox_virtual_environment_container"
 			if g.vm.Type == "vm" {
 				kind = "proxmox_virtual_environment_vm"
 			}
-			fmt.Fprintf(&imports, "\nimport {\n  to = %s.%s\n  id = \"%s/%d\"\n}\n", kind, resource, nodeName, existing)
+			fmt.Fprintf(&imports, "\nimport {\n  to = %s.%s\n  id = %s\n}\n", kind, resource, hclString(fmt.Sprintf("%s/%d", nodeName, existing)))
 		}
 	}
 	out.WriteString(imports.String())
@@ -184,7 +190,7 @@ ssh_public_keys = ["ssh-ed25519 AAAA..."]
 This needs OpenTofu or Terraform 1.6 or later, and a Proxmox API token that may create virtual machines and containers.
 Copy terraform.tfvars.example to terraform.tfvars and fill in the endpoint, the token and the templates.
 Run tofu init, then tofu plan to see what changes, then tofu apply.
-Guests that already exist on the cluster are adopted by the import blocks, not created again.
+Guests that already exist on the cluster are adopted by the import blocks, not created again; their lifecycle blocks keep tofu from changing or destroying them.
 Containers (Docker) are deployed with the compose files of the deployment folder, not here.
 `
 	return []GeneratedFile{
@@ -192,6 +198,36 @@ Containers (Docker) are deployed with the compose files of the deployment folder
 		{Path: "provisioning/proxmox/terraform.tfvars.example", Title: "OpenTofu variables", Content: tfvars},
 		{Path: "provisioning/proxmox/README.md", Title: "OpenTofu README", Content: readme},
 	}
+}
+
+// hclString writes a value as an HCL string literal: quotes and backslashes
+// escaped, control characters as escapes, and the template openers ${ and %{
+// doubled so they stay literal text.
+func hclString(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i, r := range value {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case isLineBreaking(r):
+			fmt.Fprintf(&b, `\u%04X`, r)
+		case (r == '$' || r == '%') && strings.HasPrefix(value[i+1:], "{"):
+			b.WriteRune(r)
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // tofuResourceName turns a DNS label into an OpenTofu resource name.
@@ -232,7 +268,7 @@ func tofuIPConfig(vm models.VirtualMachine, entry AddressEntry, networks map[str
 	if gateway == "" {
 		return fmt.Sprintf("    ip_config {\n      ipv4 { address = \"%s/%s\" }\n    }\n", ip, prefix)
 	}
-	return fmt.Sprintf("    ip_config {\n      ipv4 {\n        address = \"%s/%s\"\n        gateway = %q\n      }\n    }\n", ip, prefix, gateway)
+	return fmt.Sprintf("    ip_config {\n      ipv4 {\n        address = \"%s/%s\"\n        gateway = %s\n      }\n    }\n", ip, prefix, hclString(gateway))
 }
 
 func formatTofuNumber(value float64) string {

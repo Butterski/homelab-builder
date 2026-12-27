@@ -57,6 +57,7 @@ import {
 } from '../lib/power-ports';
 import { isNatDownstreamEdge } from '../lib/network-zone';
 import { withFreshChildIds } from '../lib/hardware-instance';
+import { walkZone } from '../lib/zone-walk';
 import { installComponent, placeDevice } from '../../inventory/lib/place';
 import type { InventoryDragData } from '../../inventory/lib/inventory';
 import { useUpgradeHints } from '../../inventory/hooks/use-upgrade-hints';
@@ -726,7 +727,6 @@ const Flow = React.memo(function Flow() {
     canvasHardware.filter(isNatProvider).forEach(natNode => {
       if (!visualPreferences.showNatZones) return;
       const natId = natNode.id;
-      const visited = new Set<string>();
       const queue: string[] = [];
 
       (edgeByNode.get(natId) || []).forEach(edge => {
@@ -738,21 +738,16 @@ const Flow = React.memo(function Flow() {
         }
       });
 
-      while (queue.length > 0) {
-        const id = queue.shift()!;
-        if (visited.has(id) || id === natId) continue;
-        const hardware = hardwareById.get(id);
-        if (!hardware || isUpstreamAnchor(hardware)) continue;
-
-        visited.add(id);
-
-        if (isNatProvider(hardware)) continue;
-
-        (edgeByNode.get(id) || []).forEach(edge => {
-          const nextId = edge.source === id ? edge.target : edge.source;
-          if (nextId !== natId && !visited.has(nextId)) queue.push(nextId);
-        });
-      }
+      const visited = walkZone(
+        queue,
+        id => edgeByNode.get(id) || [],
+        id => {
+          if (id === natId) return false;
+          const hardware = hardwareById.get(id);
+          return !!hardware && !isUpstreamAnchor(hardware);
+        },
+        id => !isNatProvider(hardwareById.get(id)),
+      );
 
       const childNodes = [...visited]
         .map(id => reactFlowById.get(id))
@@ -782,24 +777,12 @@ const Flow = React.memo(function Flow() {
       : [];
     routers.forEach(router => {
       const routerId = router.id;
-      const visited = new Set<string>();
-      const queue = [routerId];
-
-      while (queue.length > 0) {
-        const id = queue.shift()!;
-        if (visited.has(id)) continue;
-        const hardware = hardwareById.get(id);
-        if (!hardware || natChildIds.has(id)) continue;
-
-        visited.add(id);
-
-        if (id !== routerId && isNatProvider(hardware)) continue;
-
-        (edgeByNode.get(id) || []).forEach(edge => {
-          const nextId = edge.source === id ? edge.target : edge.source;
-          if (!visited.has(nextId) && !natChildIds.has(nextId)) queue.push(nextId);
-        });
-      }
+      const visited = walkZone(
+        [routerId],
+        id => edgeByNode.get(id) || [],
+        id => hardwareById.has(id) && !natChildIds.has(id),
+        id => id === routerId || !isNatProvider(hardwareById.get(id)),
+      );
 
       const members = [...visited]
         .map(id => reactFlowById.get(id))

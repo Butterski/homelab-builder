@@ -140,7 +140,7 @@ func All() []Service {
 // repository reduces an image reference to its repository path: no digest,
 // tag, registry host or library/ prefix; lower case.
 func repository(image string) string {
-	ref := strings.ToLower(strings.TrimSpace(image))
+	ref := strings.ToLower(expandDefaults(strings.TrimSpace(image)))
 	if at := strings.Index(ref, "@"); at >= 0 {
 		ref = ref[:at]
 	}
@@ -151,4 +151,28 @@ func repository(image string) string {
 		ref = rest
 	}
 	return strings.TrimPrefix(ref, "library/")
+}
+
+// expandDefaults replaces each ${VAR:-default} and ${VAR-default} with its
+// default and drops a bare ${VAR}, as Compose does with the variable unset.
+func expandDefaults(ref string) string {
+	var out strings.Builder
+	for {
+		start := strings.Index(ref, "${")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(ref[start:], "}")
+		if end < 0 {
+			break
+		}
+		out.WriteString(ref[:start])
+		inner := ref[start+2 : start+end]
+		if i := strings.Index(inner, "-"); i >= 0 {
+			out.WriteString(inner[i+1:])
+		}
+		ref = ref[start+end+1:]
+	}
+	out.WriteString(ref)
+	return out.String()
 }

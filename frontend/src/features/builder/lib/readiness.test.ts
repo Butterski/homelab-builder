@@ -54,6 +54,23 @@ describe('computeReadinessReport', () => {
     expect(section(report, 'power').message).toBe('3 of 3 devices have a power cable; 3 are on a UPS.');
   });
 
+  it('feeds an access point over its wireless uplink to a PoE switch', () => {
+    const poe = { ...node('switch', 'switch'), details: { poe_budget_w: 64 } } as HardwareNode;
+    const ap = { ...node('ap', 'access_point'), details: { poe_powered: true } } as HardwareNode;
+    const report = computeReadinessReport(
+      input({
+        hardwareNodes: [node('router', 'router'), poe, ap, node('ups', 'ups')],
+        edges: [
+          cable('router', 'switch'),
+          { id: 'w', source: 'switch', target: 'ap', data: { connection_type: 'wireless' } },
+          plug('router', 0),
+          plug('switch', 1),
+        ],
+      }),
+    );
+    expect(section(report, 'power').message).toBe('3 of 3 devices have a power cable; 3 are on a UPS.');
+  });
+
   it('lowers resilience by 12 per single point of failure', () => {
     const base = section(computeReadinessReport(input()), 'resilience').score;
     const withSpofs = section(computeReadinessReport(input({ spofs: [spof('router'), spof('switch')] })), 'resilience').score;

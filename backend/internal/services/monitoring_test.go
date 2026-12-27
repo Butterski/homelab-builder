@@ -86,3 +86,28 @@ func TestPublishedPortFor(t *testing.T) {
 		t.Errorf("own address port = %d", got)
 	}
 }
+
+func TestMonitoringFiles_UniqueGatusNamesAndOneNetworkGroup(t *testing.T) {
+	build := monitoringBuild()
+	other := testHost("Server", "server", "192.168.1.101", testGuest("jellyfin", "container", nil))
+	build.Nodes = append(build.Nodes, other, testHost("NAS", "server", "192.168.1.102"))
+	bundle := configBundle(build, nil)
+
+	gatus := monitoringFile(t, bundle, "monitoring/gatus.yaml")
+	for _, want := range []string{`name: "Jellyfin (NAS)"`, `name: "jellyfin (Server)"`, `name: "NAS (192.168.1.100)"`, `name: "NAS (192.168.1.102)"`} {
+		if !strings.Contains(gatus, want) {
+			t.Errorf("gatus.yaml lacks %q:\n%s", want, gatus)
+		}
+	}
+	endpoints := []gatusEndpoint{{name: "A", host: "h"}, {name: "a", host: "h"}}
+	uniqueGatusNames(endpoints)
+	if endpoints[0].name != "A (h)" || endpoints[1].name != "a (h)-2" {
+		t.Errorf("same name and host: %+v", endpoints)
+	}
+
+	bundle = configBundle(monitoringBuild(testGuest("Nginx Proxy Manager", "container", nil)), nil)
+	homepage := monitoringFile(t, bundle, "dashboard/services.yaml")
+	if strings.Count(homepage, "- Network:") != 1 || !strings.Contains(homepage, "ping: 192.168.1.1") || !strings.Contains(homepage, "Nginx Proxy Manager") {
+		t.Errorf("services.yaml must have one Network group with the router and the proxy:\n%s", homepage)
+	}
+}

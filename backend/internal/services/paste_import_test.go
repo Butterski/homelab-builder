@@ -78,7 +78,7 @@ func TestPasteImportCompose(t *testing.T) {
 		t.Fatalf("add server: %v", err)
 	}
 	imports := NewPasteImportService(f.tx, f.builds, f.proposals)
-	text := "services:\n  media:\n    image: jellyfin/jellyfin:10.8\n  custom:\n    image: example/app:1.0\n"
+	text := "services:\n  media:\n    image: jellyfin/jellyfin:10.8\n  media2:\n    image: jellyfin/jellyfin:10.8\n  custom:\n    image: example/app:1.0\n"
 
 	if _, err := imports.Import(f.userID, f.build.ID, PasteImportRequest{Format: "compose", Text: text, HostID: f.router}); !errors.Is(err, ErrPasteInput) {
 		t.Fatalf("router as host: %v", err)
@@ -87,7 +87,7 @@ func TestPasteImportCompose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	if result.Summary != "Import from Docker Compose: 2 containers on Docker host" {
+	if result.Summary != "Import from Docker Compose: 3 containers on Docker host" {
 		t.Fatalf("summary = %q", result.Summary)
 	}
 	var proposal models.BuildProposal
@@ -95,11 +95,17 @@ func TestPasteImportCompose(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops := pastedOps(t, &proposal)
-	var jellyfin *TopologyOp
+	var jellyfin, second *TopologyOp
 	for i := range ops {
-		if *ops[i].Name == "Jellyfin" {
+		switch *ops[i].Name {
+		case "Jellyfin":
 			jellyfin = &ops[i]
+		case "media2":
+			second = &ops[i]
 		}
+	}
+	if second == nil || second.CatalogServiceID == "" {
+		t.Fatalf("the second Jellyfin service was not imported: %+v", ops)
 	}
 	if jellyfin == nil || jellyfin.Op != "add_vm" || jellyfin.Type != "container" || jellyfin.CatalogServiceID == "" {
 		t.Fatalf("ops = %+v", ops)
@@ -167,5 +173,38 @@ func TestPasteImportFirewall(t *testing.T) {
 	if fw.Type != "firewall" || *fw.Name != "edge" || fw.PortConfig["target-0"]["role"] != "wan" ||
 		fw.PortConfig["eth0"]["address"] != "10.0.10.1/24" || fw.PortConfig["eth1"]["role"] != "dmz" {
 		t.Fatalf("firewall op = %+v", fw)
+	}
+}
+
+func TestPasteImportFirewallAlreadyPlanned(t *testing.T) {
+	f := newProposalFixture(t)
+	imports := NewPasteImportService(f.tx, f.builds, f.proposals)
+	text := `<pfsense><system><hostname>gw</hostname></system><interfaces>
+<wan><enable/><ipaddr>dhcp</ipaddr></wan>
+<lan><enable/><ipaddr>192.168.1.1</ipaddr><subnet>24</subnet></lan></interfaces></pfsense>`
+	result, err := imports.Import(f.userID, f.build.ID, PasteImportRequest{Format: "pfsense", Text: text})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if result.Outcome != "nothing" || len(result.Notes) != 1 || result.Notes[0] != "gw: already in the plan as Router" {
+		t.Fatalf("result = %+v", result)
+	}
+
+	// A port address of a firewall in the plan matches too; new reservations still import.
+	build := f.reload(t)
+	input, _ := BuildToSyncInput(build)
+	input.Nodes = append(input.Nodes, NodeDTO{ID: uuid.NewString(), Type: "firewall", Name: "Edge", X: 400, Y: 80,
+		Details: map[string]any{"ports": 2, "port_config": map[string]any{"eth0": map[string]any{"role": "lan", "address": "10.0.50.1/24"}}}})
+	if _, err := f.builds.UpdateAndCalculate(build.ID, f.userID, input, f.ip); err != nil {
+		t.Fatalf("add firewall: %v", err)
+	}
+	text = `<opnsense><interfaces><lan><enable>1</enable><ipaddr>10.0.50.1</ipaddr><subnet>24</subnet></lan></interfaces>
+<dhcpd><lan><staticmap><mac>aa:bb:cc:00:00:07</mac><ipaddr>10.0.50.7</ipaddr><hostname>cam</hostname></staticmap></lan></dhcpd></opnsense>`
+	result, err = imports.Import(f.userID, f.build.ID, PasteImportRequest{Format: "opnsense", Text: text})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if result.Summary != "Import from OPNsense: 1 devices" || result.Notes[0] != "OPNsense: already in the plan as Edge" {
+		t.Fatalf("result = %+v", result)
 	}
 }

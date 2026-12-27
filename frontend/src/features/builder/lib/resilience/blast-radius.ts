@@ -4,7 +4,7 @@ import type { TrafficReport } from '../../../traffic/api/traffic';
 import { isPowerSource } from '../../../../lib/hardware-config';
 import { isGatewayNode } from '../gateways';
 import { isSecondaryHandle } from '../host-interfaces';
-import { POWER_IN_PREFIX, powerHandleIndex, powerInputCount } from '../power-ports';
+import { POWER_IN_PREFIX, carriesPoE, powerHandleIndex, powerInputCount } from '../power-ports';
 
 // What stops when one device fails: power first, then the network walk from
 // the gateways and from the Internet node. Pure; mirrors the PoE feed rule of
@@ -97,7 +97,7 @@ function buildGraph(input: BlastInput): Graph {
       continue;
     }
     const type = connectionType(edge);
-    if (type === 'ethernet') {
+    if (carriesPoE(type, nodes[s].type, nodes[t].type)) {
       if (firstWired[s] < 0) firstWired[s] = t;
       if (firstWired[t] < 0) firstWired[t] = s;
     }

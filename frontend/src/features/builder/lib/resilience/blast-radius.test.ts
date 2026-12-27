@@ -110,6 +110,19 @@ describe('blastRadius: power', () => {
     const result = blastRadius(input(nodes, edges), 'poe');
     expect(sorted(result.down)).toEqual(['camera', 'poe']);
   });
+
+  it('takes down an access point fed over its wireless uplink from a PoE switch', () => {
+    const nodes = [
+      node('router', 'router'),
+      node('poe', 'switch', { poe_budget_w: 64 }),
+      node('ap', 'access_point', { poe_powered: true }),
+    ];
+    const edges: Edge[] = [
+      link('router', 'poe'),
+      { id: 'w', source: 'poe', target: 'ap', data: { connection_type: 'wireless' } },
+    ];
+    expect(sorted(blastRadius(input(nodes, edges), 'poe').down)).toEqual(['ap', 'poe']);
+  });
 });
 
 describe('blastRadius: DNS', () => {

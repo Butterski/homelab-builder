@@ -73,6 +73,7 @@ func resticFiles(job BackupJob, folder string, items map[string]backupItem, depl
 		paths       map[string]bool
 	}
 	locations := map[string]*location{}
+	var leftOut []string
 	add := func(id, name string, paths ...string) {
 		loc := locations[id]
 		if loc == nil {
@@ -93,6 +94,9 @@ func resticFiles(job BackupJob, folder string, items map[string]backupItem, depl
 		case item.vm.Type == "container":
 			if paths := containerBackupPaths(source, deployments); len(paths) > 0 {
 				add(item.host.ID.String(), item.host.Name, paths...)
+			} else {
+				leftOut = append(leftOut, fmt.Sprintf("%s on %s was left out: it is not a container of the service library in a host's compose file, so its data folders are unknown.\n",
+					oneLine(item.vm.Name), oneLine(item.host.Name)))
 			}
 		default:
 			add(source, item.vm.Name, "/etc", "/home", "/srv", "/var/lib")
@@ -124,8 +128,8 @@ After=network-online.target
 Type=oneshot
 EnvironmentFile=/etc/restic/%s.env
 ExecStart=/usr/bin/restic backup %s
-ExecStart=/usr/bin/restic forget --prune %s
-`, oneLine(job.Name), oneLine(loc.name), folder, strings.Join(paths, " "), resticKeep(job.Keep))
+ExecStart=/usr/bin/restic forget --prune --retry-lock 10m %s
+`, unitText(job.Name), unitText(loc.name), folder, strings.Join(paths, " "), resticKeep(job.Keep))
 		timer := fmt.Sprintf(`[Unit]
 Description=Run %s.service
 
@@ -143,7 +147,17 @@ WantedBy=timers.target
 			GeneratedFile{Path: dir + unit + ".env.example", Title: job.Name, Content: env},
 		)
 	}
+	if len(leftOut) > 0 {
+		files = append(files, GeneratedFile{Path: "backup/" + folder + "/README.md", Title: job.Name,
+			Content: fmt.Sprintf("# Backup job \"%s\"\n%s", oneLine(job.Name), strings.Join(leftOut, ""))})
+	}
 	return files
+}
+
+// unitText writes stored text into a systemd unit line: one line, the
+// specifier sign doubled, and no trailing backslash that would join the next line.
+func unitText(text string) string {
+	return strings.TrimRight(strings.ReplaceAll(oneLine(text), "%", "%%"), "\\ ")
 }
 
 // containerBackupPaths: the stack folder and the named volumes of a deployed container.
@@ -187,6 +201,8 @@ func resticKeep(keep BackupKeep) string {
 
 func resticEnvExample(job BackupJob, folder string, items map[string]backupItem, planned map[string]string) string {
 	var b strings.Builder
+	b.WriteString("# Copy to /etc/restic/" + folder + ".env, put the repository password in /etc/restic/" + folder + ".password,\n")
+	b.WriteString("# then create the repository once: set -a; . /etc/restic/" + folder + ".env; restic init\n")
 	b.WriteString("RESTIC_PASSWORD_FILE=/etc/restic/" + folder + ".password\n")
 	if job.Target.Kind == "external" {
 		fmt.Fprintf(&b, "# the repository of %s, e.g. s3:…, b2:<bucket>:<path>, rest:https://…\nRESTIC_REPOSITORY=\n", oneLine(job.Target.Label))
@@ -228,7 +244,7 @@ func pbsFile(build *models.Build, job BackupJob, folder string, items map[string
 		if item.vm == nil {
 			continue
 		}
-		if vmid, ok := vmids[id]; ok && !seen[vmid] && backupJobCovers(job, BackupHolder{ID: id, Kind: "guest", HostID: item.host.ID.String()}) {
+		if vmid, ok := vmids[id]; ok && !seen[vmid] && backupJobCovers(job, item) {
 			seen[vmid] = true
 			ids = append(ids, vmid)
 		}

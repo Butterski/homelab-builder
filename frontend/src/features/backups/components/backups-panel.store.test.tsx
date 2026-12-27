@@ -92,6 +92,22 @@ describe('BackupsPanel on the builder store', () => {
     expect(screen.getByRole('button', { name: 'Stop checking backups' })).toBeInTheDocument();
   });
 
+  it('adds a job where crypto.randomUUID is missing (plain HTTP)', async () => {
+    await screen.findByRole('rowheader', { name: 'NAS' });
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Add a job' }));
+      const form = screen.getByRole('form', { name: 'Backup job' });
+      fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Nightly' } });
+      fireEvent.click(within(form).getByLabelText('NAS'));
+      fireEvent.change(within(form).getByLabelText('Stores to'), { target: { value: 'node:srv' } });
+      fireEvent.click(within(form).getByRole('button', { name: 'Save job' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(storedJobs()?.[0]?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
   it('refuses a job without a source and writes nothing', async () => {
     await screen.findByRole('rowheader', { name: 'NAS' });
     fireEvent.click(screen.getByRole('button', { name: 'Add a job' }));

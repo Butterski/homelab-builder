@@ -725,6 +725,41 @@ func TestApplyOps_VMsAreWiredIntoVirtualNetworks(t *testing.T) {
 	}
 }
 
+func TestApplyOps_RemoveComponentPrunesPools(t *testing.T) {
+	f := newOpsFixture()
+	disk := func(id string) ComponentDTO {
+		return ComponentDTO{ID: id, Type: "disk", Name: id, Details: map[string]any{"storage": float64(4000)}}
+	}
+	server := &f.base.Nodes[2]
+	server.InternalComponents = []ComponentDTO{disk("d1"), disk("d2"), disk("d3"), disk("d4"), disk("d5")}
+	server.Details["storage_pools"] = []any{
+		map[string]any{"id": "p-mirror", "name": "fast", "layout": "mirror", "disks": []any{"d1", "d2"}},
+		map[string]any{"id": "p-stripe", "name": "bulk", "layout": "stripe", "disks": []any{"d3", "d4", "d5"}},
+	}
+	server.VMs = []VMDTO{
+		{ID: uuid.NewString(), Name: "db", Type: "vm", Details: map[string]any{"pool": "p-mirror"}},
+		{ID: uuid.NewString(), Name: "media", Type: "vm", Details: map[string]any{"pool": "p-stripe"}},
+	}
+	result := mustApply(t, f.base,
+		TopologyOp{Op: "remove_component", Component: "d1"},
+		TopologyOp{Op: "remove_component", Component: "d5"},
+	)
+	node := findNode(t, result.Input, f.server)
+	pools, _ := readStoragePools(node.Details)
+	if len(pools) != 1 || pools[0].ID != "p-stripe" || strings.Join(pools[0].Disks, ",") != "d3,d4" {
+		t.Fatalf("pools = %+v", pools)
+	}
+	if _, has := node.VMs[0].Details["pool"]; has {
+		t.Fatal("guest on the removed pool kept details.pool")
+	}
+	if node.VMs[1].Details["pool"] != "p-stripe" {
+		t.Fatal("guest on the kept pool lost details.pool")
+	}
+	if err := validateStoragePools(result.Input.Nodes); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApplyOps_ComponentRules(t *testing.T) {
 	f := newOpsFixture()
 	result := mustApply(t, f.base,

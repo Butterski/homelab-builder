@@ -6,7 +6,7 @@ const node = (extra: Partial<HardwareNode>): HardwareNode =>
   ({ id: 'n', type: 'server', name: 'n', x: 0, y: 0, ...extra }) as HardwareNode;
 
 describe('power totals', () => {
-  it('sums nodes and their components times quantity', () => {
+  it('sums nodes and their components; a quantity is already in the stored draw', () => {
     const nodes = [
       node({
         power_draw: 50,
@@ -17,7 +17,7 @@ describe('power totals', () => {
       }),
       node({ id: 'm', power_draw: 20 }),
     ];
-    expect(buildPowerWatts(nodes)).toBe(188);
+    expect(buildPowerWatts(nodes)).toBe(176);
   });
 
   it('turns watts into BTU/h', () => {

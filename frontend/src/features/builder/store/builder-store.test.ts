@@ -686,12 +686,88 @@ describe('duplicateHardware', () => {
     expect(copy.internal_components![0].id).not.toBe(original.internal_components![0].id);
   });
 
+  it('keeps the pools of a copy on its own disks, one disk per owned unit', () => {
+    useBuilderStore.getState().addHardware({
+      ...makeRouter('nas-1'),
+      type: 'nas',
+      details: { storage_pools: [{ id: 'tank', name: 'tank', layout: 'raidz1', disks: ['d1', 'd2'] }] },
+      internal_components: [
+        { id: 'd1', type: 'disk', name: '4 TB disk', power_draw: 18, details: { storage: 4000, inventory_item_id: 'i1', inventory_quantity: 3 } },
+        { id: 'd2', type: 'disk', name: 'Spare', power_draw: 6, details: { storage: 4000 } },
+      ],
+    });
+
+    useBuilderStore.getState().duplicateHardware('nas-1');
+
+    const copy = useBuilderStore.getState().hardwareNodes[1];
+    const disks = copy.internal_components!;
+    expect(disks).toHaveLength(4);
+    expect(disks.map(disk => disk.power_draw)).toEqual([6, 6, 6, 6]);
+    expect(disks.every(disk => disk.details?.inventory_quantity === undefined)).toBe(true);
+    expect(copy.details?.storage_pools?.[0].disks).toEqual(disks.map(disk => disk.id));
+  });
+
+  it('drops the MACs and fixed addresses of a copied host\'s interfaces', () => {
+    useBuilderStore.getState().addHardware({
+      ...makeRouter('srv-1'),
+      type: 'server',
+      details: {
+        nic_count: 2,
+        bmc: true,
+        host_ifaces: {
+          'nic-1': { mode: 'static', ip: '10.0.20.5', mac: '00:11:22:33:44:55', role: 'storage' },
+          bmc: { mode: 'dhcp', mac: '00:11:22:33:44:66' },
+        },
+      },
+    });
+
+    useBuilderStore.getState().duplicateHardware('srv-1');
+
+    expect(useBuilderStore.getState().hardwareNodes[1].details?.host_ifaces).toEqual({
+      'nic-1': { role: 'storage' },
+      bmc: { mode: 'dhcp' },
+    });
+  });
+
   it('never copies the Internet node, which a build has once', () => {
     useBuilderStore.getState().addHardware({ ...makeRouter('net-1'), type: 'internet', name: 'Internet' });
 
     useBuilderStore.getState().duplicateHardware('net-1');
 
     expect(useBuilderStore.getState().hardwareNodes).toHaveLength(1);
+  });
+});
+
+describe('removeInternalComponent and storage pools', () => {
+  beforeEach(() => resetStoreWithBuildId());
+
+  const nas = (): HardwareNode => ({
+    ...makeRouter('nas-1'),
+    type: 'nas',
+    details: {
+      storage_pools: [
+        { id: 'tank', name: 'tank', layout: 'mirror', disks: ['d1', 'd2'] },
+        { id: 'big', name: 'big', layout: 'raidz1', disks: ['d3', 'd4', 'd5', 'd6'] },
+      ],
+    },
+    internal_components: ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map(id => ({ id, type: 'disk', name: id, details: { storage: 4000 } })),
+    vms: [{ id: 'vm-1', name: 'Files', type: 'vm', status: 'running', details: { pool: 'tank' } }],
+  });
+
+  it('takes a removed disk out of its pool', () => {
+    useBuilderStore.getState().addHardware(nas());
+    useBuilderStore.getState().removeInternalComponent('nas-1', 'd6');
+    const node = useBuilderStore.getState().hardwareNodes[0];
+    expect(node.details?.storage_pools?.find(pool => pool.id === 'big')?.disks).toEqual(['d3', 'd4', 'd5']);
+    expect(node.vms?.[0].details?.pool).toBe('tank');
+  });
+
+  it('removes a pool left under its minimum, and the guests no longer name it', () => {
+    useBuilderStore.getState().addHardware(nas());
+    useBuilderStore.getState().removeInternalComponent('nas-1', 'd1');
+    const node = useBuilderStore.getState().hardwareNodes[0];
+    expect(node.details?.storage_pools?.map(pool => pool.id)).toEqual(['big']);
+    expect(node.vms?.[0].details?.pool).toBeUndefined();
   });
 });
 

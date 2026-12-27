@@ -60,17 +60,30 @@ func NewPasteImportService(db *gorm.DB, builds *BuildService, proposals *Proposa
 
 // pasteState collects the operations and notes of one import.
 type pasteState struct {
-	ips     map[string]string // address -> name of what holds it
-	macs    map[string]string // lower-case MAC -> name
-	routers []NodeDTO
-	ops     []TopologyOp
-	notes   []string
+	ips  map[string]string // address -> name of what holds it
+	macs map[string]string // lower-case MAC -> name
+	// gateways maps the addresses of routers and firewalls in the plan (node
+	// IP and port addresses) to their names.
+	gateways map[string]string
+	routers  []NodeDTO
+	ops      []TopologyOp
+	notes    []string
 }
 
 func newPasteState(input SyncGraphInput) *pasteState {
-	st := &pasteState{ips: map[string]string{}, macs: map[string]string{}, notes: []string{}}
+	st := &pasteState{ips: map[string]string{}, macs: map[string]string{}, gateways: map[string]string{}, notes: []string{}}
 	for _, node := range input.Nodes {
 		st.remember(node.IP, node.MacAddress, node.Name)
+		if node.Type == "router" || node.Type == "firewall" {
+			if ip := strings.TrimSpace(node.IP); ip != "" {
+				st.gateways[ip] = node.Name
+			}
+			for _, port := range wiring.ReadPortConfig(node.Details) {
+				if ip, _, ok := strings.Cut(port.Address, "/"); ok && ip != "" {
+					st.gateways[ip] = node.Name
+				}
+			}
+		}
 		if node.Type == "router" {
 			st.routers = append(st.routers, node)
 		}
@@ -204,8 +217,11 @@ func (s *PasteImportService) Import(userID, buildID uuid.UUID, req PasteImportRe
 			return nil, pasteInput(err.Error())
 		}
 		label = map[string]string{"opnsense": "OPNsense", "pfsense": "pfSense"}[req.Format]
-		firewallOps(st, config, label)
-		summary = fmt.Sprintf("Import from %s: the firewall and %d devices", label, len(st.ops)-1)
+		if firewallOps(st, config, label) {
+			summary = fmt.Sprintf("Import from %s: the firewall and %d devices", label, len(st.ops)-1)
+		} else {
+			summary = fmt.Sprintf("Import from %s: %d devices", label, len(st.ops))
+		}
 	default:
 		return nil, pasteInput("choose nmap, compose, opnsense or pfsense as the format")
 	}
@@ -253,10 +269,13 @@ func (s *PasteImportService) composeOps(st *pasteState, input SyncGraphInput, us
 	for _, vm := range host.VMs {
 		taken[strings.ToLower(vm.Name)] = vm.Name
 	}
+	// pasted holds the names this paste already added: a second service of
+	// the same image takes its compose service name instead.
+	pasted := map[string]bool{}
 	for _, service := range services {
 		name := service.Name
 		entry, known := stacks.ByImage(service.Image)
-		if known {
+		if known && !pasted[strings.ToLower(cutRunes(entry.Name, maxNameLength))] {
 			name = entry.Name
 		}
 		name = cutRunes(name, maxNameLength)
@@ -276,6 +295,7 @@ func (s *PasteImportService) composeOps(st *pasteState, input SyncGraphInput, us
 		}
 		if st.add(service.Name, op) {
 			taken[strings.ToLower(name)] = name
+			pasted[strings.ToLower(name)] = true
 		}
 	}
 	return host.Name, nil
@@ -332,7 +352,10 @@ func firewallPort(iface importers.FirewallInterface, role string, st *pasteState
 	return settings
 }
 
-func firewallOps(st *pasteState, config *importers.FirewallConfig, label string) {
+// firewallOps adds the firewall, unless one of its interface addresses
+// belongs to a router or firewall already in the plan, then its reservations.
+// It reports whether the firewall was added.
+func firewallOps(st *pasteState, config *importers.FirewallConfig, label string) bool {
 	var inside []importers.FirewallInterface
 	ports := map[string]map[string]any{}
 	for _, iface := range config.Interfaces {
@@ -364,10 +387,22 @@ func firewallOps(st *pasteState, config *importers.FirewallConfig, label string)
 	if name == "" {
 		name = label
 	}
-	st.add(name, TopologyOp{
-		Op: "add_node", Ref: "fw", Type: "firewall", Name: strPointer(name),
-		Details: map[string]any{"ports": count}, PortConfig: ports,
-	})
+	existing := ""
+	for _, iface := range config.Interfaces {
+		if gateway, ok := st.gateways[iface.Address]; ok && iface.Address != "" {
+			existing = gateway
+			break
+		}
+	}
+	added := false
+	if existing != "" {
+		st.notes = append(st.notes, fmt.Sprintf("%s: already in the plan as %s", name, existing))
+	} else {
+		added = st.add(name, TopologyOp{
+			Op: "add_node", Ref: "fw", Type: "firewall", Name: strPointer(name),
+			Details: map[string]any{"ports": count}, PortConfig: ports,
+		})
+	}
 
 	maps := make([]importers.StaticMap, 0, len(config.StaticMaps))
 	for _, m := range config.StaticMaps {
@@ -386,6 +421,7 @@ func firewallOps(st *pasteState, config *importers.FirewallConfig, label string)
 		nodeType, category := importers.GuessType("", m.Hostname)
 		st.addDevice(fmt.Sprintf("map%d", i+1), fmt.Sprintf("%s (%s)", m.IP, name), name, m.IP, m.MAC, nodeType, category)
 	}
+	return added
 }
 
 func firstNonEmpty(values ...string) string {

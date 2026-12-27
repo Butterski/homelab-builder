@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -8,6 +9,8 @@ import (
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/Butterski/homelab-builder/backend/internal/proxmox"
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
+	"gorm.io/gorm"
 )
 
 func driftCluster() proxmox.Snapshot {
@@ -84,5 +87,74 @@ func TestDrift_DueForAutoSync(t *testing.T) {
 	}
 	if len(rows) != 2 || !got[due] || !got[never] {
 		t.Fatalf("due integrations: %+v", rows)
+	}
+}
+
+func TestDrift_MissingCountsOnlyMachines(t *testing.T) {
+	hosts := []ImportHost{{HostReport: proxmox.HostReport{Guests: []proxmox.GuestRow{
+		{State: proxmox.GuestMissing, Kind: "vm"},
+		{State: proxmox.GuestMissing, Kind: "lxc"},
+		{State: proxmox.GuestMissing, Kind: "container"},
+		{State: proxmox.GuestMissing, Kind: "other"},
+	}}}}
+	if got := driftDifferences(hosts); got != 2 {
+		t.Fatalf("differences = %d, want 2", got)
+	}
+}
+
+func TestDrift_BusyLimiterRetriesNextRound(t *testing.T) {
+	f := newImportFixture(t, driftCluster())
+	old := time.Now().Add(-7 * time.Hour)
+	row := models.Integration{ID: uuid.New(), UserID: f.userID, Kind: IntegrationKindProxmox, Name: "Auto",
+		Source: proxmox.SourceAPI, BaseURL: "https://10.0.0.5:8006", TokenID: "root@pam!hlb", AutoSync: true, SyncedAt: &old}
+	ciphertext, nonce, version, err := f.integrations.keyring.Seal([]byte("secret"), integrationSecretAAD(row.UserID, row.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.SecretCiphertext, row.SecretNonce, row.SecretVersion = ciphertext, nonce, version
+	if err := f.tx.Create(&row).Error; err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	f.integrations.limiters[f.userID] = rate.NewLimiter(0, 0)
+
+	now := time.Now()
+	autoSyncRoundOnce(context.Background(), f.tx, f.integrations, f.imports, now)
+	rows, err := dueForAutoSync(f.tx, now.Add(autoSyncRound))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, due := range rows {
+		if due.ID == row.ID {
+			return
+		}
+	}
+	t.Fatalf("a busy limiter postponed the next try: %+v", rows)
+}
+
+func TestDrift_UpdateKeepsANewerDrift(t *testing.T) {
+	f := newImportFixture(t, driftCluster())
+	drift := `{"checked_at":"2026-12-27T10:00:00Z","builds":[]}`
+	name := "query:write-drift"
+	// Between Update's read and its write, the watcher records a drift.
+	if err := f.tx.Callback().Query().After("gorm:query").Register(name, func(db *gorm.DB) {
+		if db.Statement.Table == "integrations" {
+			f.tx.Exec("UPDATE integrations SET drift = ?, auto_sync = true WHERE id = ?", drift, f.integrationID)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.tx.Callback().Query().Remove(name) })
+
+	renamed := "Renamed"
+	if _, err := f.integrations.Update(f.userID, f.integrationID, IntegrationInput{Name: &renamed}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	_ = f.tx.Callback().Query().Remove(name)
+	var row models.Integration
+	if err := f.tx.First(&row, "id = ?", f.integrationID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Name != "Renamed" || len(row.Drift) == 0 || !row.AutoSync {
+		t.Fatalf("row = name %q, drift %s, auto_sync %v", row.Name, row.Drift, row.AutoSync)
 	}
 }

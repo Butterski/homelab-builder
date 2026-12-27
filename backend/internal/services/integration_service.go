@@ -357,7 +357,9 @@ func (s *IntegrationService) Update(userID, id uuid.UUID, in IntegrationInput) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.Save(row).Error; err != nil {
+	// Only the columns apply may change are written, so a drift or auto-sync
+	// state recorded meanwhile is kept.
+	if err := s.db.Model(row).Select(integrationInputColumns).Updates(row).Error; err != nil {
 		return nil, err
 	}
 	// The audit log records that a secret was stored or removed, never the secret.
@@ -368,6 +370,12 @@ func (s *IntegrationService) Update(userID, id uuid.UUID, in IntegrationInput) (
 		RecordEvent(s.db, &userID, "integration.secret_deleted", map[string]any{"integration_id": row.ID, "reason": "address or token changed"})
 	}
 	return s.view(row), nil
+}
+
+// integrationInputColumns are the columns IntegrationService.apply writes.
+var integrationInputColumns = []string{
+	"name", "source", "base_url", "token_id", "tls_fingerprint", "snapshot", "synced_at", "last_error",
+	"secret_ciphertext", "secret_nonce", "secret_version", "secret_stored_at", "updated_at",
 }
 
 // SetAutoSync turns the periodic re-reading of an API connection on or off.

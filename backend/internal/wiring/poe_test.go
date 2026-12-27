@@ -100,6 +100,40 @@ func TestPoELoadChainsToUPS(t *testing.T) {
 	}
 }
 
+func TestPoEWirelessAPUplink(t *testing.T) {
+	nodes := []Node{
+		{ID: "ups", Name: "UPS", Type: "ups", Details: map[string]any{"capacity_w": 900.0}},
+		poeSwitch(64, nil),
+		{ID: "ap", Name: "AP", Type: "access_point", Details: map[string]any{"poe_powered": true}, DrawW: 12},
+		{ID: "phone", Name: "Phone", Type: "device", Details: map[string]any{"poe_powered": true}, DrawW: 5},
+	}
+	edges := []Edge{
+		{Source: "ups", SourceHandle: "pwr-out-0", Target: "sw", TargetHandle: "pwr-in-0", Type: EdgeTypePower},
+		{Source: "sw", SourceHandle: "eth0", Target: "ap", TargetHandle: "target-0", Type: "wireless"},
+		{Source: "ap", SourceHandle: "eth0", Target: "phone", TargetHandle: "target-0", Type: "wireless"},
+	}
+	if load := PoELoads(nodes, edges)["sw"]; load.LoadW != 12 || load.Ports != 1 {
+		t.Fatalf("switch PoE load = %+v", load)
+	}
+	if load := PowerLoads(nodes, edges)["ups"].LoadW; load != 37 {
+		t.Fatalf("UPS load = %d, want 37", load)
+	}
+	warnings := Warnings(nodes, edges)
+	for _, issue := range warnings {
+		if issue.NodeID == "ap" {
+			t.Fatalf("AP warning: %+v", issue)
+		}
+	}
+	// A Wi-Fi client of the AP is not fed by that wireless link.
+	if issueWithCode(warnings, "poe_no_cable") == nil {
+		t.Fatal("phone on Wi-Fi only should have no PoE cable")
+	}
+	nodes[1].Details["port_config"] = map[string]any{"eth0": map[string]any{"poe": "off"}}
+	if issue := issueWithCode(Warnings(nodes, edges), "poe_port_off"); issue == nil || issue.NodeID != "ap" {
+		t.Fatalf("port off = %+v", issue)
+	}
+}
+
 func TestUPSRuntime(t *testing.T) {
 	ups := Node{ID: "ups", Name: "UPS", Type: "ups", Details: map[string]any{"battery_wh": 216.0, "capacity_w": 900.0}}
 	server := Node{ID: "srv", Name: "Server", Type: "server", Details: map[string]any{}, DrawW: 180}

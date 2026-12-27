@@ -17,7 +17,8 @@ import type {
   HardwareType,
 } from '../../../types';
 import { initialVirtualNetwork, removeVirtualEndpoints } from '../lib/virtual-network';
-import { withFreshChildIds } from '../lib/hardware-instance';
+import { asCopiedDevice, withFreshChildIds } from '../lib/hardware-instance';
+import { withPoolsOfComponents } from '../lib/storage';
 import {
   buildApi,
   type Build,
@@ -46,7 +47,6 @@ import {
 import { fetchServices as loadServices } from '../../catalog/api/use-services';
 import { ApiError } from '../../../lib/api';
 import { WORKSPACE_STORAGE_KEY, workspaceStorage } from './workspace-storage';
-import { withoutAssetLink } from '../../../lib/asset-link';
 import { computeLayout, type LayoutResult, type LayoutStyle } from '../lib/layout';
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
 import { RACK_WIDTH_PX, rackHeightPx } from '../components/rack-node-constants';
@@ -1009,7 +1009,7 @@ export const useBuilderStore = create<BuilderState>()(
         const newId = randomUUID();
         // A copy cannot be the same physical machine, nor hold the same parts:
         // the links to the owner's inventory stay with the original.
-        const dup = withFreshChildIds({
+        const dup = withFreshChildIds(asCopiedDevice({
           ...orig,
           id: newId,
           name: `${orig.name} (copy)`,
@@ -1018,13 +1018,9 @@ export const useBuilderStore = create<BuilderState>()(
           x: orig.x + 40,
           y: orig.y + 40,
           vms: [],
-          details: withoutAssetLink({ ...orig.details, virtual_network: undefined }),
-          internal_components: (orig.internal_components ?? []).map(component => ({
-            ...component,
-            details: component.details ? withoutAssetLink(component.details) : component.details,
-          })),
+          details: { ...orig.details, virtual_network: undefined },
           parent_id: orig.parent_id,
-        });
+        }));
 
         const rfNode: Node = {
           id: newId,
@@ -1052,11 +1048,14 @@ export const useBuilderStore = create<BuilderState>()(
       removeInternalComponent: (nodeId, componentId) =>
         set(state => ({
           ...recordEdit(state),
-          ...changeDevice(state, nodeId, device => ({
-            internal_components: (device.internal_components || []).filter(
-              c => c.id !== componentId,
-            ),
-          })),
+          // A removed disk leaves its pools; a pool left too small goes, with the guests' links to it.
+          ...changeDevice(state, nodeId, device => {
+            const next = withPoolsOfComponents({
+              ...device,
+              internal_components: (device.internal_components || []).filter(c => c.id !== componentId),
+            });
+            return { internal_components: next.internal_components, details: next.details, vms: next.vms };
+          }),
         })),
 
       updateInternalComponent: (nodeId, componentId, updates) =>

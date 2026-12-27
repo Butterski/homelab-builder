@@ -5,6 +5,11 @@
     <wan><enable>1</enable><if>igb0</if><ipaddr>dhcp</ipaddr></wan>
     <lan><enable>1</enable><if>igb1</if><descr>LAN</descr><ipaddr>192.168.1.1</ipaddr><subnet>24</subnet></lan>
     <opt1><enable>1</enable><if>vlan0.20</if><descr>IoT DMZ</descr><ipaddr>10.0.20.1</ipaddr><subnet>24</subnet></opt1>
+    <opt2><enable>1</enable><if>igb2</if><descr>Lab</descr><ipaddr>10.0.30.1</ipaddr><subnet>24</subnet></opt2>
+    <opt3><enable>1</enable><if>igb3</if><descr>Guests</descr><ipaddr>10.0.40.1</ipaddr><subnet>24</subnet></opt3>
+    <lo0><internal_dynamic>1</internal_dynamic><descr>Loopback</descr><enable>1</enable><if>lo0</if><ipaddr>127.0.0.1</ipaddr><subnet>8</subnet><type>none</type><virtual>1</virtual></lo0>
+    <lo1><enable>1</enable><if>lo1</if><ipaddr>127.0.0.2</ipaddr><subnet>8</subnet></lo1>
+    <openvpn><internal_dynamic>1</internal_dynamic><if>openvpn</if><descr>OpenVPN</descr><type>group</type><virtual>1</virtual></openvpn>
   </interfaces>
   <vlans><vlan><if>igb1</if><tag>20</tag><vlanif>vlan0.20</vlanif></vlan></vlans>
   <dhcpd>
@@ -13,4 +18,7 @@
       <staticmap><mac>aa:bb:cc:00:00:02</mac><ipaddr>192.168.1.11</ipaddr><hostname></hostname><descr>Printer</descr></staticmap>
     </lan>
   </dhcpd>
+  <!-- a comment -->
+  <OPNsense><Kea><dhcp4><subnets><subnet4><subnet>10.0.30.0/24</subnet></subnet4></subnets></dhcp4></Kea></OPNsense>
+  <dnsmasq><dhcp_ranges><interface>opt3</interface><start_addr>10.0.40.100</start_addr><end_addr>10.0.40.200</end_addr></dhcp_ranges></dnsmasq>
 </opnsense>
