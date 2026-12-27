@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { GameInstance, GameProfile, Service } from '../../../../types';
+import type { GameInstance, GameProfile, HardwareNode, Service } from '../../../../types';
 import { checkConnection } from '../connection-rules';
 import { buildGameServerPlan } from './game-server-plan';
 import { buildHomelabPlan } from './homelab-plan';
+import { diskSizes, poolUsableGb, storagePoolsOf } from '../storage';
 import {
   buildLanPartyPlan,
   circuitsNeeded,
@@ -444,5 +445,21 @@ describe('buildHomelabPlan', () => {
       'Better networking',
     ]);
     expect(plan.settings.planner?.goals).toEqual(['backup', 'network']);
+  });
+
+  it('gives a balanced, resilient NAS four disks in a RAIDZ2 pool', () => {
+    const plan = buildHomelabPlan(
+      { goals: ['backup'], footprint: 'compact', budget: 'balanced', reliability: 'resilient', name: 'Lab' },
+      [],
+    );
+    const nas = plan.nodes.find(node => node.type === 'nas')!;
+    const pools = storagePoolsOf(nas as unknown as HardwareNode);
+    expect(nas.internal_components).toHaveLength(4);
+    expect(nas.details.raid).toBeUndefined();
+    expect(pools).toHaveLength(1);
+    expect(pools[0]).toMatchObject({ name: 'tank', layout: 'raidz2' });
+    expect(pools[0].disks).toEqual(nas.internal_components.map(disk => disk.id));
+    expect(new Set(pools[0].disks).size).toBe(4);
+    expect(poolUsableGb('raidz2', diskSizes(nas as unknown as HardwareNode, pools[0]))).toBe(8000);
   });
 });

@@ -12,6 +12,7 @@ import type { BuilderTag, HardwareNode, HardwareSpec } from '../../../types';
 import { ADDRESS_MODES, addressModeOf, type AddressMode } from '../../../lib/address-mode';
 import { VMManager } from './vm-manager';
 import { InternalComponentManager } from './internal-component-manager';
+import { StoragePoolsSection } from './storage-pools-section';
 import { GamingNodeFields } from '../../gaming/components/gaming-node-fields';
 import { PowerFields } from './power-fields';
 import { PortSettingsEditor } from './port-settings-editor';
@@ -1299,6 +1300,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {/* Component Manager (GPUs, Disks, etc) */}
           {!isFloorNode(selectedNode.type) && (
             <InternalComponentManager nodeId={selectedNode.id} />
+          )}
+          {selectedNode.internal_components?.some(component => component.type === 'disk') && (
+            <StoragePoolsSection nodeId={selectedNode.id} />
           )}
 
           {/* VM Manager (servers, PCs, NAS, and the services of a router) */}

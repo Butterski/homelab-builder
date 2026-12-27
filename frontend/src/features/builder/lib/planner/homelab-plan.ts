@@ -1,4 +1,4 @@
-import type { Service } from '../../../../types';
+import type { Service, StoragePoolLayout } from '../../../../types';
 import { arrangePlan } from './arrange';
 import {
   GOAL_LABELS,
@@ -163,6 +163,20 @@ export function buildHomelabPlan(
   }
 
   if (answers.goals.includes('backup') || answers.goals.includes('media')) {
+    const diskCount = answers.budget === 'starter' ? 2 : answers.budget === 'balanced' ? 4 : 6;
+    const disks = Array.from({ length: diskCount }, () => ({
+      id: randomUUID(),
+      type: 'disk' as const,
+      name: '4 TB disk',
+      details: { storage: 4000 },
+      power_draw: 6,
+    }));
+    const layout: StoragePoolLayout =
+      answers.budget === 'starter'
+        ? 'mirror'
+        : answers.reliability === 'resilient'
+          ? 'raidz2'
+          : 'raidz1';
     nodes.push({
       id: randomUUID(),
       type: 'nas',
@@ -171,13 +185,13 @@ export function buildHomelabPlan(
       y: 320,
       power_draw: 45,
       details: {
-        storage:
-          answers.budget === 'starter' ? 4000 : answers.budget === 'balanced' ? 12000 : 24000,
-        raid: answers.reliability === 'resilient' ? 'RAIDZ2 / SHR-2' : 'Mirror / SHR',
         planner_role: 'storage',
+        storage_pools: [
+          { id: randomUUID(), name: 'tank', layout, disks: disks.map(disk => disk.id) },
+        ],
       },
       vms: [],
-      internal_components: [],
+      internal_components: disks,
     });
   }
 

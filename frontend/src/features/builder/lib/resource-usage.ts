@@ -1,4 +1,5 @@
 import type { HardwareComponent, HardwareSpec, VirtualMachine } from '../../../types';
+import { capacityGb, componentQuantity, diskSizes, poolUsableGb, storagePoolsOf } from './storage';
 
 type ResourceUsage = {
   cpu: number;
@@ -30,20 +31,22 @@ export const getVmResourceUsage = (vms: VirtualMachine[] = []): ResourceUsage =>
     { cpu: 0, ramMb: 0, storageGb: 0 },
   );
 
-/** A size as stored: a number, or text that starts with one ("500GB"). */
-function sizeGb(value: unknown): number {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-  if (typeof value !== 'string') return 0;
-  const match = value.match(/\d+(\.\d+)?/);
-  return match ? Number(match[0]) : 0;
-}
-
-/** A host's storage in GB: its own plus that of the disks inside it. */
+/**
+ * A host's storage in GB: its own (the system disk) plus its disks, each
+ * counted by its quantity. A disk in a pool counts through the usable size of
+ * its pool.
+ */
 export function hostStorageGb(details: HardwareSpec | undefined, components: HardwareComponent[] = []): number {
-  return components.reduce(
-    (total, component) => (component.type === 'disk' ? total + sizeGb(component.details?.storage) : total),
-    sizeGb(details?.storage),
-  );
+  const host = { details, internal_components: components };
+  const pools = storagePoolsOf(host);
+  const pooled = new Set(pools.flatMap(pool => pool.disks));
+  let total = capacityGb(details?.storage);
+  for (const pool of pools) total += poolUsableGb(pool.layout, diskSizes(host, pool));
+  for (const component of components) {
+    if (component.type !== 'disk' || pooled.has(component.id)) continue;
+    total += capacityGb(component.details?.storage) * componentQuantity(component.details);
+  }
+  return total;
 }
 
 /**

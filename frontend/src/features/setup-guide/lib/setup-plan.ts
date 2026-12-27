@@ -11,6 +11,14 @@ import type {
 } from '../../../types';
 import { DEFAULT_DEVICE_U } from '../../builder/components/rack-node-constants';
 import { gamingSetupSteps } from '../../gaming/lib/setup-steps';
+import {
+  diskSizes,
+  formatCapacity,
+  poolLayoutLabel,
+  poolTolerance,
+  poolUsableGb,
+  storagePoolsOf,
+} from '../../builder/lib/storage';
 
 /**
  * The setup guide of a build, worked out from the build itself: which cable
@@ -510,15 +518,20 @@ function hostSection(
   if (parts.length > 0) {
     steps.push(step('parts', `Fit its parts: ${list(parts.map(part => part.name))}.`));
   }
+  const pools = storagePoolsOf(host);
+  const poolSteps: SetupStep[] = pools.map(pool => {
+    const sizes = diskSizes(host, pool);
+    const distinct = [...new Set(sizes)];
+    const size = distinct.length === 1 ? formatCapacity(distinct[0]) : distinct.map(formatCapacity).join('/');
+    const survives = poolTolerance(pool.layout, sizes.length);
+    return {
+      id: `pool:${host.id}:${pool.id}`,
+      text: `Create the pool ${pool.name} on ${host.name}: ${poolLayoutLabel(pool.layout)} of ${sizes.length} × ${size} (${formatCapacity(poolUsableGb(pool.layout, sizes))} usable, survives ${survives} failed disk${survives === 1 ? '' : 's'}).`,
+    };
+  });
 
   if (host.type === 'nas') {
-    const raid = (host.details as { raid?: unknown } | undefined)?.raid;
-    steps.push(
-      step(
-        'os',
-        `Set up the storage pool${typeof raid === 'string' && raid ? ` (${raid})` : ''} and the shares you need.`,
-      ),
-    );
+    if (pools.length === 0) steps.push(step('os', 'Set up the storage pool and the shares you need.'));
   } else if (host.type === 'vps') {
     const provider = [host.details?.provider, host.details?.region].filter(Boolean).join(', ');
     steps.push(
@@ -549,6 +562,7 @@ function hostSection(
       ),
     );
   }
+  steps.push(...poolSteps);
 
   if (host.ip && host.type !== 'vps') {
     steps.push(

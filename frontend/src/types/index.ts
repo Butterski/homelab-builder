@@ -228,11 +228,24 @@ export interface HardwareSpec {
   voltage?: number; // Power outlet: mains voltage
   /** Derived on save for a UPS, PDU or power outlet. */
   power_load?: PowerLoad;
+  /** Hosts with disks: the pools of their disk components. */
+  storage_pools?: StoragePool[];
   // Port settings of routers, firewalls and switches
   port_config?: Record<string, PortSettings>; // Keyed by handle: target-0 or ethN
   vlans?: VlanDef[]; // Switch: the VLANs its ports may carry
   /** Derived by IPAM on routers and firewalls for every port that is a gateway. */
   port_networks?: Record<string, PortNetwork>;
+}
+
+export type StoragePoolLayout = 'single' | 'stripe' | 'mirror' | 'raidz1' | 'raidz2' | 'raidz3' | 'raid10';
+
+/** A pool of a host's disk components. A guest names its pool in `details.pool`. */
+export interface StoragePool {
+  id: string;
+  name: string;
+  layout: StoragePoolLayout;
+  /** Ids of the host's disk components. */
+  disks: string[];
 }
 
 /** Offsets from the network address, inclusive; an end of 0 is open-ended. */

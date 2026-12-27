@@ -92,7 +92,13 @@ function homelab() {
       type: 'nas',
       name: 'Storage NAS',
       ip: '192.168.10.136',
-      details: { ...({ raid: 'Mirror' } as object) },
+      details: {
+        storage_pools: [{ id: 'tank', name: 'tank', layout: 'mirror', disks: ['d1', 'd2'] }],
+      },
+      internal_components: [
+        { id: 'd1', type: 'disk', name: '4 TB disk', details: { storage: 4000 } },
+        { id: 'd2', type: 'disk', name: '4 TB disk', details: { storage: 4000 } },
+      ],
     }),
     node({ id: 'ap', type: 'access_point', name: 'Access Point', ip: '192.168.10.20' }),
   ];
@@ -304,9 +310,21 @@ describe('buildSetupPlan', () => {
     const host = section(buildSetupPlan(homelab()), 'host:nas');
 
     expect(texts(host)).toEqual([
-      'Set up the storage pool (Mirror) and the shares you need.',
+      'Fit its parts: 4 TB disk and 4 TB disk.',
+      'Create the pool tank on Storage NAS: Mirror of 2 × 4.0 TB (4.0 TB usable, survives 1 failed disk).',
       'Give it the static address 192.168.10.136/24, with 192.168.10.1 as its gateway.',
     ]);
+    expect(host.steps.some(step => step.id === 'pool:nas:tank')).toBe(true);
+  });
+
+  it('asks a NAS without pools to set one up', () => {
+    const plan = homelab();
+    const nodes = plan.nodes.map(entry =>
+      entry.id === 'nas' ? { ...entry, details: {}, internal_components: [] } : entry,
+    );
+    const host = section(buildSetupPlan({ ...plan, nodes }), 'host:nas');
+
+    expect(texts(host)[0]).toBe('Set up the storage pool and the shares you need.');
   });
 
   it('starts the containers and wires up what the whole network depends on', () => {

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useBuilderStore } from '../store/builder-store';
 import { useShallow } from 'zustand/react/shallow';
-import type { VirtualMachine, VMType } from '../../../types';
+import type { StoragePool, VirtualMachine, VMType } from '../../../types';
+import { storagePoolsOf } from '../lib/storage';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Textarea } from '../../../components/ui/textarea';
@@ -45,9 +46,18 @@ type VMDraft = Partial<VirtualMachine> & {
   address_mode?: AddressMode;
   /** A container's own LAN address (macvlan) instead of ports on its host. */
   macvlan?: boolean;
+  /** Id of a storage pool of the host; empty means none. */
+  pool?: string;
   /** A game server: it keeps the game's own network rules. */
   game?: boolean;
 };
+
+/** Details with the draft's pool; empty means no pool. */
+function withPool(details: Record<string, unknown>, draft: VMDraft) {
+  if (draft.pool) details.pool = draft.pool;
+  else delete details.pool;
+  return details;
+}
 
 /** Whether a draft may choose its container network. */
 const hasNetworkChoice = (draft: VMDraft) => draft.type === 'container' && !draft.game;
@@ -105,10 +115,11 @@ interface VMFormFieldsProps {
   draft: VMDraft;
   setDraft: React.Dispatch<React.SetStateAction<VMDraft>>;
   namePlaceholder?: string;
+  pools: StoragePool[];
 }
 
 /** Shared field set of the add and edit forms. */
-function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
+function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsProps) {
   const mode = draft.address_mode ?? 'auto';
   return (
     <>
@@ -173,6 +184,26 @@ function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
           >
             <option value="host">Ports on the host</option>
             <option value="macvlan">Own address on the LAN (macvlan)</option>
+          </select>
+        </div>
+      )}
+      {pools.length > 0 && (
+        <div>
+          <Label htmlFor="vm-pool" className="text-[10px]">
+            Pool
+          </Label>
+          <select
+            id="vm-pool"
+            className="w-full h-7 text-xs rounded-md border bg-background px-2"
+            value={draft.pool ?? ''}
+            onChange={e => setDraft(p => ({ ...p, pool: e.target.value }))}
+          >
+            <option value="">None</option>
+            {pools.map(pool => (
+              <option key={pool.id} value={pool.id}>
+                {pool.name}
+              </option>
+            ))}
           </select>
         </div>
       )}
@@ -281,6 +312,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
   );
   const node = hardwareNodes.find(n => n.id === nodeId);
   const vms = node?.vms || [];
+  const pools = storagePoolsOf(node);
 
   const [isAdding, setIsAdding] = useState(false);
   const [editingVmId, setEditingVmId] = useState<string | null>(null);
@@ -305,7 +337,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       type: (newVM.type as VMType) || 'container',
       status: (newVM.status as VirtualMachine['status']) || 'running',
       ip: address.ip,
-      details: withContainerNetwork(address.details, newVM),
+      details: withPool(withContainerNetwork(address.details, newVM), newVM),
       mac_address: newVM.mac_address || undefined,
       os: newVM.os || undefined,
       cpu_cores: newVM.cpu_cores,
@@ -344,6 +376,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       icon: typeof vm.details?.icon === 'string' ? vm.details.icon : undefined,
       macvlan: vm.details?.container_network === 'macvlan',
       game: Boolean(vm.details?.game),
+      pool: typeof vm.details?.pool === 'string' ? vm.details.pool : '',
     });
   };
 
@@ -360,6 +393,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
     if (editVM.icon) details.icon = editVM.icon;
     else delete details.icon;
     withContainerNetwork(details, editVM);
+    withPool(details, editVM);
     updateVM(nodeId, editingVmId, {
       name: editVM.name!,
       type: (editVM.type as VMType) || 'container',
@@ -398,7 +432,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       {/* Add form */}
       {isAdding && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-          <VMFormFields draft={newVM} setDraft={setNewVM} namePlaceholder="e.g. nginx" />
+          <VMFormFields draft={newVM} setDraft={setNewVM} namePlaceholder="e.g. nginx" pools={pools} />
           <div className="flex gap-2 pt-1">
             <Button
               size="sm"
@@ -445,7 +479,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
               key={vm.id}
               className="rounded-lg border border-primary/50 bg-muted/30 p-3 space-y-2"
             >
-              <VMFormFields draft={editVM} setDraft={setEditVM} />
+              <VMFormFields draft={editVM} setDraft={setEditVM} pools={pools} />
               <div className="flex gap-2 pt-1">
                 <Button
                   size="sm"
