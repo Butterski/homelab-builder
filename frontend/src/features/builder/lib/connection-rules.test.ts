@@ -147,6 +147,18 @@ describe('checkConnection', () => {
   });
 });
 
+describe('a host with several NICs', () => {
+  it("lets a host's NIC 2 join the switch its uplink is on, without a loop", () => {
+    const existing = [link('router', 'switch', 'eth0'), link('switch', 'server', 'eth1')];
+    expect(checkConnection(link('switch', 'server', 'eth2', 'nic-1'), nodes, existing)).toEqual({ ok: true });
+  });
+
+  it('does not count a NIC cable as a path in the loop check', () => {
+    const existing = [link('switch', 'server', 'eth0', 'nic-1'), link('switch-2', 'server', 'eth0')];
+    expect(checkConnection(link('switch', 'switch-2', 'eth1', 'eth1'), nodes, existing).ok).toBe(true);
+  });
+});
+
 describe('requiredConnectionType', () => {
   it('fixes the medium only where there is no choice', () => {
     expect(requiredConnectionType('access_point', 'console')).toBe('wireless');

@@ -67,6 +67,9 @@ type NodeDTO struct {
 	DHCPClients int `json:"dhcp_clients,omitempty"`
 	// Mode is the address mode; "" = auto. A static node sends ExistingIP.
 	Mode string `json:"mode,omitempty"`
+	// MirrorOf names the host of a second network interface: the interface
+	// takes the host's host number in its own subnet when that one is free.
+	MirrorOf string `json:"mirror_of,omitempty"`
 }
 
 type VMDTO struct {

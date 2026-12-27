@@ -66,6 +66,9 @@ type ipamNode struct {
 	// DHCPClients is the number of leases this node needs for devices that are
 	// not on the canvas: seats at a LAN table, Wi-Fi clients on an access point.
 	DHCPClients int `json:"dhcp_clients,omitempty"`
+	// MirrorOf is the host of an extra NIC: the NIC takes the host's host
+	// number in its own network when that address is free.
+	MirrorOf string `json:"mirror_of,omitempty"`
 }
 
 type ipamRequest struct {
@@ -156,6 +159,44 @@ func withPortNetworks(raw json.RawMessage, networks map[string]any) (json.RawMes
 		delete(details, "port_networks")
 	} else {
 		details["port_networks"] = networks
+	}
+	return json.Marshal(details)
+}
+
+// interfaceAddresses groups the addresses hlbIPAM gave the extra interfaces
+// of hosts ("<host>:nic-1", "<host>:bmc") by host and handle, each with the
+// network it is in. They are never a node's own address.
+func interfaceAddresses(result *ipamResponse) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, nr := range result.Nodes {
+		host, handle, ok := strings.Cut(nr.ID, ":")
+		if !ok || nr.AssignedIP == "" || !isSecondaryHandle(handle) {
+			continue
+		}
+		if out[host] == nil {
+			out[host] = map[string]any{}
+		}
+		out[host][handle] = map[string]any{"ip": nr.AssignedIP, "network_id": nr.RouterID}
+	}
+	return out
+}
+
+// withInterfaceAddresses writes details.iface_addresses of a host, or removes
+// a stale entry when no extra interface has an address.
+func withInterfaceAddresses(raw json.RawMessage, addresses map[string]any) (json.RawMessage, error) {
+	details := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &details); err != nil || details == nil {
+			return raw, nil
+		}
+	}
+	if len(addresses) == 0 {
+		if _, had := details["iface_addresses"]; !had {
+			return raw, nil
+		}
+		delete(details, "iface_addresses")
+	} else {
+		details["iface_addresses"] = addresses
 	}
 	return json.Marshal(details)
 }
@@ -390,12 +431,22 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 	realGatewayIDs := make(map[string]bool, len(nodes))
 	natGatewayIDs := make(map[string]string, len(nodes))
 	natNodeByRouterID := make(map[string]string, len(nodes))
+	// The extra interfaces of hosts: each cabled one is a node of its own, so
+	// the walk never crosses a host from one network into another.
+	hostDetails := make(map[string]map[string]any)
+	hostBondLeads := make(map[string]map[string]string)
+	cabledInterfaces := make(map[string]bool)
 	for _, n := range nodes {
 		nid := n.ID.String()
 		var details networkDetails
 		_ = json.Unmarshal(n.Details, &details)
 		nodeByID[nid] = n
 		detailsByID[nid] = details
+		if multiNICNodeTypes[n.Type] {
+			decoded, _ := detailsMap(n.Details)
+			hostDetails[nid] = decoded
+			hostBondLeads[nid] = bondLeads(decoded)
+		}
 		realGatewayIDs[nid] = n.Type == "router"
 		if (n.Type == "server_v2" || n.Type == "vps" || n.Type == "firewall") &&
 			(details.NATEnabled || (details.RoutingEnabled && details.DHCPEnabled)) {
@@ -472,6 +523,17 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 		if tgtHandle == "" {
 			tgtHandle = "target-0"
 		}
+		// A bond carries its traffic on its first member: a cable on any other
+		// member adds no path. A host's extra interface is a node of its own.
+		if lead, bonded := hostBondLeads[src][srcHandle]; bonded && lead != srcHandle {
+			continue
+		}
+		if lead, bonded := hostBondLeads[tgt][tgtHandle]; bonded && lead != tgtHandle {
+			continue
+		}
+		src = endpointID(src, nodeByID[src].Type, srcHandle)
+		tgt = endpointID(tgt, nodeByID[tgt].Type, tgtHandle)
+		cabledInterfaces[src], cabledInterfaces[tgt] = true, true
 		srcID, srcPortRouter := portRouterIDs[src][srcHandle]
 		tgtID, tgtPortRouter := portRouterIDs[tgt][tgtHandle]
 		if srcPortRouter || tgtPortRouter {
@@ -654,6 +716,23 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 			VMs:         virtualIPAMGuests(n, realGatewayIDs[nid]),
 			DHCPClients: nodeDHCPClients(n),
 		})
+
+		// Cabled extra interfaces follow their host; uncabled ones are not sent.
+		for _, handle := range secondaryHandles(n.Type, hostDetails[nid]) {
+			pid := nid + ":" + handle
+			if !cabledInterfaces[pid] {
+				continue
+			}
+			iface := hostIfaceOf(hostDetails[nid], handle)
+			pseudo := ipamNode{ID: pid, Type: interfaceType(handle), Connections: adj[pid], Mode: ipamMode(iface.Mode)}
+			if iface.Mode == addressModeStatic {
+				pseudo.ExistingIP = iface.IP
+			}
+			if handle != bmcHandle {
+				pseudo.MirrorOf = nid
+			}
+			req.Nodes = append(req.Nodes, pseudo)
+		}
 	}
 
 	return ipamPlan{
@@ -690,6 +769,7 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 
 		ipByID, vmIPByID := assignedAddresses(result)
 		routerIPByID := gatewayAddresses(plan, result)
+		ifaceAddresses := interfaceAddresses(result)
 
 		type natInterfaceAllocation struct {
 			gatewayIP string
@@ -796,6 +876,13 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 					return fmt.Errorf("marshal node details: %w", err)
 				}
 				nodes[i].Details = withPorts
+			}
+			if multiNICNodeTypes[nodes[i].Type] {
+				withIfaces, err := withInterfaceAddresses(nodes[i].Details, ifaceAddresses[nid])
+				if err != nil {
+					return fmt.Errorf("marshal node details: %w", err)
+				}
+				nodes[i].Details = withIfaces
 			}
 			for j := range nodes[i].VirtualMachines {
 				vmid := nodes[i].VirtualMachines[j].ID.String()
@@ -998,6 +1085,12 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 	for _, issue := range wiring.Warnings(wiringNodes, wiringEdges) {
 		result.Warnings = append(result.Warnings, validationIssue{NodeID: issue.NodeID, Message: issue.Message, Code: issue.Code})
 	}
+	result.Warnings = append(result.Warnings, hostInterfaceWarnings(nodes, edges)...)
+	poolIssues, err := storageWarningsFor(s.db, buildID)
+	if err != nil {
+		return nil, err
+	}
+	result.Warnings = append(result.Warnings, poolIssues...)
 	trafficIssues, err := s.trafficValidation(buildID)
 	if err != nil {
 		return nil, err

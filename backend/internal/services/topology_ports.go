@@ -133,6 +133,7 @@ func ValidHandles(nodeType string, details map[string]any) []string {
 		for i := range PortCount(nodeType, details) {
 			handles = append(handles, fmt.Sprintf("eth%d", i))
 		}
+		handles = append(handles, secondaryHandles(nodeType, details)...)
 	}
 	for i := range wiring.PowerInputCount(nodeType, details) {
 		handles = append(handles, fmt.Sprintf("%s%d", wiring.PowerInPrefix, i))

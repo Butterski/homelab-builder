@@ -16,6 +16,8 @@ import { StoragePoolsSection } from './storage-pools-section';
 import { GamingNodeFields } from '../../gaming/components/gaming-node-fields';
 import { PowerFields } from './power-fields';
 import { PortSettingsEditor } from './port-settings-editor';
+import { HostInterfacesSection } from './host-interfaces-section';
+import { MULTI_NIC_TYPES } from '../lib/host-interfaces';
 import { DeviceKindField, InternetLineFields } from './device-fields';
 import { NodeAssetField } from '../../inventory/components/node-asset-field';
 import {
@@ -701,6 +703,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           <PowerFields node={selectedNode} />
 
           <PortSettingsEditor node={selectedNode} />
+
+          {MULTI_NIC_TYPES.has(selectedNode.type) && <HostInterfacesSection node={selectedNode} />}
 
           <InternetLineFields node={selectedNode} />
 

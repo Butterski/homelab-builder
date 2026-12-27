@@ -30,6 +30,7 @@ import type { HardwareNode, HardwareNodeValidationIssue } from '../../../types';
 import { isComputeNode, isNetworkNode } from '../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
+import { isSecondaryHandle } from '../lib/host-interfaces';
 
 type ReadinessReportDialogProps = {
   open: boolean;
@@ -217,7 +218,11 @@ function computeReadinessReport(
       node.type !== 'internet' &&
       (node.type === 'router' || addressModeLabel(addressModeOf(node.details)) === null),
   );
-  const hasCycle = graphHasCycle(networkNodeIds, networkEdges);
+  // A host's extra NIC or BMC port does not forward, so it closes no loop.
+  const hasCycle = graphHasCycle(
+    networkNodeIds,
+    networkEdges.filter(edge => !isSecondaryHandle(edge.sourceHandle) && !isSecondaryHandle(edge.targetHandle)),
+  );
   const vmCount = hardwareNodes.reduce((count, node) => count + (node.vms?.length || 0), 0);
   const hasPowerProtection = hardwareNodes.some(node => node.type === 'ups' || node.type === 'pdu');
 

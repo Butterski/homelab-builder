@@ -95,6 +95,16 @@ func buildLabels(build *models.Build) map[string]string {
 	for i, label := range uniqueLabels(names, fallbacks) {
 		labels[ids[i]] = label
 	}
+	for _, node := range nodes {
+		if !multiNICNodeTypes[node.Type] {
+			continue
+		}
+		nid := node.ID.String()
+		details, _ := detailsMap(node.Details)
+		for _, handle := range secondaryHandles(node.Type, details) {
+			labels[nid+":"+handle] = interfaceLabel(labels[nid], handle)
+		}
+	}
 	return labels
 }
 
@@ -108,6 +118,12 @@ func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
 	containers := map[string]bool{}
 	for _, node := range build.Nodes {
 		macByID[node.ID.String()] = node.MacAddress
+		if multiNICNodeTypes[node.Type] {
+			details, _ := detailsMap(node.Details)
+			for _, handle := range secondaryHandles(node.Type, details) {
+				macByID[node.ID.String()+":"+handle] = hostIfaceOf(details, handle).MAC
+			}
+		}
 		for _, vm := range node.VirtualMachines {
 			macByID[vm.ID.String()] = vm.MacAddress
 			containers[vm.ID.String()] = vm.Type == "container" && !isMacvlanGuest(vm)

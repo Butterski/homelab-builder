@@ -126,6 +126,7 @@ var derivedDetailKeys = map[string]bool{
 	"wan_ip": true, "lan_gateway_ip": true, "lan_subnet": true, "interfaces": true,
 	"virtual_network": true, "address_mode": true, "rack_position": true,
 	"dhcp_pool": true, "port_networks": true, "power_load": true,
+	"iface_addresses": true,
 }
 
 // storedGame reads the game settings of a stored guest.
@@ -475,6 +476,10 @@ func connectionKey(edge models.Edge) string {
 	}
 	if edge.Type == wiring.EdgeTypePower {
 		return a + "|" + b + "|power|" + edge.TargetNodeID.String() + ":" + edge.TargetHandle
+	}
+	// A cable on a host's extra interface may join the same pair again.
+	if handle := secondaryHandleOf(edge.SourceHandle, edge.TargetHandle); handle != "" {
+		return a + "|" + b + "|" + handle
 	}
 	return a + "|" + b
 }

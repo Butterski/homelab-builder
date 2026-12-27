@@ -435,3 +435,32 @@ func TestAllocate_InternetNodeEndsTheWalk(t *testing.T) {
 		assertPrefix(t, ip, "10.0.0.")
 	}
 }
+
+// A host's second NIC on a router port network takes the host number of the
+// host's own address there; when that one is taken, an address of the nic zone.
+func TestAllocate_SecondNICMirrorsItsHost(t *testing.T) {
+	request := func(nodes ...models.NodeDTO) models.AllocateRequest {
+		return models.AllocateRequest{
+			Routers: []models.RouterDTO{
+				{ID: "r1", GatewayIP: "192.168.1.1"},
+				{ID: "r1:eth2", GatewayIP: "10.0.20.1", Subnet: "10.0.20.1/24"},
+			},
+			Nodes: append([]models.NodeDTO{
+				{ID: "r1", Type: "router", Connections: []string{"swa", "r1:eth2"}},
+				{ID: "swa", Type: "switch", Connections: []string{"r1", "srv"}},
+				{ID: "swb", Type: "switch", Connections: []string{"r1:eth2", "srv:nic-1"}},
+				{ID: "srv", Type: "server", Connections: []string{"swa"}, ExistingIP: "192.168.1.150", Mode: models.ModeStatic},
+				{ID: "srv:nic-1", Type: "nic", Connections: []string{"swb"}, MirrorOf: "srv"},
+			}, nodes...),
+		}
+	}
+
+	resp := Allocate(request())
+	assertIP(t, resp, "srv", "192.168.1.150")
+	assertIP(t, resp, "srv:nic-1", "10.0.20.150")
+	assertIP(t, resp, "swb", "10.0.20.10")
+
+	taken := Allocate(request(models.NodeDTO{ID: "pc", Type: "pc", Connections: []string{"swb"}, ExistingIP: "10.0.20.150", Mode: models.ModeStatic}))
+	assertIP(t, taken, "pc", "10.0.20.150")
+	assertIP(t, taken, "srv:nic-1", "10.0.20.90")
+}

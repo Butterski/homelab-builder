@@ -41,8 +41,8 @@ export interface PlanNetwork {
 
 export interface PlanEntry {
   id: string;
-  kind: 'node' | 'guest';
-  /** The device a guest runs on. */
+  kind: 'node' | 'guest' | 'interface';
+  /** The device a guest runs on, or the host of an interface. */
   host_id?: string;
   name: string;
   type: string;

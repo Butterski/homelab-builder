@@ -1,7 +1,7 @@
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { readPortConfig } from '@/features/builder/lib/port-config';
 import type { AddressMode } from '@/lib/address-mode';
-import type { HardwareNode, HardwareSpec, NetworkPlan, PortSettings } from '@/types';
+import type { HardwareNode, HardwareSpec, HostInterface, NetworkPlan, PortSettings } from '@/types';
 import { prunePlan } from './plan-rules';
 
 // Every edit of the address plan goes through the builder store, and the
@@ -107,4 +107,28 @@ export function updatePort(nodeId: string, handle: string, patch: Partial<PortSe
       port_config: { ...node.details?.port_config, [handle]: settings },
     },
   });
+}
+
+/**
+ * Sets how a host's extra NIC or BMC port gets its address, in
+ * `details.host_ifaces[handle]`. Auto removes the mode and the address; an
+ * entry left empty is removed. False when the write was refused.
+ */
+export function setInterfaceMode(nodeId: string, handle: string, mode: AddressMode, ip?: string): boolean {
+  const node = editableNode(nodeId);
+  if (!node) return false;
+  const iface: HostInterface = { ...node.details?.host_ifaces?.[handle] };
+  delete iface.mode;
+  delete iface.ip;
+  if (mode !== 'auto') iface.mode = mode;
+  const address = (ip ?? node.details?.host_ifaces?.[handle]?.ip ?? '').trim();
+  if (mode === 'static' && address) iface.ip = address;
+  const ifaces = { ...node.details?.host_ifaces };
+  if (Object.keys(iface).length > 0) ifaces[handle] = iface;
+  else delete ifaces[handle];
+  const details: HardwareSpec = { ...node.details };
+  if (Object.keys(ifaces).length > 0) details.host_ifaces = ifaces;
+  else delete details.host_ifaces;
+  useBuilderStore.getState().updateHardware(nodeId, { details });
+  return true;
 }

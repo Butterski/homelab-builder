@@ -1,5 +1,6 @@
 import type { HardwareType } from '../../../../types';
 import type { LayoutEdge, LayoutGraph, LayoutNode, Medium, Point, Rect, Side } from './types';
+import { isSecondaryHandle, topHandleLeft } from '../host-interfaces';
 import {
   POWER_IN_PREFIX,
   POWER_OUT_PREFIX,
@@ -71,7 +72,7 @@ const HUB_PORT_ANCHOR = 4;
 const SINGLE_PORT_ANCHOR = 6;
 
 function sideOfHandle(handle: string): Side {
-  return handle === TOP_HANDLE || handle.startsWith(POWER_IN_PREFIX) ? 'top' : 'bottom';
+  return handle === TOP_HANDLE || handle.startsWith(POWER_IN_PREFIX) || isSecondaryHandle(handle) ? 'top' : 'bottom';
 }
 
 function portOfHandle(handle: string): number {
@@ -94,6 +95,7 @@ function handleAnchor(node: LayoutNode, handle: string): Point {
     const count = Math.max(node.powerOutputs ?? 0, socket + 1);
     return { x: (node.width * powerOutputLeft(socket, count)) / 100, y: node.height + HUB_PORT_ANCHOR };
   }
+  if (isSecondaryHandle(handle)) return { x: (node.width * topHandleLeft(handle)) / 100, y: -TOP_ANCHOR };
   if (sideOfHandle(handle) === 'top') return { x: node.width / 2, y: -TOP_ANCHOR };
   if (!node.spreadPorts) return { x: node.width / 2, y: node.height + SINGLE_PORT_ANCHOR };
   const port = Math.min(portOfHandle(handle), Math.max(0, node.ports - 1));

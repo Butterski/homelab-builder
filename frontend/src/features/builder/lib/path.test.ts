@@ -76,3 +76,22 @@ describe('findPath', () => {
     expect(result.bottleneck).toBe(2);
   });
 });
+
+describe('findPath through a host with several NICs', () => {
+  const hostNodes = [node('a', 'switch'), node('b', 'switch'), node('srv', 'server', { nic_count: 2 }), node('pc', 'pc'), node('tv', 'pc')];
+  const hostEdges: Edge[] = [
+    { ...link('a', 'srv'), sourceHandle: 'eth0', targetHandle: 'target-0' },
+    { ...link('b', 'srv'), sourceHandle: 'eth0', targetHandle: 'nic-1' },
+    { ...link('a', 'pc'), sourceHandle: 'eth1', targetHandle: 'target-0' },
+    { ...link('b', 'tv'), sourceHandle: 'eth1', targetHandle: 'target-0' },
+  ];
+
+  it('reaches the host over its extra NIC', () => {
+    expect(findPath(hostNodes, hostEdges, 'tv', 'srv')?.hops.map(hop => hop.nodeId)).toEqual(['tv', 'b', 'srv']);
+    expect(findPath(hostNodes, hostEdges, 'srv', 'tv')?.hops.map(hop => hop.nodeId)).toEqual(['srv', 'b', 'tv']);
+  });
+
+  it('does not forward between the networks of its interfaces', () => {
+    expect(findPath(hostNodes, hostEdges, 'pc', 'tv')).toBeNull();
+  });
+});

@@ -180,6 +180,12 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 	if err := validateWiringDetails(input.Nodes); err != nil {
 		return err
 	}
+	if err := validateHostInterfaces(input.Nodes); err != nil {
+		return err
+	}
+	if err := validateStoragePools(input.Nodes); err != nil {
+		return err
+	}
 	if err := validateAddressSettings(input.Nodes); err != nil {
 		return err
 	}
@@ -535,11 +541,21 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 			}
 		}
 
+		for _, endpoint := range []struct {
+			node   NodeDTO
+			handle string
+		}{{source, edge.SourceHandle}, {target, edge.TargetHandle}} {
+			if isSecondaryHandle(endpoint.handle) && !handleExists(endpoint.node, endpoint.handle) {
+				issues = append(issues, fmt.Sprintf("port %s does not exist on %s", endpoint.handle, nameOf(endpoint.node.ID)))
+			}
+		}
+
 		left, right := edge.Source, edge.Target
 		if right < left {
 			left, right = right, left
 		}
-		pair := left + "\x00" + right
+		// A host's extra interface may run a second cable to the same device.
+		pair := left + "\x00" + right + "\x00" + secondaryHandle(edge)
 		if _, duplicate := seenPairs[pair]; duplicate {
 			issues = append(issues, fmt.Sprintf("duplicate connection between %s and %s", nameOf(left), nameOf(right)))
 		} else {

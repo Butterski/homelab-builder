@@ -1,6 +1,7 @@
 import type { HardwareNode, HardwareType } from '../../../types';
 import { canNodeConnectToAny, isWifiAssociation } from '../../../lib/hardware-config';
 import { isPowerHandle, normalizePowerConnection } from './power-ports';
+import { isSecondaryHandle } from './host-interfaces';
 
 // The rules for drawing a link on the canvas. The backend applies the same
 // rules on save (build_service.go: validateEdgeEndpoints).
@@ -100,10 +101,13 @@ export function checkConnection(
     }
   }
 
-  if (!options.ignoreLoops) {
+  // A host's extra NIC or BMC port joins another network, or the same switch a
+  // second time: neither closes a switching loop.
+  const secondary = isSecondaryHandle(connection.sourceHandle) || isSecondaryHandle(connection.targetHandle);
+  if (!options.ignoreLoops && !secondary) {
     const adjacency = new Map<string, Set<string>>();
     for (const edge of edges) {
-      if (!edge.source || !edge.target || isPowerEdge(edge)) continue;
+      if (!edge.source || !edge.target || isPowerEdge(edge) || isSecondaryEdge(edge)) continue;
       if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
       if (!adjacency.has(edge.target)) adjacency.set(edge.target, new Set());
       adjacency.get(edge.source)!.add(edge.target);
@@ -142,6 +146,9 @@ export function checkConnection(
 
 const isPowerEdge = (edge: LinkEnd) =>
   isPowerHandle(edge.sourceHandle) || isPowerHandle(edge.targetHandle);
+
+const isSecondaryEdge = (edge: LinkEnd) =>
+  isSecondaryHandle(edge.sourceHandle) || isSecondaryHandle(edge.targetHandle);
 
 /**
  * A power cable runs from a free socket to a free power input, and power

@@ -55,7 +55,10 @@ func (ed *topologyEditor) connect(op TopologyOp) (TopologyOp, error) {
 	if power {
 		return ed.connectPower(op, source, target)
 	}
-	if ed.edgeIndex(sourceID, targetID) >= 0 {
+	// A host's extra interface (nic-N, bmc) may run a second cable to a device
+	// it is already cabled to; the interface is a network of its own.
+	secondary := isSecondaryHandle(strings.TrimSpace(op.SourceHandle)) || isSecondaryHandle(strings.TrimSpace(op.TargetHandle))
+	if !secondary && ed.edgeIndex(sourceID, targetID) >= 0 {
 		return op, fmt.Errorf("%q and %q are already connected; use update_connection to change that link", source.Name, target.Name)
 	}
 	if wifiClient && connectionType != "wireless" {
@@ -86,7 +89,7 @@ func (ed *topologyEditor) connect(op TopologyOp) (TopologyOp, error) {
 	if err := checkWireless(connectionType, source, target); err != nil {
 		return op, err
 	}
-	if connectionType != "vpn" && !ed.opts.AllowLoops && ed.physicalPathExists(sourceID, targetID) {
+	if connectionType != "vpn" && !secondary && !ed.opts.AllowLoops && ed.physicalPathExists(sourceID, targetID) {
 		return op, fmt.Errorf("connecting %q and %q would create a network loop: they already reach each other through other devices", source.Name, target.Name)
 	}
 
@@ -310,11 +313,41 @@ func (ed *topologyEditor) resolveConnection(op TopologyOp) (string, string, int,
 	if err != nil {
 		return "", "", -1, err
 	}
-	edgeIdx := ed.edgeIndex(sourceID, targetID)
-	if edgeIdx < 0 {
-		return "", "", -1, fmt.Errorf("%q and %q are not connected", ed.graph.Nodes[ed.nodeIndex(sourceID)].Name, ed.graph.Nodes[ed.nodeIndex(targetID)].Name)
+	sourceName, targetName := ed.graph.Nodes[ed.nodeIndex(sourceID)].Name, ed.graph.Nodes[ed.nodeIndex(targetID)].Name
+	var matches []int
+	for i, edge := range ed.graph.Edges {
+		if (edge.Source == sourceID && edge.Target == targetID) || (edge.Source == targetID && edge.Target == sourceID) {
+			matches = append(matches, i)
+		}
 	}
-	return sourceID, targetID, edgeIdx, nil
+	switch {
+	case len(matches) == 0:
+		return "", "", -1, fmt.Errorf("%q and %q are not connected", sourceName, targetName)
+	case len(matches) == 1:
+		return sourceID, targetID, matches[0], nil
+	}
+	// Several cables join the pair (a host's extra interfaces): the handles
+	// say which one is meant.
+	sourceHandle, targetHandle := strings.TrimSpace(op.SourceHandle), strings.TrimSpace(op.TargetHandle)
+	if sourceHandle == "" && targetHandle == "" {
+		return "", "", -1, fmt.Errorf("several cables join %q and %q; name source_handle or target_handle", sourceName, targetName)
+	}
+	for _, i := range matches {
+		edge := ed.graph.Edges[i]
+		if edgeEndsOn(edge, sourceID, sourceHandle) && edgeEndsOn(edge, targetID, targetHandle) {
+			return sourceID, targetID, i, nil
+		}
+	}
+	return "", "", -1, fmt.Errorf("no cable joins %q and %q on those ports", sourceName, targetName)
+}
+
+// edgeEndsOn reports whether a cable ends on handle at node, in either
+// orientation; an empty handle matches any port.
+func edgeEndsOn(edge EdgeDTO, nodeID, handle string) bool {
+	if handle == "" {
+		return true
+	}
+	return (edge.Source == nodeID && edge.SourceHandle == handle) || (edge.Target == nodeID && edge.TargetHandle == handle)
 }
 
 func checkWireless(connectionType string, source, target NodeDTO) error {
@@ -437,11 +470,12 @@ func (ed *topologyEditor) pickHandles(source, target NodeDTO, wantSource, wantTa
 }
 
 // physicalPathExists reports whether two nodes already reach each other over
-// network cables. Power feeds and VPN overlays are not part of that graph.
+// network cables. Power feeds and VPN overlays are not part of that graph, and
+// neither are a host's extra interfaces: a host does not forward between them.
 func (ed *topologyEditor) physicalPathExists(from, to string) bool {
 	adjacency := map[string][]string{}
 	for _, edge := range ed.graph.Edges {
-		if edge.Type == "vpn" || edge.Type == wiring.EdgeTypePower {
+		if edge.Type == "vpn" || edge.Type == wiring.EdgeTypePower || secondaryHandle(edge) != "" {
 			continue
 		}
 		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)

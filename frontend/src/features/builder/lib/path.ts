@@ -2,6 +2,7 @@ import type { Edge } from '@xyflow/react';
 import type { HardwareNode } from '../../../types';
 import { computeSites, siteByNode } from './sites';
 import { wanDevices } from './wan';
+import { isSecondaryHandle, MULTI_NIC_TYPES } from './host-interfaces';
 
 export type PathLink = { mbps: number | null; label: string; kind: 'cable' | 'wifi' | 'vpn' | 'line' };
 /** `link` is the link into this hop; the first hop has none. */
@@ -67,38 +68,65 @@ export function linkSpeed(
 export function findPath(nodes: HardwareNode[], edges: Edge[], fromId: string, toId: string): PathResult | null {
   const byId = new Map(nodes.map(node => [node.id, node]));
   if (!byId.has(fromId) || !byId.has(toId)) return null;
-  const adjacent = new Map<string, Array<{ edge: Edge; next: string }>>();
+  // `here`/`there` are the handles at each end: a host's extra NIC or BMC
+  // port lets the walk reach the host, but the host does not forward between
+  // its interfaces.
+  type Step = { edge: Edge; next: string; hereSecondary: boolean; thereSecondary: boolean };
+  const adjacent = new Map<string, Step[]>();
+  const secondaryAt = (node: string, handle: string | null | undefined) =>
+    isSecondaryHandle(handle) && MULTI_NIC_TYPES.has(byId.get(node)!.type);
   for (const edge of edges) {
     const type = connectionType(edge);
     if (type !== 'ethernet' && type !== 'wireless' && type !== 'vpn') continue;
     if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
-    adjacent.set(edge.source, [...(adjacent.get(edge.source) ?? []), { edge, next: edge.target }]);
-    adjacent.set(edge.target, [...(adjacent.get(edge.target) ?? []), { edge, next: edge.source }]);
+    const atSource = secondaryAt(edge.source, edge.sourceHandle);
+    const atTarget = secondaryAt(edge.target, edge.targetHandle);
+    adjacent.set(edge.source, [
+      ...(adjacent.get(edge.source) ?? []),
+      { edge, next: edge.target, hereSecondary: atSource, thereSecondary: atTarget },
+    ]);
+    adjacent.set(edge.target, [
+      ...(adjacent.get(edge.target) ?? []),
+      { edge, next: edge.source, hereSecondary: atTarget, thereSecondary: atSource },
+    ]);
   }
 
-  const cameFrom = new Map<string, { prev: string; edge: Edge } | null>([[fromId, null]]);
-  const queue = [fromId];
-  while (queue.length > 0 && !cameFrom.has(toId)) {
-    const id = queue.shift()!;
-    for (const { edge, next } of adjacent.get(id) ?? []) {
-      if (cameFrom.has(next)) continue;
-      cameFrom.set(next, { prev: id, edge });
-      queue.push(next);
+  // A state is a node and whether it was entered through a secondary handle.
+  const key = (id: string, secondary: boolean) => `${id}\0${secondary ? 1 : 0}`;
+  const cameFrom = new Map<string, { prev: string; prevKey: string; edge: Edge } | null>([[key(fromId, false), null]]);
+  const queue: Array<{ id: string; secondary: boolean }> = [{ id: fromId, secondary: false }];
+  let found: string | null = null;
+  while (queue.length > 0 && found === null) {
+    const { id, secondary } = queue.shift()!;
+    const start = id === fromId;
+    if (secondary && !start) continue;
+    for (const step of adjacent.get(id) ?? []) {
+      if (step.hereSecondary && !start) continue;
+      const nextKey = key(step.next, step.thereSecondary);
+      if (cameFrom.has(nextKey) || step.next === fromId) continue;
+      cameFrom.set(nextKey, { prev: id, prevKey: key(id, secondary), edge: step.edge });
+      if (step.next === toId) {
+        found = nextKey;
+        break;
+      }
+      queue.push({ id: step.next, secondary: step.thereSecondary });
     }
   }
-  if (!cameFrom.has(toId)) return null;
+  if (fromId === toId) found = key(fromId, false);
+  if (found === null) return null;
 
   const all = { nodes, edges };
   const hops: PathHop[] = [];
-  for (let id: string | undefined = toId; id !== undefined; ) {
+  for (let state: string | undefined = found; state !== undefined; ) {
+    const id = state.slice(0, state.lastIndexOf('\0'));
     const node = byId.get(id)!;
-    const step = cameFrom.get(id);
+    const step = cameFrom.get(state);
     hops.unshift({
       nodeId: id,
       name: node.name,
       link: step ? linkSpeed(step.edge, byId.get(step.prev)!, node, all) : undefined,
     });
-    id = step?.prev;
+    state = step?.prevKey;
   }
 
   let bottleneck: number | null = null;

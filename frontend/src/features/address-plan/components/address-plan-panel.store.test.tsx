@@ -81,6 +81,16 @@ const plan: AddressPlan = {
     nodeEntry('router', 'Router', 'router', '192.168.1.1'),
     nodeEntry('nas', 'Storage NAS', 'nas', '192.168.1.100'),
     nodeEntry('sw', 'Core switch', 'switch', '192.168.1.10'),
+    {
+      id: 'nas:nic-1',
+      kind: 'interface',
+      host_id: 'nas',
+      name: 'Storage NAS · NIC 2',
+      type: 'nic',
+      network_id: 'router',
+      mode: 'auto',
+      ip: '192.168.1.90',
+    },
   ],
   issues: [{ node_id: 'nas', message: 'NAS address clashes with a reservation', level: 'warning' }],
 };
@@ -142,6 +152,15 @@ describe('AddressPlanPanel on the builder store', () => {
     });
     expect(stored('sw')?.details?.address_mode).toBe('static');
     expect(stored('sw')?.ip).toBe('192.168.1.10');
+  });
+
+  it('writes a static interface address to host_ifaces', async () => {
+    fireEvent.change(await screen.findByLabelText('Address mode of Storage NAS · NIC 2'), {
+      target: { value: 'static' },
+    });
+    expect(stored('nas')?.details?.host_ifaces).toEqual({ 'nic-1': { mode: 'static', ip: '192.168.1.90' } });
+    expect(stored('nas')?.details?.model).toBe('DS923+');
+    expect(stored('nas')?.details?.address_mode).toBeUndefined();
   });
 
   it('removes the mode when a device goes back to auto', async () => {

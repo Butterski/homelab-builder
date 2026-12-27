@@ -117,7 +117,7 @@ var addressPlanHolders = map[string]bool{"router": true, "firewall": true, "serv
 // rangeTypes are the networked infrastructure types an owner can give a range.
 var rangeTypes = map[string]bool{
 	"firewall": true, "modem": true, "switch": true, "access_point": true, nodeTypeConsole: true,
-	nodeTypeDevice: true,
+	nodeTypeDevice: true, "bmc": true, "nic": true,
 }
 
 var networkPlanKeys = map[string]bool{
@@ -560,6 +560,17 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 				ID: nid, Kind: "node", Name: n.Name, Type: n.Type, NetworkID: networkOf(nid),
 				Mode: mode, IP: plan.addressAfter(n, ipByID, gatewayIPByID),
 			})
+		}
+		if multiNICNodeTypes[n.Type] {
+			details, _ := detailsMap(n.Details)
+			for _, handle := range secondaryHandles(n.Type, details) {
+				pid := nid + ":" + handle
+				view.Entries = append(view.Entries, AddressEntry{
+					ID: pid, Kind: "interface", HostID: nid, Name: interfaceName(n.Name, handle),
+					Type: interfaceType(handle), NetworkID: networkOf(pid),
+					Mode: hostIfaceOf(details, handle).Mode, IP: ipByID[pid],
+				})
+			}
 		}
 		for _, vm := range n.VirtualMachines {
 			vmid := vm.ID.String()

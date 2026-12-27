@@ -72,6 +72,9 @@ type allocationDomain struct {
 	plan      models.NetworkPlan
 	hostStart int
 	hostBlock int
+	// mirrored are the interfaces that take their host's host number once
+	// every domain is allocated (MirrorOf set, no accepted address).
+	mirrored []int
 }
 
 type gatewayNode struct {
@@ -311,6 +314,36 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 		allocateDomain(domainByKey[key], req.Nodes, zones, &resp)
 	}
 
+	// A host's second interface takes the host number of the host's own
+	// address in its subnet when it is free, else an address of its zone.
+	hostDomain := func(id string) *allocationDomain {
+		if ri, ok := ownerRouter[id]; ok {
+			return domainByKey[routerDomain[ri]]
+		}
+		return nil
+	}
+	for _, key := range domainOrder {
+		domain := domainByKey[key]
+		for _, idx := range domain.mirrored {
+			node := &req.Nodes[idx]
+			result := &resp.Nodes[idx]
+			if hi, ok := nodeIndex[node.MirrorOf]; ok {
+				own := hostDomain(node.MirrorOf)
+				hostIP := ipToUint32(net.ParseIP(resp.Nodes[hi].AssignedIP))
+				if own != nil && hostIP > own.allocator.Network {
+					ip := domain.allocator.Network + (hostIP - own.allocator.Network)
+					if domain.allocator.IsAvailable(ip) {
+						domain.allocator.Used[ip] = true
+						domain.owners[ip] = node.ID
+						result.AssignedIP = domain.allocator.FormatIP(ip)
+						continue
+					}
+				}
+			}
+			domain.allocateInfra(node, result, GetZone(node.Type, zones), &resp)
+		}
+	}
+
 	for ri := range req.Routers {
 		domain := domainByKey[routerDomain[ri]]
 		resp.Routers[ri].Capacity = domain.capacity()
@@ -382,6 +415,12 @@ func allocateDomain(domain *allocationDomain, nodes []models.NodeDTO, zones map[
 		node := &nodes[idx]
 		if NonNetworkTypes[node.Type] {
 			continue
+		}
+		if node.MirrorOf != "" && holdsAddress(node.Mode) {
+			if _, accepted := acceptedExisting[node.ID]; !accepted {
+				domain.mirrored = append(domain.mirrored, idx)
+				continue
+			}
 		}
 		zone := GetZone(node.Type, domainZones)
 		if zone.CanHostVMs {

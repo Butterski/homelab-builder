@@ -60,6 +60,7 @@ import {
   powerOutputLeft,
 } from '../lib/power-ports';
 import { defaultRole, readPortConfig, readVlans, type PortRole } from '../lib/port-config';
+import { interfaceName, secondaryHandles, topHandleLeft } from '../lib/host-interfaces';
 import { BrandIcon } from '../../icons/components/brand-icon';
 
 type HardwareNodeData = {
@@ -478,6 +479,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     nodeData.type === 'switch'
       ? new Map(readVlans(details).map(vlan => [vlan.id, vlan.color]))
       : undefined;
+  const secondary = secondaryHandles(nodeData.type, details);
+  const secondaryKey = secondary.join();
   const portStyle = (handle: string): React.CSSProperties | undefined => {
     const settings = portConfig[handle];
     if (!settings) return undefined;
@@ -560,6 +563,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   }, [
     id,
     numPorts,
+    secondaryKey,
     powerInputs,
     powerOutputs,
     connectedEdgeCount,
@@ -627,6 +631,18 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
               title={portTitle('target-0')}
             />
           )}
+          {/* A host's extra NICs and management port, on top beside the uplink */}
+          {secondary.map(handle => (
+            <Handle
+              key={handle}
+              type="target"
+              position={Position.Top}
+              id={handle}
+              style={{ left: `${topHandleLeft(handle)}%`, ...portStyle(handle) }}
+              className={`node-flow-handle node-flow-handle-target${handle === 'bmc' ? ' node-flow-handle-bmc' : ''} bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all`}
+              title={handle === 'bmc' ? 'BMC (management)' : interfaceName(handle)}
+            />
+          ))}
   
           {/* Source Ports (Bottom, for outgoing cables) */}
           {nodeHasDynamicPorts(nodeData.type) ? (

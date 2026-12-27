@@ -31,6 +31,9 @@ var DefaultDeviceZones = map[string]ZoneConfig{
 	"modem":        {BaseOffset: 5, Step: 1, CanHostVMs: false},
 	"console":      {BaseOffset: 30, Step: 1, CanHostVMs: false},
 	"device":       {BaseOffset: 60, Step: 1, CanHostVMs: false},
+	// Management ports (BMC) and the extra network interfaces of a host.
+	"bmc": {BaseOffset: 40, Step: 1, CanHostVMs: false},
+	"nic": {BaseOffset: 90, Step: 1, CanHostVMs: false},
 }
 
 var FallbackZone = ZoneConfig{BaseOffset: 220, Step: 1, CanHostVMs: false}

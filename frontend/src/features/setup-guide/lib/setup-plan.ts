@@ -19,6 +19,7 @@ import {
   poolUsableGb,
   storagePoolsOf,
 } from '../../builder/lib/storage';
+import { BOND_MODES, interfaceName, nicNumber, secondaryHandles } from '../../builder/lib/host-interfaces';
 
 /**
  * The setup guide of a build, worked out from the build itself: which cable
@@ -415,15 +416,29 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
     }
   }
 
-  const withMac = addressed.some(node => node.mac_address);
-  const rows: SetupTable['rows'] = addressed.map(node => ({
-    id: `addr:${node.id}`,
-    label: `${node.name} has the address ${node.ip}`,
+  // A host's extra NICs and BMC port take addresses of their own.
+  const interfaces = nodes
+    .flatMap(node =>
+      secondaryHandles(node.type, node.details).flatMap(handle => {
+        const ip = node.details?.iface_addresses?.[handle]?.ip;
+        return ip
+          ? [{ id: `${node.id}:${handle}`, name: `${node.name} · ${interfaceName(handle)}`, ip, mac: node.details?.host_ifaces?.[handle]?.mac, kind: handle === 'bmc' ? 'BMC' : 'Network interface' }]
+          : [];
+      }),
+    );
+  const addressRows = [
+    ...addressed.map(node => ({ id: node.id, name: node.name, ip: node.ip!, mac: node.mac_address, kind: typeName(node.type) })),
+    ...interfaces,
+  ].sort((a, b) => compareAddresses(a.ip, b.ip) || a.name.localeCompare(b.name));
+  const withMac = addressRows.some(row => row.mac);
+  const rows: SetupTable['rows'] = addressRows.map(row => ({
+    id: `addr:${row.id}`,
+    label: `${row.name} has the address ${row.ip}`,
     cells: [
-      { text: node.name },
-      { text: typeName(node.type) },
-      { text: node.ip!, figure: true },
-      ...(withMac ? [{ text: node.mac_address ?? '', figure: true }] : []),
+      { text: row.name },
+      { text: row.kind },
+      { text: row.ip, figure: true },
+      ...(withMac ? [{ text: row.mac ?? '', figure: true }] : []),
     ],
   }));
 
@@ -574,6 +589,8 @@ function hostSection(
     );
   }
 
+  steps.push(...interfaceSteps(host));
+
   if (host.type !== 'nas') {
     steps.push(
       step(
@@ -655,6 +672,40 @@ function hostSection(
         ? `Each host's compose file publishes its containers' ports on the host: from the network, reach them at ${host.ip} on the ports in that file. A container set to its own address answers on that address.`
         : undefined,
   };
+}
+
+/** Setting up a host's management port, extra NICs and bonds. */
+function interfaceSteps(host: HardwareNode): SetupStep[] {
+  const steps: SetupStep[] = [];
+  for (const handle of secondaryHandles(host.type, host.details)) {
+    const settings = host.details?.host_ifaces?.[handle];
+    const ip = host.details?.iface_addresses?.[handle]?.ip || (settings?.mode === 'static' ? settings.ip : undefined);
+    if (settings?.mode === 'none') continue;
+    if (handle === 'bmc') {
+      steps.push({
+        id: `bmc:${host.id}`,
+        text: `Set the BMC (IPMI, iDRAC or iLO) of ${host.name} to ${ip && settings?.mode !== 'dhcp' ? ip : 'DHCP'}, and change its default password.`,
+      });
+      continue;
+    }
+    const k = nicNumber(handle);
+    if (settings?.mode === 'dhcp') {
+      steps.push({ id: `nic:${host.id}:${handle}`, text: `Set NIC ${k} of ${host.name} to DHCP.` });
+    } else if (ip) {
+      steps.push({ id: `nic:${host.id}:${handle}`, text: `Give NIC ${k} of ${host.name} the address ${ip}; set no gateway on it.` });
+    }
+  }
+  for (const bond of host.details?.bonds ?? []) {
+    const members = list(bond.members.map(member => `NIC ${nicNumber(member)}`));
+    const mode = BOND_MODES.find(option => option.value === bond.mode)?.label ?? bond.mode;
+    steps.push({
+      id: `bond:${host.id}:${bond.name}`,
+      text:
+        `Bond ${members} of ${host.name} as ${bond.name} (${mode}).` +
+        (bond.mode === '802.3ad' ? ' Set the switch ports as one LACP group.' : ''),
+    });
+  }
+  return steps;
 }
 
 /** What the plan says the machine is made of: "8 cores, 32 GB RAM". */

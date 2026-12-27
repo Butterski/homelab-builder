@@ -5,7 +5,7 @@ import { ADDRESS_MODES, addressModeOf, isIPv4Address, type AddressMode } from '@
 import { hardwareTypeName } from '@/lib/hardware-taxonomy';
 import type { HardwareNode } from '@/types';
 import type { AddressPlan, PlanEntry, PlanIssue } from '../api/address-plan';
-import { setGuestMode, setNodeMode } from '../lib/plan-writes';
+import { setGuestMode, setInterfaceMode, setNodeMode } from '../lib/plan-writes';
 import { IssueList } from './issue-list';
 
 /** A device or guest as the table shows it. */
@@ -31,6 +31,9 @@ const NO_NETWORK = '';
 const MODE_SELECT_CLASS =
   'h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground';
 
+/** The handle (`nic-N` or `bmc`) of an interface entry, whose id is "<host>:<handle>". */
+const interfaceHandle = (entry: PlanEntry) => entry.id.slice(entry.id.lastIndexOf(':') + 1);
+
 function rowOf(
   entry: PlanEntry,
   nodesById: Map<string, HardwareNode>,
@@ -50,6 +53,17 @@ function rowOf(
     };
   }
   const host = entry.host_id ? nodesById.get(entry.host_id) : undefined;
+  if (entry.kind === 'interface') {
+    const settings = host?.details?.host_ifaces?.[interfaceHandle(entry)];
+    return {
+      key,
+      entry,
+      hostName: host?.name ?? null,
+      networkName,
+      mode: host ? (settings?.mode ?? 'auto') : entry.mode,
+      ip: (settings?.mode === 'static' && settings.ip) || entry.ip,
+    };
+  }
   const vm = host?.vms?.find(guest => guest.id === entry.id);
   const staticIp = typeof vm?.details?.static_ip === 'string' ? vm.details.static_ip : '';
   return {
@@ -162,7 +176,9 @@ export function DevicesTable({
 
   const write = (entry: PlanEntry, mode: AddressMode, ip?: string) => {
     if (entry.kind === 'node') setNodeMode(entry.id, mode, ip);
-    else if (entry.host_id) setGuestMode(entry.host_id, entry.id, mode, ip);
+    else if (entry.kind === 'interface') {
+      if (entry.host_id) setInterfaceMode(entry.host_id, interfaceHandle(entry), mode, ip);
+    } else if (entry.host_id) setGuestMode(entry.host_id, entry.id, mode, ip);
   };
 
   const changeMode = (row: Row, mode: AddressMode) => {
@@ -265,7 +281,11 @@ export function DevicesTable({
                     <th scope="row">
                       <span className="block">{row.entry.name}</span>
                       <span className="block text-xs font-normal text-muted-foreground">
-                        {row.entry.kind === 'guest' && row.hostName
+                        {row.entry.kind === 'interface'
+                          ? row.entry.type === 'bmc'
+                            ? 'Management port'
+                            : 'Network interface'
+                          : row.entry.kind === 'guest' && row.hostName
                           ? `${hardwareTypeName(row.entry.type)} on ${row.hostName}`
                           : hardwareTypeName(row.entry.type)}
                       </span>

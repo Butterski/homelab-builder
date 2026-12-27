@@ -155,6 +155,9 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 	if cleaned, handled, err := cleanGamingDetail(key, value, nodeType); handled {
 		return cleaned, err
 	}
+	if (key == "nic_count" || key == "bmc") && !multiNICNodeTypes[nodeType] {
+		return nil, fmt.Errorf("details.%s: only servers, NAS, PCs, mini PCs and SBCs take extra network interfaces", key)
+	}
 	if numberDetailKeys[key] {
 		number, ok := asNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
@@ -167,6 +170,10 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 			}
 			if nodeType == nodeTypeInternet && number > maxInternetPorts {
 				return nil, fmt.Errorf("details.ports of an Internet node must be a whole number from 1 to %d", maxInternetPorts)
+			}
+		case "nic_count":
+			if number < 1 || number > maxNICCount || number != math.Trunc(number) {
+				return nil, fmt.Errorf("details.nic_count must be a whole number from 1 to %d", maxNICCount)
 			}
 		case "uplink_down_mbps", "uplink_up_mbps":
 			if number > maxUplinkMbps {

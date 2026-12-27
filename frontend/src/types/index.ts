@@ -235,6 +235,34 @@ export interface HardwareSpec {
   vlans?: VlanDef[]; // Switch: the VLANs its ports may carry
   /** Derived by IPAM on routers and firewalls for every port that is a gateway. */
   port_networks?: Record<string, PortNetwork>;
+  /** Servers, NAS, PCs, mini PCs and SBCs: data NICs, 1-4. NIC 1 is target-0; NIC k is handle nic-(k-1). */
+  nic_count?: number;
+  /** Adds the management port (handle `bmc`). */
+  bmc?: boolean;
+  /** Settings of the secondary interfaces, keyed by handle (`nic-N` or `bmc`). */
+  host_ifaces?: Record<string, HostInterface>;
+  bonds?: HostBond[];
+  /** Derived on save: the address of each cabled secondary interface. */
+  iface_addresses?: Record<string, { ip: string; network_id: string }>;
+}
+
+export type InterfaceRole = 'data' | 'storage' | 'mgmt';
+
+export interface HostInterface {
+  mode?: 'auto' | 'static' | 'dhcp' | 'none';
+  ip?: string;
+  mac?: string;
+  role?: InterfaceRole;
+  comment?: string;
+}
+
+export type BondMode = '802.3ad' | 'active-backup' | 'balance-alb';
+
+export interface HostBond {
+  name: string;
+  mode: BondMode;
+  /** `target-0` and `nic-N` handles. */
+  members: string[];
 }
 
 export type StoragePoolLayout = 'single' | 'stripe' | 'mirror' | 'raidz1' | 'raidz2' | 'raidz3' | 'raid10';

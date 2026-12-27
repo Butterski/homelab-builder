@@ -66,6 +66,7 @@ const DERIVED_DETAIL_KEYS: Array<keyof HardwareSpec> = [
   'interfaces',
   'power_load',
   'port_networks',
+  'iface_addresses',
 ];
 
 function mergeServerDetails(local: HardwareSpec | undefined, server: HardwareSpec): HardwareSpec {

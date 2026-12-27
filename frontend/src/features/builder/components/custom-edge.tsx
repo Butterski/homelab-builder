@@ -17,6 +17,7 @@ import { Cable, LockKeyhole, Radio, Settings2, Wifi, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
 import { Label } from '../../../components/ui/label';
 import { lineLabel } from '../lib/wan';
+import { bondLabel } from '../lib/host-interfaces';
 import { Input } from '../../../components/ui/input';
 import {
   Select,
@@ -146,6 +147,10 @@ export function CustomEdge({
     const to = state.nodeLookup.get(target)?.data as LineEnd | undefined;
     return from?.type === 'internet' || to?.type === 'internet' ? lineLabel(from, to) : null;
   });
+  // A cable that is a member of a host's bond names the bond.
+  const bond = useStore(state =>
+    bondLabel(state.nodeLookup.get(source)?.data, sourceHandleId, state.nodeLookup.get(target)?.data, targetHandleId),
+  );
 
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
@@ -261,7 +266,7 @@ export function CustomEdge({
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
   const showBadge = isPower
     ? showControls
-    : showControls || !!internetLine || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
+    : showControls || !!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
   const edgeColor = isPower
     ? POWER_COLOR
     : isVpn
@@ -411,6 +416,7 @@ export function CustomEdge({
                   · {vlanLabel}
                 </span>
               )}
+              {!isPower && bond && <span className="ml-1 text-muted-foreground">· {bond}</span>}
               {!isPower && subnet && <span className="ml-1 text-muted-foreground">({subnet})</span>}
               {!isPower && direction !== 'auto' && (
                 <span className="ml-1 text-muted-foreground">[{direction}]</span>
