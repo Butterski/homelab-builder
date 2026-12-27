@@ -21,9 +21,10 @@ type Edge struct {
 	Source, SourceHandle, Target, TargetHandle, Type string
 }
 
-// Issue is one plan warning, attached to a node.
+// Issue is one plan warning, attached to a node. Code names the kind of
+// finding ("power_overloaded", "vlan_mismatch"), stable across messages.
 type Issue struct {
-	NodeID, Message string
+	NodeID, Message, Code string
 }
 
 // SourceLoad is what a UPS, PDU or outlet feeds, stored as details.power_load.
@@ -182,20 +183,20 @@ func Warnings(nodes []Node, edges []Edge) []Issue {
 		name := displayName(&node)
 		if load, ok := loads[node.ID]; ok {
 			if load.CapacityW != nil && load.LoadW > *load.CapacityW {
-				issues = append(issues, Issue{node.ID, fmt.Sprintf("%s is overloaded: %d W on %d W", name, load.LoadW, *load.CapacityW)})
+				issues = append(issues, Issue{node.ID, fmt.Sprintf("%s is overloaded: %d W on %d W", name, load.LoadW, *load.CapacityW), "power_overloaded"})
 			}
 			if load.Sockets > 0 && load.SocketsUsed >= load.Sockets {
-				issues = append(issues, Issue{node.ID, fmt.Sprintf("All %d sockets of %s are in use", load.Sockets, name)})
+				issues = append(issues, Issue{node.ID, fmt.Sprintf("All %d sockets of %s are in use", load.Sockets, name), "power_sockets_full"})
 			}
 		}
 		inputs := PowerInputCount(node.Type, node.Details)
 		plugged := graph.pluggedInputs(node.ID)
 		if inputs >= 2 && plugged >= 1 && plugged < inputs {
-			issues = append(issues, Issue{node.ID, fmt.Sprintf("%s has %d power supplies and %d plugged in", name, inputs, plugged)})
+			issues = append(issues, Issue{node.ID, fmt.Sprintf("%s has %d power supplies and %d plugged in", name, inputs, plugged), "power_psu_unplugged"})
 		}
 		if plugged >= 2 {
 			if message, found := graph.sharedDependency(node.ID, name); found {
-				issues = append(issues, Issue{node.ID, message})
+				issues = append(issues, Issue{node.ID, message, "power_shared_source"})
 			}
 		}
 	}
@@ -305,7 +306,7 @@ func cableIssues(graph *powerGraph, edge Edge) []Issue {
 			role = DefaultRole(end.handle)
 		}
 		if role == "unused" {
-			issues = append(issues, Issue{end.node.ID, fmt.Sprintf("%s of %s is marked unused but carries a cable", end.handle, displayName(end.node))})
+			issues = append(issues, Issue{end.node.ID, fmt.Sprintf("%s of %s is marked unused but carries a cable", end.handle, displayName(end.node)), "port_unused_cabled"})
 		}
 	}
 	if edge.Type == "wireless" {
@@ -315,7 +316,7 @@ func cableIssues(graph *powerGraph, edge Edge) []Issue {
 		message := fmt.Sprintf("No shared VLAN between %s %s (%s) and %s %s (%s)",
 			displayName(source), sourceHandle, joinIDs(VLANSet(source.Type, source.Details, sourceHandle)),
 			displayName(target), targetHandle, joinIDs(VLANSet(target.Type, target.Details, targetHandle)))
-		issues = append(issues, Issue{source.ID, message}, Issue{target.ID, message})
+		issues = append(issues, Issue{source.ID, message, "vlan_mismatch"}, Issue{target.ID, message, "vlan_mismatch"})
 	}
 	return issues
 }

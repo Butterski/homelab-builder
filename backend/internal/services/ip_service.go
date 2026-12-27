@@ -931,16 +931,19 @@ func (s *IPService) trafficValidation(buildID uuid.UUID) ([]validationIssue, err
 	var issues []validationIssue
 	for _, issue := range report.Issues {
 		if issue.Level == "error" || issue.Level == "warning" {
-			issues = append(issues, validationIssue{NodeID: issue.NodeID, Message: issue.Message})
+			issues = append(issues, validationIssue{NodeID: issue.NodeID, Message: issue.Message, Code: issue.Code})
 		}
 	}
 	return issues, nil
 }
 
-// validationIssue is one hlbIPAM or wiring finding, attached to a node.
+// validationIssue is one hlbIPAM or wiring finding, attached to a node. Code
+// tells the kinds apart: "address_conflict" and "address" for hlbIPAM's
+// errors and warnings, the wiring and traffic codes for the rest.
 type validationIssue struct {
 	NodeID  string `json:"node_id,omitempty"`
 	Message string `json:"message"`
+	Code    string `json:"code,omitempty"`
 }
 
 // ValidateNetwork sends the current topology to the hlbIPAM validate endpoint
@@ -976,9 +979,13 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to read validation response: %w", err)
 	}
-	for _, list := range [][]validationIssue{result.Errors, result.Warnings} {
-		for i := range list {
-			list[i].NodeID, _, _ = strings.Cut(list[i].NodeID, ":")
+	for _, group := range []struct {
+		list []validationIssue
+		code string
+	}{{result.Errors, "address_conflict"}, {result.Warnings, "address"}} {
+		for i := range group.list {
+			group.list[i].NodeID, _, _ = strings.Cut(group.list[i].NodeID, ":")
+			group.list[i].Code = group.code
 		}
 	}
 
@@ -987,7 +994,7 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 		return nil, err
 	}
 	for _, issue := range wiring.Warnings(wiringNodes, wiringEdges) {
-		result.Warnings = append(result.Warnings, validationIssue{NodeID: issue.NodeID, Message: issue.Message})
+		result.Warnings = append(result.Warnings, validationIssue{NodeID: issue.NodeID, Message: issue.Message, Code: issue.Code})
 	}
 	trafficIssues, err := s.trafficValidation(buildID)
 	if err != nil {

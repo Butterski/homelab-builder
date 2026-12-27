@@ -37,6 +37,7 @@ export function validationToIssues(
       node_id: issue.node_id ?? '',
       message: issue.message,
       type,
+      ...(issue.code ? { code: issue.code } : {}),
     }));
   return [...withType(validation.errors, 'error'), ...withType(validation.warnings, 'warning')];
 }

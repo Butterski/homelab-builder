@@ -342,6 +342,8 @@ export type HardwareNodeValidationIssue = {
   node_id: string;
   message: string;
   type: 'error' | 'warning';
+  /** What kind of finding: "address", "power_overloaded", "vlan_mismatch", ... */
+  code?: string;
 };
 
 export type EdgeParams = {

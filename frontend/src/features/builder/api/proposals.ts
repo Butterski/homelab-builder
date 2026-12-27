@@ -83,7 +83,7 @@ export type ProposalDiff = {
   plan?: FieldChange[];
 };
 
-export type ValidationIssue = { node_id?: string; message: string };
+export type ValidationIssue = { node_id?: string; message: string; code?: string };
 
 export type ValidationReport = {
   valid: boolean;

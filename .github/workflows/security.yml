@@ -42,5 +42,5 @@ jobs:
         working-directory: ./frontend
 
       - name: NPM Audit
-        run: npm audit --audit-level=high --legacy-peer-deps || true
+        run: npm audit --audit-level=high --omit=dev --legacy-peer-deps
         working-directory: ./frontend

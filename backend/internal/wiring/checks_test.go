@@ -160,7 +160,7 @@ func TestWarnings_VLANMismatch(t *testing.T) {
 	edges := []Edge{{Source: "a", SourceHandle: "eth3", Target: "b", TargetHandle: "eth0", Type: "ethernet"}}
 	got := Warnings(nodes, edges)
 	message := "No shared VLAN between Core eth3 (10) and Edge eth0 (20, 30)"
-	if len(got) != 2 || got[0] != (Issue{"a", message}) || got[1] != (Issue{"b", message}) {
+	if len(got) != 2 || got[0] != (Issue{"a", message, "vlan_mismatch"}) || got[1] != (Issue{"b", message, "vlan_mismatch"}) {
 		t.Errorf("warnings = %+v", got)
 	}
 
@@ -190,7 +190,7 @@ func TestWarnings_UnusedPort(t *testing.T) {
 		power("u", 0, "r", 0),
 	}
 	got := Warnings(nodes, edges)
-	if len(got) != 1 || got[0] != (Issue{"r", "eth0 of Gateway is marked unused but carries a cable"}) {
+	if len(got) != 1 || got[0] != (Issue{"r", "eth0 of Gateway is marked unused but carries a cable", "port_unused_cabled"}) {
 		t.Errorf("warnings = %+v", got)
 	}
 }

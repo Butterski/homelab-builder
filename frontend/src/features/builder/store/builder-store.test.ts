@@ -1095,6 +1095,20 @@ describe('the open project across reloads', () => {
     useBuilderStore.getState().loadBuild('build-1', 'Garage Lab', lab());
     expect(useBuilderStore.getState().validationIssues).toEqual([]);
   });
+
+  it('keeps the code of every issue the server reports', async () => {
+    useBuilderStore.getState().loadBuild('build-1', 'Garage Lab', lab());
+    vi.mocked(buildApi.validateNetwork).mockResolvedValueOnce({
+      valid: false,
+      errors: [{ node_id: 'r1', message: 'Address taken', code: 'address_conflict' }],
+      warnings: [{ node_id: 's1', message: 'Old message' }],
+    });
+    await useBuilderStore.getState().validateNetwork();
+    expect(useBuilderStore.getState().validationIssues).toEqual([
+      { node_id: 'r1', message: 'Address taken', type: 'error', code: 'address_conflict' },
+      { node_id: 's1', message: 'Old message', type: 'warning' },
+    ]);
+  });
 });
 
 describe('save state', () => {
