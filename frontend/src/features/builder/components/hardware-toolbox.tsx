@@ -47,7 +47,7 @@ import { Github } from '../../../components/icons/github';
 import { PowerUsagePanel } from './power-usage-panel';
 import { HardwareBlueprintCreator } from '../../catalog/components/hardware-blueprint-creator';
 import { hardwareBlueprintToDragData, hardwareComponentToDragData } from '../lib/catalog-mapper';
-import { withFreshChildIds } from '../lib/hardware-instance';
+import { newToolNode, VALID_HARDWARE_TYPES } from '../lib/toolbox-nodes';
 import { newTableDetails } from '../../gaming/lib/table';
 import { InventoryPanel } from '../../inventory/components/inventory-panel';
 import { IntegrationsPanel } from '../../integrations/components/integrations-panel';
@@ -94,35 +94,6 @@ type PresetItem = {
   sub: string;
   data: object;
 };
-
-/** Every device type a favorite from the catalog may become. */
-const VALID_HARDWARE_TYPES = new Set<string>([
-  'router',
-  'switch',
-  'nas',
-  'server',
-  'server_v2',
-  'firewall',
-  'vps',
-  'pc',
-  'access_point',
-  'disk',
-  'gpu',
-  'cpu',
-  'hba',
-  'pcie',
-  'ups',
-  'pdu',
-  'power_outlet',
-  'sbc',
-  'minipc',
-  'iot',
-  'modem',
-  'rack',
-  'console',
-  'lan_table',
-  'device',
-]);
 
 const FAVORITE_ICONS: Partial<Record<HardwareType, React.ElementType>> = {
   router: Router,
@@ -875,16 +846,9 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     const data = rawData as Partial<HardwareNode>;
     const index = hardwareNodes.length;
     addHardware(
-      withFreshChildIds({
-        id: randomUUID(),
-        type: nodeType,
-        name: data.name || (nodeType === 'internet' ? 'Internet' : 'New ' + nodeType.replace('_', ' ')),
+      newToolNode(nodeType, rawData, {
         x: 180 + (index % 4) * 250,
         y: 160 + Math.floor(index / 4) * 190,
-        details: data.details || {},
-        internal_components: data.internal_components || [],
-        vms: data.vms || [],
-        power_draw: data.power_draw,
       }),
     );
     toast.success('Added ' + (data.name || nodeType.replace('_', ' ')) + ' to the canvas.');

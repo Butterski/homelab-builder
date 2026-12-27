@@ -31,17 +31,9 @@ import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
 import { stepCableBusY } from '../lib/cable-path';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
+import { SPEED_COLORS } from '../lib/link-speeds';
 import { getSmartEdge, svgDrawSmoothLinePath } from '@tisoap/react-flow-smart-edge';
 import type { EdgeParams, HardwareType } from '@/types';
-
-const SPEED_COLORS: Record<string, string> = {
-  '100 MbE': '#94a3b8', // slate-400
-  '1 GbE': '#3b82f6', // blue-500
-  '2.5 GbE': '#22c55e', // green-500
-  '10 GbE': '#a855f7', // purple-500
-  '40 GbE': '#f97316', // orange-500
-  '100 GbE': '#ef4444', // red-500
-};
 
 const WIRELESS_STANDARDS = ['Wi-Fi 4', 'Wi-Fi 5', 'Wi-Fi 6', 'Wi-Fi 6E', 'Wi-Fi 7', '4G LTE', '5G'] as const;
 

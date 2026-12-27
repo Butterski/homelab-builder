@@ -33,7 +33,7 @@ import {
 import { NodePropertiesPanel } from './node-properties-panel';
 import { LiveResourceDashboard } from './live-resource-dashboard';
 import { Button } from '../../../components/ui/button';
-import { ChevronDown, Eye, Network, ShieldCheck } from 'lucide-react';
+import { ChevronDown, Eye, Network, ShieldCheck, Table2 } from 'lucide-react';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
 import {
@@ -103,8 +103,12 @@ import { BackupsPanel } from '../../backups/components/backups-panel';
 import { PasteImportDialog } from '../../imports/components/paste-import-dialog';
 import { computeSites } from '../lib/sites';
 import { PathBar } from './path-bar';
+import { BlastRadiusBar } from './blast-radius-bar';
+import { useBlastRadius } from '../hooks/use-blast-radius';
 import { usePathHopIds } from '../hooks/use-path-hops';
 import { useTrafficPanel } from '../../traffic/store/traffic-panel';
+import { TableViewPanel } from '../../table-view/components/table-view-panel';
+import { useTableViewPanel } from '../../table-view/store/table-view-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
   const x = inset;
@@ -407,6 +411,7 @@ const Flow = React.memo(function Flow() {
   const openGamePlan = useCallback(() => setGamePlanOpen(true), []);
   const openAddressPlan = useAddressPlanPanel(state => state.setOpen);
   const openTraffic = useTrafficPanel(state => state.setOpen);
+  const openTableView = useTableViewPanel(state => state.setOpen);
 
   // Defensive cleanup: strip any scroll locks left behind by Radix dialogs or Joyride
   useEffect(() => {
@@ -835,6 +840,7 @@ const Flow = React.memo(function Flow() {
   const [glowSeen, setGlowSeen] = useState(appliedGlow?.nonce ?? 0);
   const glowing = appliedGlow && appliedGlow.nonce !== glowSeen ? appliedGlow.ids : NO_IDS;
   const pathHops = usePathHopIds();
+  const blast = useBlastRadius();
   useEffect(() => {
     if (!appliedGlow || appliedGlow.nonce === glowSeen) return;
     const timer = window.setTimeout(() => setGlowSeen(appliedGlow.nonce), APPLIED_GLOW_MS);
@@ -851,12 +857,17 @@ const Flow = React.memo(function Flow() {
             glowing.includes(node.id) && 'applied-glow',
             assistantFocus.includes(node.id) && 'assistant-focus',
             pathHops.has(node.id) && 'path-hop',
+            blast?.failedId === node.id && 'blast-failed',
+            blast && blast.failedId !== node.id && blast.down.has(node.id) && 'blast-down',
+            blast?.cutOff.has(node.id) && 'blast-cut',
+            blast?.onBattery.has(node.id) && 'blast-battery',
+            blast?.noInternet.has(node.id) && 'blast-no-internet',
           ]
             .filter(Boolean)
             .join(' '),
         ),
       ),
-    [canvasNodes, glowing, assistantFocus, pathHops],
+    [canvasNodes, glowing, assistantFocus, pathHops, blast],
   );
 
   // Always reload on open: the store may still hold an older revision of this
@@ -1103,6 +1114,10 @@ const Flow = React.memo(function Flow() {
       }
       if (e.key === 'Escape' && useBuilderStore.getState().pathTool) {
         useBuilderStore.getState().endPath();
+        return;
+      }
+      if (e.key === 'Escape' && useBuilderStore.getState().blastRadius) {
+        useBuilderStore.getState().endBlastRadius();
         return;
       }
 
@@ -1499,6 +1514,7 @@ const Flow = React.memo(function Flow() {
         <AddressPlanPanel />
         <HistoryDialog />
         <TrafficPanel />
+        <TableViewPanel />
         <BackupsPanel />
         <PasteImportDialog onProposal={reviewImported} />
 
@@ -1610,6 +1626,17 @@ const Flow = React.memo(function Flow() {
               >
                 <ShieldCheck className="size-4" />
                 <span className="builder-action-label ml-2">Traffic</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                onClick={() => openTableView(true)}
+                title="Open the table view"
+                size="sm"
+                className="builder-control-button h-10 px-3"
+              >
+                <Table2 className="size-4" />
+                <span className="builder-action-label ml-2">Table</span>
               </Button>
 
               <PolishMenu />
@@ -1753,6 +1780,7 @@ const Flow = React.memo(function Flow() {
             />
           )}
           {!reviewingProposal && <PathBar />}
+          {!reviewingProposal && <BlastRadiusBar result={blast} />}
           {comparingVersions && <VersionCompareBar onShowDetails={() => setSideTab('changes')} />}
           {reviewingProposal && !comparingVersions && (
             <ProposalReviewBar

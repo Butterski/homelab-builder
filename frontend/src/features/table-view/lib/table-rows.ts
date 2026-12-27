@@ -1,0 +1,268 @@
+import type { Edge } from '@xyflow/react';
+import type { BuilderTag, HardwareNode, HardwareType } from '@/types';
+import type { AddressPlan, PlanEntry } from '@/features/address-plan/api/address-plan';
+import { hardwareTypeName } from '@/lib/hardware-taxonomy';
+import { isNetworkNode, nodeHasDynamicPorts } from '@/lib/hardware-config';
+import { getNodePortCount } from '@/features/builder/lib/port-count';
+import { cableVlan, defaultRole, readPortConfig, vlanSet } from '@/features/builder/lib/port-config';
+import { interfaceName, isSecondaryHandle, secondaryHandles } from '@/features/builder/lib/host-interfaces';
+import {
+  POWER_IN_PREFIX,
+  POWER_OUT_PREFIX,
+  powerHandleIndex,
+  powerInputCount,
+  powerOutputCount,
+} from '@/features/builder/lib/power-ports';
+import { nodePowerWatts } from '@/features/builder/lib/power-totals';
+import { computeSites, siteByNode, type Site } from '@/features/builder/lib/sites';
+
+export type DeviceRow = {
+  id: string;
+  name: string;
+  type: HardwareType;
+  typeLabel: string;
+  model: string;
+  site: string;
+  network: string;
+  mode: string;
+  ip: string;
+  ipv6: string;
+  mac: string;
+  rack: string;
+  powerW: number;
+  tags: string;
+  inventory: string;
+};
+export type InterfaceRow = {
+  key: string;
+  nodeId: string;
+  device: string;
+  port: string;
+  kind: 'uplink' | 'port' | 'nic' | 'bmc' | 'power-in' | 'power-out';
+  role: string;
+  address: string;
+  vlans: string;
+  poe: string;
+  peer: string;
+  peerPort: string;
+  speed: string;
+};
+export type CableRow = {
+  key: string;
+  edgeId: string;
+  from: string;
+  fromPort: string;
+  to: string;
+  toPort: string;
+  type: string;
+  speed: string;
+  vlan: string;
+};
+export type GuestRow = {
+  id: string;
+  hostId: string;
+  name: string;
+  host: string;
+  type: string;
+  service: string;
+  cpu: number | null;
+  ramMb: number | null;
+  diskGb: number | null;
+  mode: string;
+  ip: string;
+  ipv6: string;
+};
+
+const PORT_ROLE_TYPES: Partial<Record<HardwareType, true>> = { router: true, firewall: true, switch: true };
+const POE_LABELS: Record<string, string> = { off: 'Off', af: '802.3af', at: '802.3at', bt: '802.3bt' };
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const num = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+/** A person's name of a handle. */
+export function portLabel(handle: string): string {
+  if (handle === 'target-0') return 'Uplink';
+  if (isSecondaryHandle(handle)) return interfaceName(handle);
+  if (handle.startsWith(POWER_IN_PREFIX)) return `Power in ${powerHandleIndex(handle, POWER_IN_PREFIX) + 1}`;
+  if (handle.startsWith(POWER_OUT_PREFIX)) return `Socket ${powerHandleIndex(handle, POWER_OUT_PREFIX) + 1}`;
+  return handle;
+}
+
+type PeerEnd = { edge: Edge; peerNode: HardwareNode | undefined; peerHandle: string };
+
+/** Every cabled end, `${nodeId}\0${handle}` to the cable and the far end. Built once per edges array. */
+function peerMap(nodes: readonly HardwareNode[], edges: readonly Edge[]): Map<string, PeerEnd> {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const map = new Map<string, PeerEnd>();
+  for (const edge of edges) {
+    const source = edge.sourceHandle || 'eth0';
+    const target = edge.targetHandle || 'target-0';
+    map.set(`${edge.source}\0${source}`, { edge, peerNode: byId.get(edge.target), peerHandle: target });
+    map.set(`${edge.target}\0${target}`, { edge, peerNode: byId.get(edge.source), peerHandle: source });
+  }
+  return map;
+}
+
+function entriesById(plan: AddressPlan | undefined): Map<string, PlanEntry> {
+  return new Map((plan?.entries ?? []).map(entry => [entry.id, entry]));
+}
+
+export function deviceRows(
+  nodes: HardwareNode[],
+  edges: Edge[],
+  plan?: AddressPlan,
+  sites?: Site[],
+  tags: readonly BuilderTag[] = [],
+): DeviceRow[] {
+  const entries = entriesById(plan);
+  const networks = new Map((plan?.networks ?? []).map(network => [network.id, network.name]));
+  const siteOf = siteByNode(sites ?? computeSites(nodes, edges));
+  const names = new Map(nodes.map(node => [node.id, node.name]));
+  const tagNames = new Map(tags.map(tag => [tag.id, tag.name]));
+  return nodes.map(node => {
+    const details = node.details ?? {};
+    const entry = entries.get(node.id);
+    return {
+      id: node.id,
+      name: node.name,
+      type: node.type,
+      typeLabel: hardwareTypeName(node.type),
+      model: text(details.model),
+      site: siteOf.get(node.id)?.name ?? '',
+      network: entry?.network_id ? (networks.get(entry.network_id) ?? '') : '',
+      mode: entry?.mode ?? text(details.address_mode),
+      ip: node.ip ?? '',
+      ipv6: entry?.ipv6 ?? text(details.ipv6_address),
+      mac: node.mac_address ?? '',
+      rack: node.parent_id ? (names.get(node.parent_id) ?? '') : '',
+      powerW: nodePowerWatts(node),
+      tags: (details.tags ?? []).map(id => tagNames.get(id) ?? '').filter(Boolean).join(', '),
+      inventory: text(details.inventory_label),
+    };
+  });
+}
+
+/** The PoE class a port supplies: set on PSE downlink ports only. */
+function poeOf(node: HardwareNode, handle: string): string {
+  if (!/^eth\d+$/.test(handle) || !((Number(node.details?.poe_budget_w) || 0) > 0)) return '';
+  return POE_LABELS[readPortConfig(node.details)[handle]?.poe ?? 'at'] ?? '';
+}
+
+function nodeHandles(node: HardwareNode): Array<{ handle: string; kind: InterfaceRow['kind'] }> {
+  const handles: Array<{ handle: string; kind: InterfaceRow['kind'] }> = [];
+  if (isNetworkNode(node.type)) {
+    if (node.type !== 'internet') handles.push({ handle: 'target-0', kind: 'uplink' });
+    const ports = nodeHasDynamicPorts(node.type) ? getNodePortCount(node.type, node.details?.ports) : 1;
+    for (let i = 0; i < ports; i++) handles.push({ handle: `eth${i}`, kind: 'port' });
+    for (const handle of secondaryHandles(node.type, node.details)) {
+      handles.push({ handle, kind: handle === 'bmc' ? 'bmc' : 'nic' });
+    }
+  }
+  for (let i = 0; i < powerInputCount(node.type, node.details); i++) {
+    handles.push({ handle: `${POWER_IN_PREFIX}${i}`, kind: 'power-in' });
+  }
+  for (let i = 0; i < powerOutputCount(node.type, node.details); i++) {
+    handles.push({ handle: `${POWER_OUT_PREFIX}${i}`, kind: 'power-out' });
+  }
+  return handles;
+}
+
+export function interfaceRows(nodes: HardwareNode[], edges: Edge[]): InterfaceRow[] {
+  const peers = peerMap(nodes, edges);
+  const rows: InterfaceRow[] = [];
+  for (const node of nodes) {
+    const config = readPortConfig(node.details);
+    for (const { handle, kind } of nodeHandles(node)) {
+      const power = kind === 'power-in' || kind === 'power-out';
+      const secondary = kind === 'nic' || kind === 'bmc';
+      const peer = peers.get(`${node.id}\0${handle}`);
+      let role = '';
+      if (secondary) role = text(node.details?.host_ifaces?.[handle]?.role);
+      else if (!power && PORT_ROLE_TYPES[node.type]) role = config[handle]?.role ?? defaultRole(handle);
+      const address =
+        config[handle]?.address ||
+        node.details?.iface_addresses?.[handle]?.ip ||
+        (handle === 'target-0' ? (node.ip ?? '') : '');
+      const data = peer?.edge.data as { speed?: string; wireless_standard?: string; connection_type?: string } | undefined;
+      rows.push({
+        key: `${node.id}:${handle}`,
+        nodeId: node.id,
+        device: node.name,
+        port: portLabel(handle),
+        kind,
+        role,
+        address: power ? '' : address,
+        // A host port carries what the switch or router port at its far end carries.
+        vlans: power
+          ? ''
+          : ((vlanSet(node, handle) ?? (peer ? vlanSet(peer.peerNode, peer.peerHandle) : null))?.join(', ') ??
+            ''),
+        poe: poeOf(node, handle),
+        peer: peer?.peerNode?.name ?? '',
+        peerPort: peer ? portLabel(peer.peerHandle) : '',
+        speed:
+          !data || data.connection_type === 'power'
+            ? ''
+            : data.connection_type === 'wireless'
+              ? (data.wireless_standard ?? '')
+              : (data.speed ?? ''),
+      });
+    }
+  }
+  return rows;
+}
+
+export function cableRows(nodes: HardwareNode[], edges: Edge[]): CableRow[] {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const seen = new Map<string, number>();
+  return edges.map(edge => {
+    const pair = [edge.source, edge.target].sort().join(':');
+    const count = (seen.get(pair) ?? 0) + 1;
+    seen.set(pair, count);
+    const data = (edge.data ?? {}) as { speed?: string; connection_type?: string; wireless_standard?: string };
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    const type = data.connection_type ?? 'ethernet';
+    const vlan =
+      type === 'wireless' || type === 'power'
+        ? ''
+        : cableVlan(source, edge.sourceHandle, target, edge.targetHandle).vlans.join(', ');
+    return {
+      key: `cable:${pair}${count > 1 ? `#${count}` : ''}`,
+      edgeId: edge.id,
+      from: source?.name ?? '',
+      fromPort: portLabel(edge.sourceHandle || 'eth0'),
+      to: target?.name ?? '',
+      toPort: portLabel(edge.targetHandle || 'target-0'),
+      type,
+      speed: type === 'wireless' ? (data.wireless_standard ?? '') : type === 'power' ? '' : (data.speed ?? ''),
+      vlan,
+    };
+  });
+}
+
+export function guestRows(nodes: HardwareNode[], plan?: AddressPlan): GuestRow[] {
+  const entries = entriesById(plan);
+  const rows: GuestRow[] = [];
+  for (const node of nodes) {
+    for (const vm of node.vms ?? []) {
+      const entry = entries.get(vm.id);
+      rows.push({
+        id: vm.id,
+        hostId: node.id,
+        name: vm.name,
+        host: node.name,
+        type: vm.type,
+        service: text(vm.details?.catalog_service_name),
+        cpu: num(vm.cpu_cores),
+        ramMb: num(vm.ram_mb),
+        diskGb: num(vm.details?.disk_gb),
+        mode: entry?.mode ?? text(vm.details?.address_mode),
+        ip: vm.ip ?? '',
+        ipv6: entry?.ipv6 ?? '',
+      });
+    }
+  }
+  return rows;
+}

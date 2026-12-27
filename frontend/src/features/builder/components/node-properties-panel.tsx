@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
-import { X, Trash2, AlertCircle, Wand2, AlertTriangle, ChevronDown, Save, Route } from 'lucide-react';
+import { X, Trash2, AlertCircle, Wand2, AlertTriangle, ChevronDown, Save, Route, Zap } from 'lucide-react';
 import { SiteNameField } from './site-name-field';
 import { toast } from 'sonner';
 import type { BuilderTag, HardwareNode, HardwareSpec } from '../../../types';
@@ -563,6 +563,30 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                 aria-label="Path to another device"
               >
                 <Route className="size-4" />
+              </Button>
+            )}
+            {selectedNode.type !== 'rack' && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => useBuilderStore.getState().startBlastRadius(selectedNode.id)}
+                className="size-6 rounded-full hover:bg-primary/10 hover:text-primary"
+                title="What if this fails?"
+                aria-label="What if this fails?"
+              >
+                <Zap className="size-4" />
+              </Button>
+            )}
+            {isNetworkNode(selectedNode.type) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => useBuilderStore.getState().startBlastRadius(selectedNode.id)}
+                className="size-6 rounded-full hover:bg-primary/10 hover:text-primary"
+                title="What if this fails?"
+                aria-label="What if this fails?"
+              >
+                <Zap className="size-4" />
               </Button>
             )}
             <Button

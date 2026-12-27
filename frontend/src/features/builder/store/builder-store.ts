@@ -140,6 +140,35 @@ function withStep(past: Snapshot[], step: Snapshot) {
   return { historyPast: [...past, step].slice(-HISTORY_LIMIT), historyFuture: [] as Snapshot[] };
 }
 
+/** A new device as the canvas holds it: a LAN table always has its seats, switch and power figure. */
+function placedHardware(rawNode: HardwareNode): HardwareNode {
+  if (rawNode.type !== 'lan_table' || rawNode.details?.seats !== undefined) return rawNode;
+  return {
+    ...rawNode,
+    name: rawNode.name === 'New lan_table' ? 'LAN Table' : rawNode.name,
+    details: { ...newTableDetails().details, ...(rawNode.details ?? {}) },
+    power_draw: rawNode.power_draw || newTableDetails().power_draw,
+  };
+}
+
+/** The React Flow node of a device. */
+function flowNodeOf(hardwareNode: HardwareNode): Node {
+  const isRack = hardwareNode.type === 'rack';
+  return {
+    id: hardwareNode.id,
+    type: isRack ? 'rack' : 'hardware',
+    position: { x: hardwareNode.x, y: hardwareNode.y },
+    data: { label: hardwareNode.name, ...hardwareNode },
+    ...(isRack
+      ? {
+          style: { width: RACK_WIDTH_PX, height: rackHeightPx(hardwareNode.details?.rack_size) },
+          zIndex: -1,
+        }
+      : {}),
+    ...(hardwareNode.parent_id ? { parentId: hardwareNode.parent_id, extent: 'parent' as const } : {}),
+  };
+}
+
 type Canvas = Pick<Snapshot, 'nodes' | 'edges' | 'hardwareNodes'>;
 
 /** The undo step for an edit of the canvas `state` holds now. */
@@ -400,6 +429,8 @@ interface BuilderState {
 
   // Hardware Actions
   addHardware: (node: HardwareNode) => void;
+  /** Adds several devices as one undo step; refused while a proposal is reviewed. */
+  addHardwareBatch: (nodes: HardwareNode[]) => void;
   removeHardware: (nodeId: string) => void;
   updateHardware: (nodeId: string, updates: Partial<HardwareNode>) => void;
   duplicateHardware: (nodeId: string) => void;
@@ -547,6 +578,10 @@ interface BuilderState {
   startPath: (fromId: string) => void;
   setPathTarget: (toId: string | null) => void;
   endPath: () => void;
+  /** The device whose failure the canvas shows; opening it closes the path tool. */
+  blastRadius: { nodeId: string } | null;
+  startBlastRadius: (nodeId: string) => void;
+  endBlastRadius: () => void;
 
   // Undo / Redo
   historyPast: Snapshot[];
@@ -892,45 +927,22 @@ export const useBuilderStore = create<BuilderState>()(
       selectNode: nodeId => set({ selectedNodeId: nodeId }),
 
       addHardware: rawNode => {
-        // A LAN table always has its seats, switch and power figure, wherever it comes from.
-        const hardwareNode =
-          rawNode.type === 'lan_table' && rawNode.details?.seats === undefined
-            ? {
-                ...rawNode,
-                name: rawNode.name === 'New lan_table' ? 'LAN Table' : rawNode.name,
-                details: { ...newTableDetails().details, ...(rawNode.details ?? {}) },
-                power_draw: rawNode.power_draw || newTableDetails().power_draw,
-              }
-            : rawNode;
-        set(state => {
-          const isRack = hardwareNode.type === 'rack';
-          const reactFlowNode: Node = {
-            id: hardwareNode.id,
-            type: isRack ? 'rack' : 'hardware',
-            position: { x: hardwareNode.x, y: hardwareNode.y },
-            data: { label: hardwareNode.name, ...hardwareNode },
-            ...(isRack
-              ? {
-                  style: {
-                    width: RACK_WIDTH_PX,
-                    height: rackHeightPx(hardwareNode.details?.rack_size),
-                  },
-                  zIndex: -1,
-                }
-              : {}),
-            ...(hardwareNode.parent_id
-              ? {
-                  parentId: hardwareNode.parent_id,
-                  extent: 'parent' as const,
-                }
-              : {}),
-          };
+        const hardwareNode = placedHardware(rawNode);
+        set(state => ({
+          ...recordEdit(state),
+          hardwareNodes: [...state.hardwareNodes, hardwareNode],
+          nodes: [...state.nodes, flowNodeOf(hardwareNode)],
+        }));
+      },
 
-          return {
-            ...recordEdit(state),
-            hardwareNodes: [...state.hardwareNodes, hardwareNode],
-            nodes: [...state.nodes, reactFlowNode],
-          };
+      addHardwareBatch: batch => {
+        const state = get();
+        if (state.proposalPreview || batch.length === 0) return;
+        const placed = batch.map(placedHardware);
+        set({
+          ...recordEdit(state),
+          hardwareNodes: [...state.hardwareNodes, ...placed],
+          nodes: [...state.nodes, ...placed.map(flowNodeOf)],
         });
       },
 
@@ -1340,6 +1352,7 @@ export const useBuilderStore = create<BuilderState>()(
           pendingFocus: null,
           appliedGlow: null,
           pathTool: null,
+          blastRadius: null,
         });
       },
       setProjectName: name => set({ projectName: name }),
@@ -1515,10 +1528,13 @@ export const useBuilderStore = create<BuilderState>()(
       },
       appliedGlow: null,
       pathTool: null,
-      startPath: fromId => set({ pathTool: { fromId, toId: null } }),
+      startPath: fromId => set({ pathTool: { fromId, toId: null }, blastRadius: null }),
       setPathTarget: toId =>
         set(state => (state.pathTool ? { pathTool: { ...state.pathTool, toId } } : state)),
       endPath: () => set({ pathTool: null }),
+      blastRadius: null,
+      startBlastRadius: nodeId => set({ blastRadius: { nodeId }, pathTool: null }),
+      endBlastRadius: () => set({ blastRadius: null }),
 
       focusProposalNodes: ids =>
         set(state =>

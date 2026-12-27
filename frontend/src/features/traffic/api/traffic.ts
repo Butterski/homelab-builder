@@ -74,16 +74,16 @@ export const trafficApi = {
 
 /**
  * The traffic matrix of the open build, asked again for every saved revision.
- * Called only by the open panel, once the build is loaded.
+ * Called only by the open panel, once the build is loaded; `active` false keeps it idle.
  */
-export function useTrafficReport() {
+export function useTrafficReport(active = true) {
   const buildId = useBuilderStore(state => state.currentBuildId);
   const revision = useBuilderStore(state => state.currentRevision);
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   return useQuery({
     queryKey: ['traffic', buildId, revision],
     queryFn: () => trafficApi.get(buildId!),
-    enabled: ready && !!buildId,
+    enabled: active && ready && !!buildId,
     staleTime: Infinity,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === buildId ? previous : undefined,

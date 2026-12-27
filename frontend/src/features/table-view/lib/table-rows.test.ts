@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import type { Edge } from '@xyflow/react';
+import type { HardwareNode } from '@/types';
+import { cableRows, interfaceRows } from './table-rows';
+
+const node = (id: string, type: HardwareNode['type'], details: HardwareNode['details'] = {}): HardwareNode => ({
+  id,
+  type,
+  name: id,
+  x: 0,
+  y: 0,
+  details,
+});
+const cable = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string, type = 'ethernet'): Edge => ({
+  id,
+  source,
+  sourceHandle,
+  target,
+  targetHandle,
+  data: { connection_type: type, speed: '1 GbE' },
+});
+
+const sw = node('sw', 'switch', { ports: 4, port_config: { eth2: { untagged_vlan: 20, tagged_vlans: [30] } } });
+const host = node('nas', 'nas', { nic_count: 2 });
+const ups = node('ups', 'ups', { outlets: 2 });
+
+describe('table rows', () => {
+  it("lists a host's second NIC with its switch as peer and that port's VLANs", () => {
+    const rows = interfaceRows([sw, host], [cable('c1', 'sw', 'eth2', 'nas', 'nic-1')]);
+    const nic = rows.find(row => row.nodeId === 'nas' && row.kind === 'nic');
+    expect(nic).toMatchObject({ port: 'NIC 2', peer: 'sw', peerPort: 'eth2', vlans: '20, 30', speed: '1 GbE' });
+    expect(rows.find(row => row.nodeId === 'sw' && row.port === 'eth2')?.vlans).toBe('20, 30');
+  });
+
+  it('numbers parallel cables between one pair', () => {
+    const rows = cableRows(
+      [sw, host],
+      [cable('c1', 'sw', 'eth0', 'nas', 'target-0'), cable('c2', 'sw', 'eth1', 'nas', 'nic-1')],
+    );
+    expect(rows.map(row => row.key)).toEqual(['cable:nas:sw', 'cable:nas:sw#2']);
+    expect(rows[1].edgeId).toBe('c2');
+  });
+
+  it('gives power handles rows of their own', () => {
+    const rows = interfaceRows([ups, host], [cable('p1', 'ups', 'pwr-out-1', 'nas', 'pwr-in-0', 'power')]);
+    const inlet = rows.find(row => row.nodeId === 'nas' && row.kind === 'power-in');
+    expect(inlet).toMatchObject({ port: 'Power in 1', peer: 'ups', peerPort: 'Socket 2', speed: '' });
+    expect(rows.filter(row => row.nodeId === 'ups' && row.kind === 'power-out')).toHaveLength(2);
+    expect(cableRows([ups, host], [cable('p1', 'ups', 'pwr-out-1', 'nas', 'pwr-in-0', 'power')])[0].type).toBe('power');
+  });
+});

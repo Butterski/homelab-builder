@@ -318,6 +318,12 @@
     overflow-x: auto;
   }
 
+  .app-table-sticky thead th {
+    position: sticky;
+    top: 0;
+    background: var(--background);
+  }
+
   /* A command or a file, as typed. */
   .app-code {
     margin: 0;
@@ -1359,6 +1365,32 @@
 /* A hop of the path open in the path bar. Static: nothing on the canvas animates for ever. */
 .react-flow__node.path-hop {
   outline: 2px solid var(--accent);
+  outline-offset: 5px;
+  border-radius: 14px;
+}
+
+/* "What if this fails?": what the failure takes with it. Static outlines only. */
+.react-flow__node.blast-failed,
+.react-flow__node.blast-down {
+  outline: 2px solid var(--destructive);
+  outline-offset: 5px;
+  border-radius: 14px;
+}
+.react-flow__node.blast-down {
+  opacity: 0.45;
+}
+.react-flow__node.blast-cut {
+  outline: 2px dashed var(--status-warn);
+  outline-offset: 5px;
+  border-radius: 14px;
+}
+.react-flow__node.blast-battery {
+  outline: 2px dotted var(--status-warn);
+  outline-offset: 5px;
+  border-radius: 14px;
+}
+.react-flow__node.blast-no-internet {
+  outline: 2px dashed var(--muted-foreground);
   outline-offset: 5px;
   border-radius: 14px;
 }

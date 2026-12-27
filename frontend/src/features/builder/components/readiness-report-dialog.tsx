@@ -31,6 +31,7 @@ import { isComputeNode, isNetworkNode } from '../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
 import { networkHasLoop } from '../lib/network-loop';
+import { isGatewayNode } from '../lib/gateways';
 
 type ReadinessReportDialogProps = {
   open: boolean;
@@ -96,17 +97,6 @@ function normalizeRamMb(value: unknown): number {
   const numeric = parseSpecNumber(value);
   if (numeric === 0) return 0;
   return numeric < 1024 ? numeric * 1024 : numeric;
-}
-
-function isGatewayNode(node: HardwareNode): boolean {
-  return (
-    node.type === 'router' ||
-    node.type === 'firewall' ||
-    !!node.details?.routing_enabled ||
-    !!node.details?.nat_enabled ||
-    !!node.details?.dhcp_enabled ||
-    !!node.details?.lan_gateway_ip
-  );
 }
 
 function buildAdjacency(nodeIds: Set<string>, edges: Edge[]) {
