@@ -93,7 +93,8 @@ func TestCalculateNetwork_SecondNICJoinsItsOwnNetwork(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	found := false
-	for _, host := range collectHosts(plan, &models.Build{Nodes: nodes, Edges: edges}) {
+	build := &models.Build{Nodes: nodes, Edges: edges}
+	for _, host := range collectHosts(plan, build, buildLabels(build)) {
 		if host.ID != nas.ID.String()+":nic-1" {
 			continue
 		}

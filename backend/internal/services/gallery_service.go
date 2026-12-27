@@ -161,6 +161,10 @@ func (s *GalleryService) Submit(buildID, userID uuid.UUID, in GallerySubmitInput
 		return nil, err
 	}
 	devices, connections, guests := graphCounts(snapshot)
+	diagram, err := json.Marshal(diagramOf(snapshot))
+	if err != nil {
+		return nil, err
+	}
 
 	var entry models.GalleryEntry
 	err = s.db.Where("build_id = ?", buildID).First(&entry).Error
@@ -173,6 +177,7 @@ func (s *GalleryService) Submit(buildID, userID uuid.UUID, in GallerySubmitInput
 	entry.Description = description
 	entry.Kind = defaultString(build.Kind, "homelab")
 	entry.Snapshot = raw
+	entry.Diagram = diagram
 	entry.Devices, entry.Connections, entry.Guests = devices, connections, guests
 	entry.Status = GalleryStatusPending
 	entry.ModerationNote = ""
@@ -223,7 +228,7 @@ func (s *GalleryService) ListApproved(kind string, limit, offset int) ([]Gallery
 		return nil, 0, err
 	}
 	var entries []models.GalleryEntry
-	if err := query.Order("reviewed_at desc, id").Limit(limit).Offset(offset).Find(&entries).Error; err != nil {
+	if err := query.Omit("snapshot").Order("reviewed_at desc, id").Limit(limit).Offset(offset).Find(&entries).Error; err != nil {
 		return nil, 0, err
 	}
 	cards := make([]GalleryCard, 0, len(entries))
@@ -346,7 +351,7 @@ func (s *GalleryService) ModerationQueue(status string) ([]GalleryReviewCard, er
 		query = query.Where("status = ?", status)
 	}
 	var entries []models.GalleryEntry
-	if err := query.Order("updated_at desc, id").Find(&entries).Error; err != nil {
+	if err := query.Omit("snapshot").Order("updated_at desc, id").Find(&entries).Error; err != nil {
 		return nil, err
 	}
 	cards := make([]GalleryReviewCard, 0, len(entries))
@@ -393,11 +398,15 @@ func (s *GalleryService) Moderate(entryID, reviewerID uuid.UUID, action, note st
 	return &entry, nil
 }
 
+// galleryDiagram is the thumbnail diagram stored with an entry.
 func galleryDiagram(entry *models.GalleryEntry) (GalleryDiagram, error) {
-	input, err := gallerySnapshot(entry)
-	if err != nil {
-		return GalleryDiagram{}, err
-	}
+	var diagram GalleryDiagram
+	err := json.Unmarshal(entry.Diagram, &diagram)
+	return diagram, err
+}
+
+// diagramOf is the thumbnail diagram of a snapshot.
+func diagramOf(input SyncGraphInput) GalleryDiagram {
 	diagram := GalleryDiagram{
 		Nodes: make([]GalleryNode, 0, len(input.Nodes)),
 		Edges: make([]GalleryEdge, 0, len(input.Edges)),
@@ -408,7 +417,7 @@ func galleryDiagram(entry *models.GalleryEntry) (GalleryDiagram, error) {
 	for _, e := range input.Edges {
 		diagram.Edges = append(diagram.Edges, GalleryEdge{Source: e.Source, Target: e.Target, Type: e.Type})
 	}
-	return diagram, nil
+	return diagram
 }
 
 // graphCounts gives the devices, the connections other than power cables and

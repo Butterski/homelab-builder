@@ -176,11 +176,7 @@ type GameComposeFile struct {
 
 // isGameGuest reports whether a stored guest is a game server or gaming tool.
 func isGameGuest(vm models.VirtualMachine) bool {
-	details, err := detailsMap(vm.Details)
-	if err != nil {
-		return false
-	}
-	return guestGame(details) != nil
+	return guestGame(readGuestDetails(vm)) != nil
 }
 
 // GameComposeFiles writes one compose file per host that runs game servers in
@@ -203,11 +199,7 @@ func GameComposeFiles(build *models.Build) []GameComposeFile {
 			if vm.Type != "container" && vm.Type != "lxc" {
 				continue
 			}
-			details, err := detailsMap(vm.Details)
-			if err != nil {
-				continue
-			}
-			if instance := guestGame(details); instance != nil {
+			if instance := guestGame(readGuestDetails(vm)); instance != nil {
 				servers = append(servers, gaming.ComposeServer{Name: vm.Name, Instance: *instance})
 			}
 		}
@@ -335,7 +327,7 @@ func exportPartyPlan(build models.Build, report gaming.Report) string {
 		output.WriteString("\n## Addresses\n\n")
 		for _, pool := range party.DHCP {
 			if !pool.Enabled {
-				fmt.Fprintf(&output, "- %s: DHCP is off, %d devices expect an address\n", pool.RouterName, pool.Needed)
+				fmt.Fprintf(&output, "- %s: DHCP is off, %s an address\n", pool.RouterName, gaming.DevicesExpect(pool.Needed))
 				continue
 			}
 			fmt.Fprintf(&output, "- %s hands out %s to %s (%d addresses) for %d expected devices\n", pool.RouterName, pool.Start, pool.End, pool.Size, pool.Needed)

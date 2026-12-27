@@ -129,11 +129,11 @@ func (b *reportBuilder) checkParty() {
 		switch {
 		case pool.Needed > 0 && !pool.Enabled:
 			b.add(Issue{Code: "dhcp_off", Severity: SeverityError, NodeID: pool.RouterID,
-				Message: fmt.Sprintf("%d devices expect an address from %s, but DHCP is off there.", pool.Needed, pool.RouterName),
+				Message: fmt.Sprintf("%s an address from %s, but DHCP is off there.", DevicesExpect(pool.Needed), pool.RouterName),
 				Fix:     "Turn DHCP on for that router."})
 		case pool.Needed > pool.Size:
 			b.add(Issue{Code: "dhcp_pool_short", Severity: SeverityError, NodeID: pool.RouterID,
-				Message: fmt.Sprintf("%s can hand out %d addresses, but %d devices expect one.", pool.RouterName, pool.Size, pool.Needed),
+				Message: fmt.Sprintf("%s can hand out %d addresses, but %s one.", pool.RouterName, pool.Size, DevicesExpect(pool.Needed)),
 				Fix:     "Set the router's subnet mask to 255.255.254.0 for about 500 addresses."})
 		}
 	}
@@ -248,4 +248,12 @@ func formatGbps(gbps float64) string {
 		return fmt.Sprintf("%d Mb", int(gbps*1000+0.5))
 	}
 	return formatNumber(gbps) + " Gb"
+}
+
+// DevicesExpect is "1 device expects" or "<n> devices expect".
+func DevicesExpect(n int) string {
+	if n == 1 {
+		return "1 device expects"
+	}
+	return fmt.Sprintf("%d devices expect", n)
 }

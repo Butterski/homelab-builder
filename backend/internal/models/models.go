@@ -154,7 +154,8 @@ type GalleryEntry struct {
 	Title          string          `gorm:"not null" json:"title"`
 	Description    string          `gorm:"type:text;not null;default:''" json:"description"`
 	Kind           string          `gorm:"not null;default:'homelab'" json:"kind"`
-	Snapshot       json.RawMessage `gorm:"type:jsonb;not null" json:"-"` // a sanitised SyncGraphInput
+	Snapshot       json.RawMessage `gorm:"type:jsonb;not null" json:"-"`              // a sanitised SyncGraphInput
+	Diagram        json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"-"` // the snapshot's thumbnail diagram, so lists need not decode Snapshot
 	Devices        int             `gorm:"not null;default:0" json:"devices"`
 	Connections    int             `gorm:"not null;default:0" json:"connections"`
 	Guests         int             `gorm:"not null;default:0" json:"guests"`
@@ -247,8 +248,11 @@ type Node struct {
 	MacAddress string          `gorm:"default:''" json:"mac_address"`
 	Details    json.RawMessage `gorm:"type:jsonb;default:'{}'" json:"details"` // Hardware specs
 	ParentID   *uuid.UUID      `gorm:"type:uuid" json:"parent_id,omitempty"`   // For nested components
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	// Decoded is Details decoded once for the read-only checks of one request;
+	// nil until the services decode it. It is never stored or sent.
+	Decoded   map[string]any `gorm:"-" json:"-"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 
 	ServiceInstances   []ServiceInstance `gorm:"foreignKey:NodeID;constraint:OnDelete:CASCADE;" json:"service_instances,omitempty"`
 	VirtualMachines    []VirtualMachine  `gorm:"foreignKey:NodeID;constraint:OnDelete:CASCADE;" json:"virtual_machines,omitempty"`
@@ -297,8 +301,11 @@ type VirtualMachine struct {
 	RAMMB      int             `gorm:"default:0" json:"ram_mb"`
 	Status     string          `gorm:"default:'stopped'" json:"status"`
 	Details    json.RawMessage `gorm:"type:jsonb;default:'{}'" json:"details"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	// Decoded is Details decoded once for the read-only checks of one request;
+	// nil until the services decode it. It is never stored or sent.
+	Decoded   map[string]any `gorm:"-" json:"-"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 }
 
 func (VirtualMachine) TableName() string { return "virtual_machines" }

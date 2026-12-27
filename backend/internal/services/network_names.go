@@ -41,21 +41,41 @@ func DNSLabel(name, fallback string) string {
 // label gets -2, the third -3, in input order.
 func uniqueLabels(names, fallbacks []string) []string {
 	labels := make([]string, len(names))
-	taken := make(map[string]bool, len(names))
+	set := newNameSet(len(names))
 	for i, name := range names {
 		fallback := ""
 		if i < len(fallbacks) {
 			fallback = fallbacks[i]
 		}
-		base := DNSLabel(name, fallback)
-		label := base
-		for n := 2; taken[label]; n++ {
-			label = base + "-" + strconv.Itoa(n)
-		}
-		taken[label] = true
-		labels[i] = label
+		labels[i] = set.claim(DNSLabel(name, fallback))
 	}
 	return labels
+}
+
+// nameSet hands out names that are unique within it: base when it is free,
+// else base-N with the smallest free N from 2. It remembers per base the
+// lowest suffix that may still be free, so k uses of one base cost O(k), not
+// O(k²); claimed names stay claimed, so every suffix below it is taken.
+type nameSet struct {
+	taken map[string]bool
+	next  map[string]int
+}
+
+func newNameSet(size int) *nameSet {
+	return &nameSet{taken: make(map[string]bool, size), next: map[string]int{}}
+}
+
+func (s *nameSet) claim(base string) string {
+	name := base
+	if s.taken[name] {
+		n := max(s.next[base], 2)
+		for name = base + "-" + strconv.Itoa(n); s.taken[name]; name = base + "-" + strconv.Itoa(n) {
+			n++
+		}
+		s.next[base] = n + 1
+	}
+	s.taken[name] = true
+	return name
 }
 
 // networkHost is one entry of the address plan with what the network files
@@ -101,7 +121,7 @@ func buildLabels(build *models.Build) map[string]string {
 			continue
 		}
 		nid := node.ID.String()
-		details, _ := detailsMap(node.Details)
+		details := readNodeDetails(node)
 		for _, handle := range secondaryHandles(node.Type, details) {
 			labels[nid+":"+handle] = interfaceLabel(labels[nid], handle)
 		}
@@ -113,14 +133,13 @@ func buildLabels(build *models.Build) map[string]string {
 // MAC addresses from the build and the DNS label of buildLabels. A guest the
 // address manager placed in no network takes its host's. Container marks a
 // container that answers on its host's address (every one but macvlan).
-func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
-	labels := buildLabels(build)
+func collectHosts(plan *AddressPlan, build *models.Build, labels map[string]string) []networkHost {
 	macByID := map[string]string{}
 	containers := map[string]bool{}
 	for _, node := range build.Nodes {
 		macByID[node.ID.String()] = node.MacAddress
 		if multiNICNodeTypes[node.Type] {
-			details, _ := detailsMap(node.Details)
+			details := readNodeDetails(node)
 			for _, handle := range secondaryHandles(node.Type, details) {
 				macByID[node.ID.String()+":"+handle] = hostIfaceOf(details, handle).MAC
 			}

@@ -169,11 +169,11 @@ func cellGroups(cell TrafficCell) []portGroup {
 	return groups
 }
 
-func newNetConfig(build *models.Build, plan *AddressPlan) *netConfig {
+func newNetConfig(build *models.Build, plan *AddressPlan, labels map[string]string, report *TrafficReport) *netConfig {
 	domain, traffic := ReadNetworkSettings(build.Settings)
 	n := &netConfig{
 		build: build, domain: domain, traffic: traffic,
-		report:      TrafficReportFor(build, plan),
+		report:      report,
 		aliasByZone: map[string]zoneAlias{},
 		ipv6:        plan.IPv6 != nil,
 		v6ByZone:    map[string]string{},
@@ -192,7 +192,7 @@ func newNetConfig(build *models.Build, plan *AddressPlan) *netConfig {
 			hostIPv6[entry.ID] = entry.IPv6
 		}
 	}
-	for _, host := range collectHosts(plan, build) {
+	for _, host := range collectHosts(plan, build, labels) {
 		if host.Container {
 			// A container answers on its host's address and gets no reservation.
 			host.IP, host.IPv6 = hostIP[host.HostID], hostIPv6[host.HostID]
@@ -244,18 +244,10 @@ func newNetConfig(build *models.Build, plan *AddressPlan) *netConfig {
 	return n
 }
 
-// NetworkConfigs renders DNS, DHCP and firewall files for the build from its
-// address plan. It needs hlbIPAM; callers decide what a failure means.
-func (s *ConfigService) NetworkConfigs(build *models.Build) ([]NetworkConfigFile, error) {
-	plan, err := NewIPService(s.db).AddressPlan(build.ID)
-	if err != nil {
-		return nil, err
-	}
-	return renderNetworkConfigs(build, plan), nil
-}
-
-func renderNetworkConfigs(build *models.Build, plan *AddressPlan) []NetworkConfigFile {
-	n := newNetConfig(build, plan)
+// renderNetworkConfigs renders DNS, DHCP and firewall files for the build from
+// its address plan, its DNS labels and its traffic report.
+func renderNetworkConfigs(build *models.Build, plan *AddressPlan, labels map[string]string, report *TrafficReport) []NetworkConfigFile {
+	n := newNetConfig(build, plan, labels, report)
 	return []NetworkConfigFile{
 		{Target: "hosts", Title: "Hosts file", Path: "network/hosts", Content: n.hostsFile()},
 		{Target: "openwrt", Title: "OpenWrt", Path: "network/openwrt.sh", Content: n.openWrt()},

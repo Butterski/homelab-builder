@@ -66,7 +66,7 @@ func TestPlanDeployments_OneFilePerHost(t *testing.T) {
 		testHost("Media Box", "server", "192.168.1.20", testGuest("Jellyfin", "container", nil), testGuest("Plex VM", "vm", nil)),
 		testHost("NAS", "nas", "192.168.1.10", testGuest("Nextcloud", "container", nil)),
 	}}
-	deployments := PlanDeployments(build, nil)
+	deployments := PlanDeployments(build, nil, buildLabels(build))
 	if len(deployments) != 2 || deployments[0].Host != "Media Box" || deployments[1].Host != "NAS" {
 		t.Fatalf("deployments: %+v", deployments)
 	}
@@ -84,7 +84,7 @@ func TestPlanDeployments_FixedPortHeldByAnotherService(t *testing.T) {
 		testGuest("B Nextcloud", "container", map[string]any{"catalog_service_name": "Nextcloud"}),
 		testGuest("C Vaultwarden", "container", map[string]any{"catalog_service_name": "Vaultwarden"}),
 	)}}
-	dep := PlanDeployments(build, nil)[0]
+	dep := PlanDeployments(build, nil, buildLabels(build))[0]
 	if port := portOf(t, guestOf(t, dep, "A qBittorrent"), "tcp", 8080); port.Host != 8080 || port.Remapped {
 		t.Fatalf("qBittorrent keeps its fixed port: %+v", port)
 	}
@@ -100,7 +100,7 @@ func TestPlanDeployments_FixedPortDropped(t *testing.T) {
 	build := &models.Build{Nodes: []models.Node{testHost("nas", "nas", "192.168.1.10",
 		testGuest("Ad blocker", "container", map[string]any{"catalog_service_name": "Pi-hole"}), testGuest("AdGuard Home", "container", nil),
 	)}}
-	dep := PlanDeployments(build, nil)[0]
+	dep := PlanDeployments(build, nil, buildLabels(build))[0]
 	adguard := guestOf(t, dep, "AdGuard Home")
 	for _, proto := range []string{"tcp", "udp"} {
 		if port := portOf(t, adguard, proto, 53); !port.Dropped || port.Host != 0 {
@@ -122,7 +122,7 @@ func TestPlanDeployments_GamePortsAreTaken(t *testing.T) {
 	build := &models.Build{Nodes: []models.Node{testHost("nas", "nas", "192.168.1.10",
 		testGuest("Jellyfin", "container", nil), testGuest("Valheim", "container", game),
 	)}}
-	dep := PlanDeployments(build, nil)[0]
+	dep := PlanDeployments(build, nil, buildLabels(build))[0]
 	if len(dep.Guests) != 1 {
 		t.Fatalf("a game server stays in the game files: %+v", dep.Guests)
 	}
@@ -136,7 +136,7 @@ func TestPlanDeployments_MacvlanAndUnknown(t *testing.T) {
 	macvlan := testGuest("Jellyfin", "container", map[string]any{"container_network": "macvlan"})
 	macvlan.IP = "192.168.1.60"
 	build := &models.Build{Nodes: []models.Node{testHost("nas", "nas", "192.168.1.10", macvlan, testGuest("My App", "container", nil))}}
-	dep := PlanDeployments(build, nil)[0]
+	dep := PlanDeployments(build, nil, buildLabels(build))[0]
 	guest := guestOf(t, dep, "Jellyfin")
 	if !guest.Macvlan || guest.IP != "192.168.1.60" {
 		t.Fatalf("macvlan guest: %+v", guest)
@@ -158,7 +158,7 @@ func TestAnsibleInventory_Groups(t *testing.T) {
 	docker := testHost("Docker Box", "minipc", "192.168.1.6", testGuest("Jellyfin", "container", nil))
 	build := &models.Build{Nodes: []models.Node{proxmox, docker, testHost("Router", "router", "192.168.1.1")}}
 	labels := buildLabels(build)
-	inventory := ansibleInventory(build, PlanDeployments(build, nil), labels)
+	inventory := ansibleInventory(build, PlanDeployments(build, nil, buildLabels(build)), labels)
 	for _, want := range []string{
 		"[proxmox_hosts]\npve ansible_host=192.168.1.5\n",
 		"[proxmox_hosts:vars]\nansible_user=root\n",

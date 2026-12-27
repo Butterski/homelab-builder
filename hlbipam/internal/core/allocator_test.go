@@ -537,3 +537,25 @@ func TestAllocate_SecondNICMirrorsItsHost(t *testing.T) {
 	assertIP(t, taken, "pc", "10.0.20.150")
 	assertIP(t, taken, "srv:nic-1", "10.0.20.90")
 }
+
+func TestAllocate_DHCPOffWarningCountsDevices(t *testing.T) {
+	for _, tc := range []struct {
+		clients int
+		want    string
+	}{
+		{1, "1 device expects an address from DHCP, but DHCP is off on this network"},
+		{2, "2 devices expect an address from DHCP, but DHCP is off on this network"},
+	} {
+		resp := Allocate(models.AllocateRequest{
+			Routers: []models.RouterDTO{{ID: "r1", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"}},
+			Nodes:   []models.NodeDTO{{ID: "pc1", Type: "pc", Connections: []string{"r1"}, Mode: models.ModeDHCP, DHCPClients: tc.clients - 1}},
+		})
+		found := false
+		for _, warning := range resp.Warnings {
+			found = found || warning.Message == tc.want
+		}
+		if !found {
+			t.Errorf("%d clients: want warning %q, got %v", tc.clients, tc.want, resp.Warnings)
+		}
+	}
+}

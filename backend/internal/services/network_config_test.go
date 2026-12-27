@@ -44,7 +44,8 @@ func (f *networkFixture) files(t *testing.T) map[string]string {
 		t.Fatalf("address plan: %v", err)
 	}
 	files := map[string]string{}
-	for _, file := range renderNetworkConfigs(f.reload(t), plan) {
+	build := f.reload(t)
+	for _, file := range renderNetworkConfigs(build, plan, buildLabels(build), TrafficReportFor(build, plan)) {
 		files[file.Target] = file.Content
 	}
 	return files

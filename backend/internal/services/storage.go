@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -9,9 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -297,11 +295,7 @@ func storageWarnings(nodes []models.Node) []validationIssue {
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	var issues []validationIssue
 	for _, node := range sorted {
-		details, err := detailsMap(node.Details)
-		if err != nil {
-			continue
-		}
-		pools, ok := readStoragePools(details)
+		pools, ok := readStoragePools(readNodeDetails(node))
 		if !ok || len(pools) == 0 {
 			continue
 		}
@@ -318,7 +312,7 @@ func storageWarnings(nodes []models.Node) []validationIssue {
 			used := 0.0
 			stateful := false
 			for _, vm := range node.VirtualMachines {
-				vmDetails, _ := detailsMap(vm.Details)
+				vmDetails := readGuestDetails(vm)
 				if id, _ := vmDetails["pool"].(string); id == "" || id != pool.ID {
 					continue
 				}
@@ -350,13 +344,27 @@ func formatGB(value float64) string {
 	return strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64)
 }
 
-// storageWarningsFor loads a build's hosts with their disks and guests and returns storageWarnings.
-func storageWarningsFor(db *gorm.DB, buildID uuid.UUID) ([]validationIssue, error) {
-	var nodes []models.Node
-	err := db.Preload("VirtualMachines").Preload("InternalComponents").
-		Where("build_id = ? AND jsonb_exists(details, 'storage_pools')", buildID).Find(&nodes).Error
-	if err != nil {
-		return nil, err
+// jsonHasKey reports whether a JSON object has the top-level key, as
+// Postgres jsonb_exists does.
+func jsonHasKey(raw json.RawMessage, key string) bool {
+	if !bytes.Contains(raw, []byte(`"`+key+`"`)) {
+		return false
 	}
-	return storageWarnings(nodes), nil
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	_, ok := fields[key]
+	return ok
+}
+
+// poolHosts are the nodes of a build that plan storage pools.
+func poolHosts(nodes []models.Node) []models.Node {
+	var hosts []models.Node
+	for _, node := range nodes {
+		if jsonHasKey(node.Details, "storage_pools") {
+			hosts = append(hosts, node)
+		}
+	}
+	return hosts
 }

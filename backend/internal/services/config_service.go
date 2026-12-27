@@ -58,12 +58,14 @@ type ConfigBundle struct {
 	Monitoring       []GeneratedFile     `json:"monitoring"`
 	Backups          []GeneratedFile     `json:"backups"`
 	Provisioning     []GeneratedFile     `json:"provisioning"`
+
+	traffic *TrafficReport // the traffic report the network files were made from; nil without a plan
 }
 
 // GenerateAll generates all configurations for a build the user owns.
 func (s *ConfigService) GenerateAll(buildID uuid.UUID, userID uuid.UUID) (*ConfigBundle, error) {
 	var build models.Build
-	if err := s.db.Preload("Nodes.VirtualMachines").Preload("Nodes.InternalComponents").Preload("Edges").First(&build, "id = ?", buildID).Error; err != nil {
+	if err := preloadGraph(s.db, false).First(&build, "id = ?", buildID).Error; err != nil {
 		return nil, err
 	}
 	if build.UserID != userID {
@@ -83,10 +85,12 @@ func (s *ConfigService) addressPlan(buildID uuid.UUID) *AddressPlan {
 }
 
 func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
+	decodeDetails(build.Nodes)
 	labels := buildLabels(build)
 	domain, _ := ReadNetworkSettings(build.Settings)
 	timezone := ReadDeploySettings(build.Settings)
-	deployments := PlanDeployments(build, plan)
+	deployments := PlanDeployments(build, plan, labels)
+	published := publishedPortsByGuest(deployments)
 	endpoints := serviceEndpoints(build, deployments, labels, domain)
 
 	bundle := &ConfigBundle{
@@ -102,7 +106,7 @@ func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
 		Provisioning:     provisioningFiles(build, plan, labels),
 	}
 	for _, dep := range deployments {
-		compose, env := renderHostCompose(build, dep, labels, domain, timezone)
+		compose, env := renderHostCompose(build, dep, labels, published, domain, timezone)
 		bundle.Deployment = append(bundle.Deployment, DeploymentFile{
 			HostID: dep.HostID, Host: dep.Host, Folder: dep.Folder, Compose: compose, Env: env,
 			Services: len(dep.Guests), Warnings: dep.Warnings, Skipped: dep.Skipped,
@@ -110,7 +114,8 @@ func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
 		})
 	}
 	if plan != nil {
-		bundle.Network = renderNetworkConfigs(build, plan)
+		bundle.traffic = trafficReport(build, plan, published)
+		bundle.Network = renderNetworkConfigs(build, plan, labels, bundle.traffic)
 	}
 	return bundle
 }
@@ -185,7 +190,7 @@ var inventoryServerTypes = map[string]bool{"server": true, "server_v2": true, "n
 // isProxmoxHost reports whether a node runs Proxmox: imported from a
 // cluster, or planned as a hypervisor.
 func isProxmoxHost(node models.Node) bool {
-	details, _ := detailsMap(node.Details)
+	details := readNodeDetails(node)
 	if name, _ := details["proxmox_node"].(string); strings.TrimSpace(name) != "" {
 		return true
 	}

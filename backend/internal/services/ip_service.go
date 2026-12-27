@@ -203,7 +203,7 @@ func withInterfaceAddresses(raw json.RawMessage, addresses map[string]any) (json
 
 // nodeDHCPClients reads the lease demand of a stored node.
 func nodeDHCPClients(node models.Node) int {
-	details, _ := detailsMap(node.Details)
+	details := readNodeDetails(node)
 	return dhcpClientsOf(node.Type, details)
 }
 
@@ -307,16 +307,23 @@ func ipInGatewaySubnet(ipValue string, gatewayValue string, maskValue string) bo
 // an unordered read would let two devices of the same type swap addresses
 // between saves whenever the database returns the rows differently.
 func loadTopology(db *gorm.DB, buildID uuid.UUID) ([]models.Node, []models.Edge, error) {
+	return queryTopology(db, buildID, false)
+}
+
+// queryTopology is loadTopology, with each node's internal components too
+// when components is set.
+func queryTopology(db *gorm.DB, buildID uuid.UUID, components bool) ([]models.Node, []models.Edge, error) {
 	var nodes []models.Node
-	err := db.
-		Preload("VirtualMachines", func(guests *gorm.DB) *gorm.DB { return guests.Order("created_at, id") }).
-		Where("build_id = ?", buildID).Order("created_at, id").Find(&nodes).Error
+	query := db.Preload("VirtualMachines", byCreation)
+	if components {
+		query = query.Preload("InternalComponents", byCreation)
+	}
+	err := byCreation(query.Where("build_id = ?", buildID)).Find(&nodes).Error
 	if err != nil {
 		return nil, nil, err
 	}
-	// Edge ids change on every save; their endpoints do not.
 	var edges []models.Edge
-	err = db.Where("build_id = ?", buildID).Order("created_at, source_node_id, target_node_id").Find(&edges).Error
+	err = byEndpoints(db.Where("build_id = ?", buildID)).Find(&edges).Error
 	if err != nil {
 		return nil, nil, err
 	}
@@ -375,7 +382,7 @@ func portGateways(n models.Node) []portGateway {
 	if n.Type != "router" && n.Type != "firewall" {
 		return nil
 	}
-	details, _ := detailsMap(n.Details)
+	details := readNodeDetails(n)
 	config := wiring.ReadPortConfig(details)
 	handles := make([]string, 0, len(config))
 	for handle := range config {
@@ -443,7 +450,7 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 		nodeByID[nid] = n
 		detailsByID[nid] = details
 		if multiNICNodeTypes[n.Type] {
-			decoded, _ := detailsMap(n.Details)
+			decoded := readNodeDetails(n)
 			hostDetails[nid] = decoded
 			hostBondLeads[nid] = bondLeads(decoded)
 		}
@@ -750,8 +757,16 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 // CalculateNetwork loads the build's topology from the DB, sends it to
 // hlbIPAM for allocation, and writes the assigned IPs back.
 func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		nodes, edges, err := loadTopology(tx, buildID)
+	_, _, err := s.calculateNetwork(buildID)
+	return err
+}
+
+// calculateNetwork is CalculateNetwork; it returns the topology as written:
+// the nodes, with their guests, carry the calculated addresses and details.
+func (s *IPService) calculateNetwork(buildID uuid.UUID) (nodes []models.Node, edges []models.Edge, err error) {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		nodes, edges, err = loadTopology(tx, buildID)
 		if err != nil {
 			return err
 		}
@@ -949,6 +964,7 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 		}
 		return writeAddresses(tx, nodeRows, guestRows)
 	})
+	return nodes, edges, err
 }
 
 type nodeAddressRow struct {
@@ -1043,19 +1059,19 @@ func (s *IPService) callIPAM(req ipamRequest) (*ipamResponse, error) {
 }
 
 // trafficValidation is what the traffic rules of a build cut off or leave
-// open. A build without traffic rules has none, and costs no extra call.
-func (s *IPService) trafficValidation(buildID uuid.UUID) ([]validationIssue, error) {
-	var build models.Build
-	if err := s.db.Select("id", "settings").First(&build, "id = ?", buildID).Error; err != nil {
-		return nil, err
-	}
+// open. A build without traffic rules has none, and costs no extra call. build
+// holds the settings and revision; nodes, edges and plan are the topology the
+// validation loaded and its planIPAM.
+func (s *IPService) trafficValidation(build models.Build, nodes []models.Node, edges []models.Edge, plan ipamPlan) ([]validationIssue, error) {
 	if _, traffic := ReadNetworkSettings(build.Settings); traffic == nil {
 		return nil, nil
 	}
-	report, err := s.TrafficReport(buildID)
+	addressPlan, err := s.addressPlanFor(build, nodes, plan)
 	if err != nil {
 		return nil, err
 	}
+	build.Nodes, build.Edges = nodes, edges
+	report := TrafficReportFor(&build, addressPlan)
 	var issues []validationIssue
 	for _, issue := range report.Issues {
 		if issue.Level == "error" || issue.Level == "warning" {
@@ -1078,12 +1094,18 @@ type validationIssue struct {
 // and adds the wiring warnings (power, port roles, VLANs). Issue node ids are
 // plain node ids: hlbIPAM's ":lan" and ":ethN" suffixes are cut off.
 func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) {
-	nodes, edges, err := loadTopology(s.db, buildID)
+	var build models.Build
+	if err := s.db.Select("id", "revision", "settings").First(&build, "id = ?", buildID).Error; err != nil {
+		return nil, err
+	}
+	nodes, edges, err := queryTopology(s.db, buildID, true)
 	if err != nil {
 		return nil, err
 	}
+	decodeDetails(nodes)
 
-	payload, err := json.Marshal(planIPAM(nodes, edges).request)
+	plan := planIPAM(nodes, edges)
+	payload, err := json.Marshal(plan.request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal validation payload: %w", err)
 	}
@@ -1117,27 +1139,18 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 		}
 	}
 
-	wiringNodes, wiringEdges, err := wiringInput(s.db, buildID)
-	if err != nil {
-		return nil, err
-	}
+	wiringNodes, wiringEdges := wiringInput(nodes, edges, componentDraws(nodes))
 	for _, issue := range wiring.Warnings(wiringNodes, wiringEdges) {
 		result.Warnings = append(result.Warnings, validationIssue{NodeID: issue.NodeID, Message: issue.Message, Code: issue.Code})
 	}
 	result.Warnings = append(result.Warnings, hostInterfaceWarnings(nodes, edges)...)
-	poolIssues, err := storageWarningsFor(s.db, buildID)
-	if err != nil {
-		return nil, err
-	}
-	result.Warnings = append(result.Warnings, poolIssues...)
-	trafficIssues, err := s.trafficValidation(buildID)
+	result.Warnings = append(result.Warnings, storageWarnings(poolHosts(nodes))...)
+	trafficIssues, err := s.trafficValidation(build, nodes, edges, plan)
 	if err != nil {
 		return nil, err
 	}
 	result.Warnings = append(result.Warnings, trafficIssues...)
-	if err := s.appendBackupIssues(buildID, nodes, edges, &result.Errors, &result.Warnings); err != nil {
-		return nil, err
-	}
+	appendBackupIssues(build, nodes, edges, &result.Errors, &result.Warnings)
 	if result.Errors == nil {
 		result.Errors = []validationIssue{}
 	}

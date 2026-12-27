@@ -178,6 +178,37 @@ func usedHandles(nodeID string, nodeTypes map[string]string, edges []EdgeDTO) ma
 	return used
 }
 
+// usedHandlesByNode is usedHandles of every node at once, in one pass over
+// the edges: node id → handles that carry a cable.
+func usedHandlesByNode(nodeTypes map[string]string, edges []EdgeDTO) map[string]map[string]bool {
+	used := make(map[string]map[string]bool, len(nodeTypes))
+	mark := func(nodeID, handle string) {
+		if handle == "" {
+			return
+		}
+		handles := used[nodeID]
+		if handles == nil {
+			handles = map[string]bool{}
+			used[nodeID] = handles
+		}
+		handles[handle] = true
+	}
+	for _, edge := range edges {
+		if edge.Type == wiring.EdgeTypePower {
+			continue
+		}
+		// Wi-Fi clients do not take the access point's port; it carries the uplink.
+		wifi := isWifiAssociation(nodeTypes[edge.Source], nodeTypes[edge.Target])
+		if !wifi || nodeTypes[edge.Source] != "access_point" {
+			mark(edge.Source, edge.SourceHandle)
+		}
+		if !wifi || nodeTypes[edge.Target] != "access_point" {
+			mark(edge.Target, edge.TargetHandle)
+		}
+	}
+	return used
+}
+
 // checkPowerHandlesFit refuses a psu_count or outlets below the highest power
 // handle that carries a cable.
 func checkPowerHandlesFit(node NodeDTO, edges []EdgeDTO) error {
@@ -245,12 +276,13 @@ func NodePortUsage(input SyncGraphInput) map[string]PortUsage {
 	for _, node := range input.Nodes {
 		types[node.ID] = node.Type
 	}
+	usedByNode := usedHandlesByNode(types, input.Edges)
 	usage := make(map[string]PortUsage, len(input.Nodes))
 	for _, node := range input.Nodes {
 		if uncabledNodeTypes[node.Type] || wiring.IsPowerSource(node.Type) {
 			continue
 		}
-		used := usedHandles(node.ID, types, input.Edges)
+		used := usedByNode[node.ID]
 		ports := PortUsage{Total: PortCount(node.Type, node.Details), Used: []string{}, Free: []string{}}
 		for i := 0; i < ports.Total; i++ {
 			handle := fmt.Sprintf("eth%d", i)

@@ -31,7 +31,7 @@ type exportManifest struct {
 
 func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byte, string, error) {
 	var build models.Build
-	if err := s.db.Preload("Nodes.VirtualMachines").Preload("Nodes.InternalComponents").Preload("Edges").First(&build, "id = ?", buildID).Error; err != nil {
+	if err := preloadGraph(s.db, false).First(&build, "id = ?", buildID).Error; err != nil {
 		return nil, "", err
 	}
 	if build.UserID != userID {
@@ -90,7 +90,7 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 			networkFiles[file.Path] = []byte(file.Content)
 		}
 		if _, traffic := ReadNetworkSettings(build.Settings); traffic != nil {
-			networkFiles["network/traffic-matrix.csv"] = trafficMatrixCSV(TrafficReportFor(&build, plan))
+			networkFiles["network/traffic-matrix.csv"] = trafficMatrixCSV(configs.traffic)
 		}
 	}
 	sort.Strings(warnings)

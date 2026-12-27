@@ -53,7 +53,8 @@ func (s *BuildService) Create(userID uuid.UUID, input SyncGraphInput) (*models.B
 		if err := tx.Create(build).Error; err != nil {
 			return err
 		}
-		return s.syncGraph(tx, build.ID, input)
+		_, err := s.syncGraph(tx, build.ID, input)
+		return err
 	})
 
 	if err != nil {
@@ -148,13 +149,15 @@ func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input Sy
 	if err := tx.Save(build).Error; err != nil {
 		return err
 	}
-	if err := s.syncGraph(tx, build.ID, input); err != nil {
+	componentDraw, err := s.syncGraph(tx, build.ID, input)
+	if err != nil {
 		return err
 	}
-	if err := ipService.WithDB(tx).CalculateNetwork(build.ID); err != nil {
+	nodes, edges, err := ipService.WithDB(tx).calculateNetwork(build.ID)
+	if err != nil {
 		return err
 	}
-	return writePowerLoads(tx, build.ID)
+	return writeLoads(tx, nodes, edges, componentDraw)
 }
 
 // applyKindAndPlan copies the build kind and the gaming plan from a save onto
@@ -200,32 +203,34 @@ func validateProxmoxNodeNames(nodes []NodeDTO) error {
 	return nil
 }
 
-func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraphInput) error {
+// syncGraph replaces the stored graph of a build with input. It returns the
+// summed power draw of each node's internal components.
+func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraphInput) (map[uuid.UUID]float64, error) {
 	if err := validateVirtualNetworks(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateWiringDetails(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateHostInterfaces(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateStoragePools(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateProxmoxNodeNames(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateAddressSettings(input.Nodes); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateEdgeEndpoints(input.Nodes, input.Edges); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 1. Delete existing nodes/edges/services (cleanup)
 	if err := deleteGraph(tx, buildID); err != nil {
-		return err
+		return nil, err
 	}
 
 	idMap := make(map[string]uuid.UUID)
@@ -367,30 +372,34 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 	insert := tx.Omit(clause.Associations)
 	if len(nodes) > 0 {
 		if err := insert.CreateInBatches(nodes, nodeInsertBatch).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(guests) > 0 {
 		if err := insert.CreateInBatches(guests, rowInsertBatch).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(components) > 0 {
 		if err := insert.CreateInBatches(components, rowInsertBatch).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(edges) > 0 {
 		if err := insert.CreateInBatches(edges, rowInsertBatch).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(instances) > 0 {
 		if err := insert.CreateInBatches(instances, rowInsertBatch).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	componentDraw := make(map[uuid.UUID]float64, len(components))
+	for _, component := range components {
+		componentDraw[component.NodeID] += component.PowerDraw
+	}
+	return componentDraw, nil
 }
 
 const (
@@ -712,14 +721,32 @@ func summarizeTopologyIssues(issues []string) string {
 	return summary
 }
 
+// byCreation orders rows as they were written: syncGraph gives each row its
+// own creation time, in input order.
+func byCreation(db *gorm.DB) *gorm.DB { return db.Order("created_at, id") }
+
+// byEndpoints orders edges as loadTopology does: edge ids change on every
+// save, their endpoints do not.
+func byEndpoints(db *gorm.DB) *gorm.DB { return db.Order("created_at, source_node_id, target_node_id") }
+
+// preloadGraph preloads a build's graph in a stable order, the order of
+// loadTopology: nodes, guests, components and service instances as written,
+// edges by creation time and endpoints. Every reader that answers the API or
+// feeds the generators uses it, so equal graphs give equal output.
+func preloadGraph(db *gorm.DB, serviceInstances bool) *gorm.DB {
+	db = db.Preload("Nodes", byCreation).
+		Preload("Nodes.VirtualMachines", byCreation).
+		Preload("Nodes.InternalComponents", byCreation).
+		Preload("Edges", byEndpoints)
+	if serviceInstances {
+		db = db.Preload("Nodes.ServiceInstances", byCreation)
+	}
+	return db
+}
+
 func (s *BuildService) GetByID(buildID uuid.UUID) (*models.Build, error) {
 	var build models.Build
-	if err := s.db.Preload("User").
-		Preload("Nodes").
-		Preload("Nodes.VirtualMachines").
-		Preload("Nodes.InternalComponents").
-		Preload("Edges").
-		Preload("Nodes.ServiceInstances").
+	if err := preloadGraph(s.db.Preload("User"), true).
 		First(&build, "id = ?", buildID).Error; err != nil {
 		return nil, err
 	}
@@ -913,7 +940,7 @@ func asSharedView(build *models.Build) (*models.Build, error) {
 func (s *BuildService) ListByUser(userID uuid.UUID) ([]models.Build, error) {
 	var builds []models.Build
 	// Nodes and edges are enough to draw each build in miniature; guests are not listed.
-	if err := s.db.Preload("Nodes").Preload("Edges").Where("user_id = ?", userID).Order("updated_at desc").Find(&builds).Error; err != nil {
+	if err := s.db.Preload("Nodes", byCreation).Preload("Edges", byEndpoints).Where("user_id = ?", userID).Order("updated_at desc").Find(&builds).Error; err != nil {
 		return nil, err
 	}
 	return builds, nil

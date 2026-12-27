@@ -334,11 +334,10 @@ func applyIPv6(plan *AddressPlan, build *models.Build, settings IPv6Settings) {
 		}
 	}
 
-	nodeDetails := map[string]map[string]any{}
+	detailsByNode := map[string]map[string]any{}
 	guests := map[string]models.VirtualMachine{}
 	for _, node := range build.Nodes {
-		details, _ := detailsMap(node.Details)
-		nodeDetails[node.ID.String()] = details
+		detailsByNode[node.ID.String()] = readNodeDetails(node)
 		for _, vm := range node.VirtualMachines {
 			guests[vm.ID.String()] = vm
 		}
@@ -359,14 +358,14 @@ func applyIPv6(plan *AddressPlan, build *models.Build, settings IPv6Settings) {
 		var details map[string]any
 		switch entry.Kind {
 		case "node":
-			details = nodeDetails[entry.ID]
+			details = detailsByNode[entry.ID]
 		case "interface":
 			_, handle, _ := strings.Cut(entry.ID, ":")
-			ifaces, _ := nodeDetails[entry.HostID]["host_ifaces"].(map[string]any)
+			ifaces, _ := detailsByNode[entry.HostID]["host_ifaces"].(map[string]any)
 			details, _ = ifaces[handle].(map[string]any)
 		case "guest":
 			vm := guests[entry.ID]
-			details, _ = detailsMap(vm.Details)
+			details = readGuestDetails(vm)
 			if vm.Type == "container" && !isMacvlanGuest(vm) {
 				entry.IPv6Mode = ipv6ModeNone
 				continue

@@ -26,7 +26,7 @@ func plannedVMIDs(build *models.Build, labels map[string]string) map[string]int 
 			if vm.Type != "vm" && vm.Type != "lxc" {
 				continue
 			}
-			details, _ := detailsMap(vm.Details)
+			details := readGuestDetails(vm)
 			if vmid := int(detailFloat(details, guestVMIDKey)); vmid > 0 {
 				ids[vm.ID.String()] = vmid
 				used[vmid] = true

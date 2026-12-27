@@ -66,7 +66,7 @@ type composeContext struct {
 	guest     DeployedGuest
 	labels    map[string]string
 	domain    string
-	published func() map[string][]PublishedPort
+	published map[string][]PublishedPort
 	secrets   *[]string
 }
 
@@ -163,7 +163,7 @@ func (c composeContext) find(service string) (string, string) {
 			address, port := vm.IP, 0
 			if vm.Type == "container" && !isMacvlanGuest(vm) {
 				address = node.IP
-				ports := c.published()[vm.ID.String()]
+				ports := c.published[vm.ID.String()]
 				for _, p := range ports {
 					if p.Web && p.Host > 0 {
 						port = p.Host
@@ -327,18 +327,12 @@ func (c composeContext) resolveAll(values []string) []string {
 }
 
 // renderHostCompose writes the docker-compose.yml and .env.example of one host.
-func renderHostCompose(build *models.Build, dep HostDeployment, labels map[string]string, domain, timezone string) (compose, env string) {
+// published holds the published ports of every container guest of the build.
+func renderHostCompose(build *models.Build, dep HostDeployment, labels map[string]string, published map[string][]PublishedPort, domain, timezone string) (compose, env string) {
 	var out strings.Builder
 	address := dep.IP
 	if address == "" {
 		address = "no address"
-	}
-	var published map[string][]PublishedPort
-	publishedPorts := func() map[string][]PublishedPort {
-		if published == nil {
-			published = publishedPortsByGuest(PlanDeployments(build, nil))
-		}
-		return published
 	}
 
 	fmt.Fprintf(&out, "# %s (%s): containers of the HLBuilder project \"%s\", revision %d.\n", oneLine(dep.Host), address, oneLine(build.Name), build.Revision)
@@ -366,7 +360,7 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 	for _, guest := range dep.Guests {
 		service := guest.Service
 		group := secretGroup{guest: guest.Name}
-		ctx := composeContext{build: build, dep: dep, guest: guest, labels: labels, domain: domain, published: publishedPorts, secrets: &group.variables}
+		ctx := composeContext{build: build, dep: dep, guest: guest, labels: labels, domain: domain, published: published, secrets: &group.variables}
 		fmt.Fprintf(&out, "  # %s (%s)\n", oneLine(guest.Name), service.Name)
 		for _, note := range service.Notes {
 			fmt.Fprintf(&out, "  # %s\n", note)

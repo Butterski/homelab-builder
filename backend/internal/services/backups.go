@@ -222,7 +222,7 @@ func backupItems(build *models.Build) map[string]backupItem {
 
 // nodeHoldsData: details.holds_data, else true for a NAS.
 func nodeHoldsData(node models.Node) bool {
-	details, _ := detailsMap(node.Details)
+	details := readNodeDetails(node)
 	if value, ok := details["holds_data"].(bool); ok {
 		return value
 	}
@@ -231,7 +231,7 @@ func nodeHoldsData(node models.Node) bool {
 
 // guestHoldsData: details.holds_data, else a Stateful registry service, else a vm or lxc.
 func guestHoldsData(vm models.VirtualMachine) bool {
-	details, _ := detailsMap(vm.Details)
+	details := readGuestDetails(vm)
 	if value, ok := details["holds_data"].(bool); ok {
 		return value
 	}
@@ -430,13 +430,9 @@ func holderIssue(holder BackupHolder, machineName string, siteOf map[string]*Sit
 
 // appendBackupIssues adds the error and warning issues of the backup report to
 // a validation result, when the build checks backups.
-func (s *IPService) appendBackupIssues(buildID uuid.UUID, nodes []models.Node, edges []models.Edge, errs, warnings *[]validationIssue) error {
-	var build models.Build
-	if err := s.db.Select("id", "settings", "revision").First(&build, "id = ?", buildID).Error; err != nil {
-		return err
-	}
+func appendBackupIssues(build models.Build, nodes []models.Node, edges []models.Edge, errs, warnings *[]validationIssue) {
 	if ReadBackupSettings(build.Settings) == nil {
-		return nil
+		return
 	}
 	build.Nodes, build.Edges = nodes, edges
 	for _, issue := range BackupReportFor(&build).Issues {
@@ -448,5 +444,4 @@ func (s *IPService) appendBackupIssues(buildID uuid.UUID, nodes []models.Node, e
 			*warnings = append(*warnings, entry)
 		}
 	}
-	return nil
 }

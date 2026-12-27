@@ -394,7 +394,7 @@ func hostInterfaceWarnings(nodes []models.Node, edges []models.Edge) []validatio
 		if !multiNICNodeTypes[node.Type] {
 			continue
 		}
-		details, _ := detailsMap(node.Details)
+		details := readNodeDetails(node)
 		nid := node.ID.String()
 		for _, bond := range readBonds(details) {
 			var ends []string

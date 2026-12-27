@@ -8,8 +8,9 @@ import (
 )
 
 func renderFirstHost(build *models.Build, plan *AddressPlan) (string, string) {
-	dep := PlanDeployments(build, plan)[0]
-	return renderHostCompose(build, dep, buildLabels(build), "home.arpa", "Europe/Berlin")
+	labels := buildLabels(build)
+	deployments := PlanDeployments(build, plan, labels)
+	return renderHostCompose(build, deployments[0], labels, publishedPortsByGuest(deployments), "home.arpa", "Europe/Berlin")
 }
 
 func TestRenderHostCompose_JellyfinAndNextcloud(t *testing.T) {

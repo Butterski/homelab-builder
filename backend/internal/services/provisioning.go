@@ -114,10 +114,9 @@ variable "ssh_public_keys" {
 	var imports strings.Builder
 	for _, g := range guests {
 		vmID := g.vm.ID.String()
-		details, _ := detailsMap(g.vm.Details)
+		details := readGuestDetails(g.vm)
 		nodeName := labels[g.node.ID.String()]
-		nodeDetails, _ := detailsMap(g.node.Details)
-		if name, _ := nodeDetails[DetailProxmoxNode].(string); strings.TrimSpace(name) != "" {
+		if name, _ := readNodeDetails(g.node)[DetailProxmoxNode].(string); strings.TrimSpace(name) != "" {
 			nodeName = strings.TrimSpace(name)
 		}
 		label := labels[vmID]

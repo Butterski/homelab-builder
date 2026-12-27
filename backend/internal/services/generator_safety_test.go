@@ -53,8 +53,8 @@ func TestRenderHostCompose_SecondInstanceOwnsItsData(t *testing.T) {
 		testGuest("Nextcloud", "container", nil),
 		testGuest("Nextcloud", "container", nil))
 	build := &models.Build{Name: "Lab", Nodes: []models.Node{host}}
-	deployments := PlanDeployments(build, nil)
-	compose, _ := renderHostCompose(build, deployments[0], buildLabels(build), "home.arpa", "Etc/UTC")
+	deployments := PlanDeployments(build, nil, buildLabels(build))
+	compose, _ := renderHostCompose(build, deployments[0], buildLabels(build), publishedPortsByGuest(deployments), "home.arpa", "Etc/UTC")
 	for _, want := range []string{
 		"      - nextcloud_db:/var/lib/mysql\n",
 		"      - nextcloud-2_nextcloud_db:/var/lib/mysql\n",

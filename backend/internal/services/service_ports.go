@@ -12,7 +12,7 @@ import (
 // publishes; otherwise the ports of its service in the registry. A guest none
 // of them knows listens on nothing.
 func guestPorts(vm models.VirtualMachine, published map[string][]PublishedPort) []PortToken {
-	details, _ := detailsMap(vm.Details)
+	details := readGuestDetails(vm)
 	if instance := guestGame(details); instance != nil {
 		ports, _ := gamePorts(instance)
 		return ports
@@ -44,7 +44,7 @@ func guestPorts(vm models.VirtualMachine, published map[string][]PublishedPort) 
 // gameForwardPorts are the ports of a game guest that players outside the LAN
 // need; nil for any other guest.
 func gameForwardPorts(vm models.VirtualMachine) []PortToken {
-	details, _ := detailsMap(vm.Details)
+	details := readGuestDetails(vm)
 	instance := guestGame(details)
 	if instance == nil {
 		return nil

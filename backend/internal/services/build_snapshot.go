@@ -308,6 +308,43 @@ func SyncInputAsBuild(base *models.Build, input SyncGraphInput) (*models.Build, 
 	return build, nil
 }
 
+// decodeDetails decodes the details of every node and guest of a loaded
+// topology once, into Decoded, for the read-only helpers readNodeDetails and
+// readGuestDetails. Code that changes details decodes its own copy (detailsMap).
+func decodeDetails(nodes []models.Node) {
+	for i := range nodes {
+		node := &nodes[i]
+		if node.Decoded == nil {
+			node.Decoded, _ = detailsMap(node.Details)
+		}
+		for j := range node.VirtualMachines {
+			vm := &node.VirtualMachines[j]
+			if vm.Decoded == nil {
+				vm.Decoded, _ = detailsMap(vm.Details)
+			}
+		}
+	}
+}
+
+// readNodeDetails reads a node's details: the map decodeDetails made, which the
+// caller must not change, else a fresh decode.
+func readNodeDetails(node models.Node) map[string]any {
+	if node.Decoded != nil {
+		return node.Decoded
+	}
+	details, _ := detailsMap(node.Details)
+	return details
+}
+
+// readGuestDetails is readNodeDetails of a guest.
+func readGuestDetails(vm models.VirtualMachine) map[string]any {
+	if vm.Decoded != nil {
+		return vm.Decoded
+	}
+	details, _ := detailsMap(vm.Details)
+	return details
+}
+
 // detailsMap decodes stored details. The map is never nil, so callers that can
 // live with unreadable details may ignore the error.
 func detailsMap(raw json.RawMessage) (map[string]any, error) {

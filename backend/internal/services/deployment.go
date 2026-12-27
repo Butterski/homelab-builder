@@ -74,7 +74,7 @@ func guestService(vm models.VirtualMachine) (*stacks.Service, bool) {
 	if service, ok := stacks.Lookup(vm.Name); ok {
 		return service, true
 	}
-	details, _ := detailsMap(vm.Details)
+	details := readGuestDetails(vm)
 	name, _ := details["catalog_service_name"].(string)
 	return stacks.Lookup(name)
 }
@@ -85,7 +85,7 @@ func isMacvlanGuest(vm models.VirtualMachine) bool {
 	if vm.Type != "container" || strings.TrimSpace(vm.IP) == "" {
 		return false
 	}
-	details, _ := detailsMap(vm.Details)
+	details := readGuestDetails(vm)
 	if network, _ := details["container_network"].(string); network != "macvlan" {
 		return false
 	}
@@ -133,8 +133,7 @@ func guestsByName(vms []models.VirtualMachine) []models.VirtualMachine {
 
 // PlanDeployments lays out the compose file of every host that runs
 // containers: which guests go in, under which key, and on which host ports.
-func PlanDeployments(build *models.Build, plan *AddressPlan) []HostDeployment {
-	labels := buildLabels(build)
+func PlanDeployments(build *models.Build, plan *AddressPlan, labels map[string]string) []HostDeployment {
 	networks := map[string]AddressNetwork{}
 	hostNetwork := map[string]string{}
 	if plan != nil {
@@ -146,18 +145,13 @@ func PlanDeployments(build *models.Build, plan *AddressPlan) []HostDeployment {
 		}
 	}
 	deployments := []HostDeployment{}
-	folders := map[string]bool{}
+	folders := newNameSet(0)
 	for _, node := range nodesByName(build.Nodes) {
 		if !deploysContainers(node) {
 			continue
 		}
 		hostID := node.ID.String()
-		base := sanitizeExportName(node.Name)
-		folder := base
-		for n := 2; folders[folder]; n++ {
-			folder = base + "-" + strconv.Itoa(n)
-		}
-		folders[folder] = true
+		folder := folders.claim(sanitizeExportName(node.Name))
 		dep := HostDeployment{
 			HostID: hostID, Host: node.Name, Label: labels[hostID], Folder: folder, IP: node.IP,
 			Guests: []DeployedGuest{}, Skipped: []string{}, Warnings: []string{},
@@ -213,7 +207,7 @@ func assignHostPorts(node models.Node, dep *HostDeployment) {
 		if vm.Type != "container" && vm.Type != "lxc" {
 			continue
 		}
-		details, _ := detailsMap(vm.Details)
+		details := readGuestDetails(vm)
 		instance := guestGame(details)
 		if instance == nil {
 			continue

@@ -133,12 +133,25 @@ func (s *SharePreviewService) render(key string, picture func() (preview.Picture
 }
 
 // SharedPNG is the preview of a shared build and its ETag.
+// A cached preview costs one narrow read of the build's id and revision; the
+// build is loaded only to draw it.
 func (s *SharePreviewService) SharedPNG(token string) ([]byte, string, error) {
+	var head struct {
+		ID       uuid.UUID
+		Revision uint64
+	}
+	if err := s.db.Model(&models.Build{}).Select("id", "revision").
+		Where("share_token = ? AND is_shared = true", token).Take(&head).Error; err != nil {
+		return nil, "", ErrBuildNotFound
+	}
+	if png, ok := s.cache.get(sharedPreviewKey(head.ID, head.Revision)); ok {
+		return png, sharedPreviewETag(head.ID, head.Revision), nil
+	}
 	build, err := s.builds.GetByShareToken(token)
 	if err != nil {
 		return nil, "", ErrBuildNotFound
 	}
-	png, err := s.render(fmt.Sprintf("shared:%s:%d", build.ID, build.Revision), func() (preview.Picture, error) {
+	png, err := s.render(sharedPreviewKey(build.ID, build.Revision), func() (preview.Picture, error) {
 		input, err := BuildToSyncInput(build)
 		if err != nil {
 			return preview.Picture{}, err
@@ -148,7 +161,15 @@ func (s *SharePreviewService) SharedPNG(token string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return png, fmt.Sprintf(`"shared-%s-%d"`, build.ID, build.Revision), nil
+	return png, sharedPreviewETag(build.ID, build.Revision), nil
+}
+
+func sharedPreviewKey(id uuid.UUID, revision uint64) string {
+	return fmt.Sprintf("shared:%s:%d", id, revision)
+}
+
+func sharedPreviewETag(id uuid.UUID, revision uint64) string {
+	return fmt.Sprintf(`"shared-%s-%d"`, id, revision)
 }
 
 // GalleryPNG is the preview of an approved gallery entry and its ETag.

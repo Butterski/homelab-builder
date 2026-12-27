@@ -106,6 +106,12 @@ type zoneService struct {
 // TrafficReportFor computes the matrix of a build from its address plan.
 // It reads only what it is given.
 func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
+	return trafficReport(build, plan, publishedPortsByGuest(PlanDeployments(build, plan, buildLabels(build))))
+}
+
+// trafficReport is TrafficReportFor with the published container ports of
+// the build's deployments already worked out.
+func trafficReport(build *models.Build, plan *AddressPlan, published map[string][]PublishedPort) *TrafficReport {
 	_, traffic := ReadNetworkSettings(build.Settings)
 	report := &TrafficReport{
 		Revision: build.Revision,
@@ -141,7 +147,7 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 			Subnet: network.Subnet, Members: members[network.ID], Services: []ZoneService{},
 		}
 		gateway := nodeByID[network.NodeID]
-		details, _ := detailsMap(gateway.Details)
+		details := readNodeDetails(gateway)
 		if zoneName, _ := details["network_zone"].(string); strings.EqualFold(zoneName, "dmz") {
 			zone.Role = "dmz"
 		}
@@ -163,7 +169,6 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 
 	// Services by zone: a container answers on its host, a VM on its own address.
 	var services []zoneService
-	published := publishedPortsByGuest(PlanDeployments(build, plan))
 	for _, node := range build.Nodes {
 		hostID := node.ID.String()
 		for _, vm := range node.VirtualMachines {
@@ -237,8 +242,7 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 
 	// A game forwarded from the Internet needs its ports open to its zone.
 	for _, service := range services {
-		details, _ := detailsMap(service.guest.Details)
-		instance := guestGame(details)
+		instance := guestGame(readGuestDetails(service.guest))
 		if instance == nil || instance.Exposure != gaming.ExposurePortForward || len(service.forward) == 0 {
 			continue
 		}
@@ -369,6 +373,7 @@ func (s *IPService) TrafficReport(buildID uuid.UUID) (*TrafficReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	decodeDetails(build.Nodes)
 	plan, err := s.AddressPlan(buildID)
 	if err != nil {
 		return nil, err

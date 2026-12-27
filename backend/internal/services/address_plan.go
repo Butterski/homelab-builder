@@ -501,6 +501,14 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	decodeDetails(nodes)
+	return s.addressPlanFor(build, nodes, planIPAM(nodes, edges))
+}
+
+// addressPlanFor is AddressPlan of a build already read: build holds its id,
+// revision and settings, nodes (with guests) come from loadTopology, and plan
+// is planIPAM of those nodes and their edges.
+func (s *IPService) addressPlanFor(build models.Build, nodes []models.Node, plan ipamPlan) (*AddressPlan, error) {
 	zones, err := s.callZones()
 	if err != nil {
 		return nil, fmt.Errorf("hlbIPAM zones: %w", err)
@@ -516,7 +524,6 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 		return view, nil
 	}
 
-	plan := planIPAM(nodes, edges)
 	result, err := s.callIPAM(plan.request)
 	if err != nil {
 		return nil, fmt.Errorf("hlbIPAM call failed: %w", err)
@@ -590,7 +597,7 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 			})
 		}
 		if multiNICNodeTypes[n.Type] {
-			details, _ := detailsMap(n.Details)
+			details := readNodeDetails(n)
 			for _, handle := range secondaryHandles(n.Type, details) {
 				pid := nid + ":" + handle
 				view.Entries = append(view.Entries, AddressEntry{

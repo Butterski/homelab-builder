@@ -263,11 +263,11 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 			demand := domainDemand[key]
 			switch {
 			case demand > 0 && sa.DHCPStart == 0:
-				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("%d devices expect an address from DHCP, but DHCP is off on this network", demand)})
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("%s an address from DHCP, but DHCP is off on this network", devicesExpect(demand))})
 			case demand > sa.DHCPPoolSize() && customPool:
-				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %d devices expect one; widen the DHCP range", sa.DHCPPoolSize(), demand)})
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %s one; widen the DHCP range", sa.DHCPPoolSize(), devicesExpect(demand))})
 			case demand > sa.DHCPPoolSize():
-				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %d devices expect one; use a larger subnet such as 255.255.254.0", sa.DHCPPoolSize(), demand)})
+				resp.Warnings = append(resp.Warnings, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("the DHCP pool holds %d addresses but %s one; use a larger subnet such as 255.255.254.0", sa.DHCPPoolSize(), devicesExpect(demand))})
 			}
 		}
 		domain.routers = append(domain.routers, ri)
@@ -809,4 +809,12 @@ func connectedParts(req models.AllocateRequest) func(id string) string {
 func skipNATBoundary(routerID, current, neighbor string) bool {
 	base, _, ok := strings.Cut(routerID, ":")
 	return ok && current == routerID && neighbor == base
+}
+
+// devicesExpect is "1 device expects" or "<n> devices expect".
+func devicesExpect(n int) string {
+	if n == 1 {
+		return "1 device expects"
+	}
+	return fmt.Sprintf("%d devices expect", n)
 }
