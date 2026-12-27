@@ -109,6 +109,9 @@ import { PathBar } from './path-bar';
 import { BlastRadiusBar } from './blast-radius-bar';
 import { useBlastRadius } from '../hooks/use-blast-radius';
 import { usePathHopIds } from '../hooks/use-path-hops';
+import { useHeaderBottom } from '../hooks/use-header-bottom';
+import { useSimpleModeSync } from '../hooks/use-simple-mode-sync';
+import { isCanvasKeyTarget } from '../lib/canvas-keys';
 import { TableViewPanel } from '../../table-view/components/table-view-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
@@ -368,9 +371,9 @@ const Flow = React.memo(function Flow() {
   // The account's mode reaches the canvas through the store, so cards never read the auth state.
   const fullInterface = useFullInterface();
   const setInterfaceMode = useSetInterfaceMode();
-  const setSimpleMode = useBuilderStore(state => state.setSimpleMode);
+  useSimpleModeSync(fullInterface);
   const simpleMode = useBuilderStore(state => state.simpleMode);
-  useEffect(() => setSimpleMode(!fullInterface), [fullInterface, setSimpleMode]);
+  useHeaderBottom(reactFlowWrapper);
 
   const downloadImage = useCallback((format: 'png' | 'svg') => {
     if (!reactFlowWrapper.current) return;
@@ -1094,8 +1097,7 @@ const Flow = React.memo(function Flow() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (useBuilderStore.getState().virtualHostId) return;
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!isCanvasKeyTarget(e.target)) return;
 
       // The proposal preview is read-only: Escape leaves it, nothing else applies.
       if (useBuilderStore.getState().proposalPreview) {

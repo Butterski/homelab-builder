@@ -997,6 +997,20 @@ func remapSettingsIDs(raw json.RawMessage, ids map[string]string) (json.RawMessa
 			}
 		}
 	}
+	if traffic, ok := settings["traffic"].(map[string]any); ok {
+		rules, _ := traffic["rules"].([]any)
+		for _, r := range rules {
+			rule, ok := r.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, key := range []string{"from", "to"} {
+				if id, ok := rule[key].(string); ok {
+					rule[key] = remap(id)
+				}
+			}
+		}
+	}
 	if ipv6, ok := settings["ipv6"].(map[string]any); ok {
 		if subnets, ok := ipv6["subnets"].(map[string]any); ok {
 			fresh := make(map[string]any, len(subnets))

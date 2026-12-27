@@ -272,9 +272,9 @@ func exportShoppingList(build models.Build) []byte {
 		}
 	}
 	for _, currency := range currencies {
-		rows = append(rows, []string{"TOTAL", "", "", "", formatNumber(totals[currency]), currency, ""})
+		rows = append(rows, []string{"TOTAL", "", "", "", strconv.FormatFloat(totals[currency], 'f', 2, 64), currency, ""})
 	}
-	return encodeCSV(rows)
+	return encodeSafeCSV(rows)
 }
 
 // notBought are node types that stand for something not bought: the wall
@@ -308,7 +308,7 @@ func exportOwnedHardware(build models.Build) []byte {
 			}
 		}
 	}
-	return encodeCSV(rows)
+	return encodeSafeCSV(rows)
 }
 
 func shoppingRow(name, category string, details map[string]any, source string) []string {
@@ -353,6 +353,19 @@ func encodeCSV(rows [][]string) []byte {
 	_ = writer.WriteAll(rows)
 	writer.Flush()
 	return output.Bytes()
+}
+
+// encodeSafeCSV writes rows of user text for spreadsheets: a cell that starts
+// with =, +, - or @ gets a leading ' so it is not run as a formula.
+func encodeSafeCSV(rows [][]string) []byte {
+	for _, row := range rows {
+		for i, cell := range row {
+			if cell != "" && strings.ContainsRune("=+-@", rune(cell[0])) {
+				row[i] = "'" + cell
+			}
+		}
+	}
+	return encodeCSV(rows)
 }
 
 func detailString(details map[string]any, key string) string {

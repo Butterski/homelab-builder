@@ -6,6 +6,7 @@ import { HardwareNode } from './hardware-node';
 const flow = vi.hoisted(() => ({
   state: {
     nodeLookup: new Map<string, unknown>(),
+    edges: [] as unknown[],
     transform: [0, 0, 1] as [number, number, number],
     width: 0,
     height: 0,
@@ -13,7 +14,7 @@ const flow = vi.hoisted(() => ({
 }));
 
 afterEach(() => {
-  flow.state = { nodeLookup: new Map(), transform: [0, 0, 1], width: 0, height: 0 };
+  flow.state = { nodeLookup: new Map(), edges: [], transform: [0, 0, 1], width: 0, height: 0 };
 });
 
 vi.mock('@xyflow/react', () => ({
@@ -34,16 +35,12 @@ vi.mock('../lib/node-internals', () => ({
   connectionCount: () => 0,
 }));
 
-// The builder graph a card reads (the WAN device check walks it).
+// What a card reads from the builder store.
 const graph = vi.hoisted(() => ({
-  hardwareNodes: [] as unknown[],
-  edges: [] as unknown[],
   simpleMode: false,
 }));
 
 afterEach(() => {
-  graph.hardwareNodes = [];
-  graph.edges = [];
   graph.simpleMode = false;
 });
 
@@ -52,8 +49,6 @@ vi.mock('../store/builder-store', () => ({
     selector({
       validationIssues: [],
       proposalPreview: null,
-      hardwareNodes: graph.hardwareNodes,
-      edges: graph.edges,
       simpleMode: graph.simpleMode,
     }),
 }));
@@ -361,7 +356,7 @@ describe('HardwareNode zoomed out', () => {
   const measured = { measured: { width: 260, height: 180 }, internals: { positionAbsolute: { x: 0, y: 0 } } };
 
   it('draws only the frame and name, at the size it was measured, with every handle', () => {
-    flow.state = { nodeLookup: new Map([['sw-1', measured]]), transform: [0, 0, 0.2], width: 1600, height: 1000 };
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), edges: [], transform: [0, 0, 0.2], width: 1600, height: 1000 };
     const { container } = render(card({ label: 'Core switch', type: 'switch', ip: '10.0.0.2', details: { ports: 8 } }));
 
     expect(screen.getByText(/core switch/i)).toBeInTheDocument();
@@ -377,12 +372,12 @@ describe('HardwareNode zoomed out', () => {
 
   it('draws a card off the screen far and one on it in full', () => {
     const offScreen = { ...measured, internals: { positionAbsolute: { x: 5000, y: 0 } } };
-    flow.state = { nodeLookup: new Map([['sw-1', offScreen]]), transform: [0, 0, 1], width: 1600, height: 1000 };
+    flow.state = { nodeLookup: new Map([['sw-1', offScreen]]), edges: [], transform: [0, 0, 1], width: 1600, height: 1000 };
     const { container, unmount } = render(card({ label: 'Edge switch', type: 'switch', ip: '10.0.0.3', details: { ports: 8 } }));
     expect(container.querySelector('.hardware-node-far')).not.toBeNull();
     unmount();
 
-    flow.state = { nodeLookup: new Map([['sw-1', measured]]), transform: [0, 0, 1], width: 1600, height: 1000 };
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), edges: [], transform: [0, 0, 1], width: 1600, height: 1000 };
     render(card({ label: 'Edge switch', type: 'switch', ip: '10.0.0.3', details: { ports: 8 } }));
     expect(screen.getByText('10.0.0.3')).toBeInTheDocument();
   });
@@ -429,20 +424,21 @@ describe('HardwareNode power telemetry', () => {
     expect(screen.getByText('PoE')).toBeInTheDocument();
   });
 
-  it('shows the line speed only while the node is the WAN device', () => {
+  it('shows the line speed only while the node is the WAN device, from the graph React Flow draws', () => {
+    // The builder store stays empty, as on a shared or gallery page: the card reads React Flow's graph.
     const details = { uplink_down_mbps: 300, uplink_up_mbps: 50 };
-    graph.hardwareNodes = [
-      { id: 'net', type: 'internet', name: 'Internet', x: 0, y: 0 },
-      { id: 'node-1', type: 'router', name: 'Router', x: 0, y: 0, details },
-    ];
-    graph.edges = [{ id: 'e', source: 'net', target: 'node-1', data: { connection_type: 'ethernet' } }];
+    flow.state.nodeLookup = new Map<string, unknown>([
+      ['net', { id: 'net', data: { type: 'internet', label: 'Internet' } }],
+      ['node-1', { id: 'node-1', data: { type: 'router', label: 'Router', details } }],
+    ]);
+    flow.state.edges = [{ id: 'e', source: 'net', target: 'node-1', data: { connection_type: 'ethernet' } }];
     const { unmount } = render(card({ label: 'Router', type: 'router', details }));
     expect(screen.getByText('Line:')).toBeInTheDocument();
     unmount();
 
     // The cable to the Internet now ends on a modem: the router keeps stale speeds.
-    graph.hardwareNodes.push({ id: 'modem', type: 'modem', name: 'Modem', x: 0, y: 0 });
-    graph.edges = [{ id: 'e', source: 'net', target: 'modem', data: { connection_type: 'ethernet' } }];
+    flow.state.nodeLookup.set('modem', { id: 'modem', data: { type: 'modem', label: 'Modem' } });
+    flow.state.edges = [{ id: 'e', source: 'net', target: 'modem', data: { connection_type: 'ethernet' } }];
     render(card({ label: 'Router', type: 'router', details }));
     expect(screen.queryByText('Line:')).not.toBeInTheDocument();
   });

@@ -5,6 +5,7 @@ import { Button } from '../../../components/ui/button';
 import { isNetworkNode } from '../../../lib/hardware-config';
 import { useBuilderStore } from '../store/builder-store';
 import { findPath } from '../lib/path';
+import { BELOW_HEADER_STYLE } from '../hooks/use-header-bottom';
 
 /** The path finder: every hop between two devices and the slowest link on the way. */
 export function PathBar() {
@@ -43,7 +44,8 @@ export function PathBar() {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-4 z-20 flex justify-center px-4"
+      className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4"
+      style={BELOW_HEADER_STYLE}
       data-hide-export="true"
     >
       <div

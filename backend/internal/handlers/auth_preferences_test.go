@@ -29,9 +29,12 @@ func TestAuthHandler_UpdatePreferencesValidation(t *testing.T) {
 		return rec
 	}
 
-	if rec := put(map[string]any{"energy": map[string]any{"rate": 11, "currency": "EUR"}}); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "energy.rate must be between 0 and 10") {
-		t.Fatalf("rate 11: got %d %s", rec.Code, rec.Body.String())
+	if rec := put(map[string]any{"energy": map[string]any{"rate": 101, "currency": "EUR"}}); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "energy.rate must be between 0 and 100") {
+		t.Fatalf("rate 101: got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := put(map[string]any{"energy": map[string]any{"rate": 31, "currency": "JPY"}}); rec.Code != http.StatusOK {
+		t.Fatalf("31 JPY: got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := put(map[string]any{"interface_mode": "advanced"}); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), "interface_mode must be simple or full") {

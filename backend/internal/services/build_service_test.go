@@ -695,7 +695,8 @@ func TestBuildService_DuplicateRemapsSettingsAndPools(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 	settings := `{"backups":{"jobs":[{"id":"j","name":"N","sources":["` + nasID + `"],"target":{"kind":"node","id":"` + nasID + `"},"tool":"restic","schedule":"daily"}]},` +
-		`"ipv6":{"enabled":true,"prefix":"fd00::/48","subnets":{"` + nasID + `":1,"` + nasID + `:eth1":2}}}`
+		`"ipv6":{"enabled":true,"prefix":"fd00::/48","subnets":{"` + nasID + `":1,"` + nasID + `:eth1":2}},` +
+		`"traffic":{"rules":[{"from":"` + nasID + `","to":"internet","action":"allow","ports":[]},{"from":"internet","to":"` + nasID + `:eth1","action":"block","ports":[]}]}}`
 	if err := tx.Model(&models.Build{}).Where("id = ?", build.ID).Update("settings", json.RawMessage(settings)).Error; err != nil {
 		t.Fatalf("settings: %v", err)
 	}
@@ -707,7 +708,7 @@ func TestBuildService_DuplicateRemapsSettingsAndPools(t *testing.T) {
 	node := dup.Nodes[0]
 	fresh := node.ID.String()
 	raw := string(dup.Settings)
-	if strings.Contains(raw, nasID) || strings.Count(raw, fresh) != 4 || !strings.Contains(raw, `"`+fresh+`:eth1"`) {
+	if strings.Contains(raw, nasID) || strings.Count(raw, fresh) != 6 || strings.Count(raw, `"`+fresh+`:eth1"`) != 2 {
 		t.Fatalf("settings not remapped to %s: %s", fresh, raw)
 	}
 	for _, comp := range node.InternalComponents {

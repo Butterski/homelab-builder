@@ -69,6 +69,9 @@ export function asCopiedDevice(node: HardwareNode): HardwareNode {
   }
 
   const details: HardwareSpec = withoutAssetLink({ ...node.details });
+  // The copy has no address of its own: a static mode without one is refused on save.
+  if (details.address_mode === 'static') delete details.address_mode;
+  delete details.ipv6_address;
   if (split.size > 0) {
     details.storage_pools = storagePoolsOf(node).map(pool => ({
       ...pool,
@@ -88,5 +91,5 @@ export function asCopiedDevice(node: HardwareNode): HardwareNode {
     if (Object.keys(ifaces).length > 0) details.host_ifaces = ifaces;
     else delete details.host_ifaces;
   }
-  return { ...node, details, internal_components };
+  return { ...node, ip: '', details, internal_components };
 }

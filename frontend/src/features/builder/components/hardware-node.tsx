@@ -561,10 +561,11 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   // The line row shows only while this node is the WAN device: a boolean, so
   // the card re-renders only when that changes. Cards without speeds skip the walk.
   const hasLine = Boolean(lineDown || lineUp);
-  const isLine = useBuilderStore(s =>
-    hasLine
-      ? isWanDevice(id, s.proposalPreview?.hardwareNodes ?? s.hardwareNodes, s.proposalPreview?.edges ?? s.edges)
-      : false,
+  const isLine = useStore(
+    useCallback(
+      (state: ReactFlowState) => hasLine && isWanDevice(id, state.nodeLookup, state.edges),
+      [id, hasLine],
+    ),
   );
 
   // Double-rAF defers the call past ReactFlow's own internal render cycle.

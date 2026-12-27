@@ -149,6 +149,17 @@ function poeOf(node: HardwareNode, handle: string): string {
   return POE_LABELS[readPortConfig(node.details)[handle]?.poe ?? 'at'] ?? '';
 }
 
+/**
+ * The address on a device's uplink. A router's own address is the gateway of
+ * its LAN; its uplink faces the provider and carries the WAN address, if known.
+ */
+function uplinkAddress(node: HardwareNode): string {
+  if (node.type !== 'router') return node.ip ?? '';
+  const details = node.details ?? {};
+  const interfaces = Array.isArray(details.interfaces) ? details.interfaces : [];
+  return details.wan_ip || interfaces.find(iface => iface?.role === 'wan')?.ip || '';
+}
+
 function nodeHandles(node: HardwareNode): Array<{ handle: string; kind: InterfaceRow['kind'] }> {
   const handles: Array<{ handle: string; kind: InterfaceRow['kind'] }> = [];
   if (isNetworkNode(node.type)) {
@@ -183,7 +194,7 @@ export function interfaceRows(nodes: HardwareNode[], edges: Edge[]): InterfaceRo
       const address =
         config[handle]?.address ||
         node.details?.iface_addresses?.[handle]?.ip ||
-        (handle === 'target-0' ? (node.ip ?? '') : '');
+        (handle === 'target-0' ? uplinkAddress(node) : '');
       const data = peer?.edge.data as { speed?: string; wireless_standard?: string; connection_type?: string } | undefined;
       rows.push({
         key: `${node.id}:${handle}`,

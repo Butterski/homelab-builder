@@ -37,6 +37,22 @@ const input = (nodes: HardwareNode[], edges: Edge[], dnsServers: BlastInput['dns
 });
 const sorted = (set: Set<string>) => [...set].sort();
 
+const CANDIDATES = new Set<HardwareType>([
+  'router', 'firewall', 'switch', 'access_point', 'modem', 'ups', 'pdu', 'power_outlet',
+  'server', 'server_v2', 'nas', 'minipc', 'pc', 'sbc', 'vps',
+]);
+/** singlePointsOfFailure must rank as one blastRadius per candidate would. */
+function expectSameRanking(built: BlastInput) {
+  const naive = built.nodes
+    .filter(candidate => CANDIDATES.has(candidate.type))
+    .map(candidate => ({ nodeId: candidate.id, name: candidate.name, impact: blastRadius(built, candidate.id).impact }))
+    .filter(entry => entry.impact >= 2)
+    .sort((a, b) => b.impact - a.impact || a.name.localeCompare(b.name));
+  expect(singlePointsOfFailure(built, Infinity).map(({ nodeId, impact }) => ({ nodeId, impact }))).toEqual(
+    naive.map(({ nodeId, impact }) => ({ nodeId, impact })),
+  );
+}
+
 describe('blastRadius: network', () => {
   const nodes = [
     node('router', 'router'),
@@ -77,6 +93,98 @@ describe('blastRadius: network', () => {
     expect(sorted(result.noInternet)).toEqual(['access', 'core', 'nas', 'pc', 'router']);
     expect(result.cutOff.size).toBe(0);
   });
+
+  it('does not let a second gateway on the LAN hide the main router', () => {
+    // A lab router and a server gateway hang off the LAN switch by their uplinks.
+    const lan = [
+      node('router', 'router'),
+      node('switch', 'switch'),
+      node('pc', 'pc', undefined, [guest('app')]),
+      node('lab', 'router'),
+      node('labpc', 'pc'),
+      node('gw', 'server', { routing_enabled: true }),
+    ];
+    const lanEdges = [
+      link('router', 'switch', 'eth0'),
+      link('switch', 'pc', 'eth0'),
+      link('switch', 'lab', 'eth1'),
+      link('lab', 'labpc', 'eth0'),
+      link('switch', 'gw', 'eth2'),
+    ];
+    const result = blastRadius(input(lan, lanEdges), 'router');
+    expect(sorted(result.cutOff)).toEqual(['pc', 'switch']);
+    expect(result.guestsDown).toEqual(['app']);
+    expect(singlePointsOfFailure(input(lan, lanEdges)).map(spof => spof.nodeId)).toContain('router');
+    expectSameRanking(input(lan, lanEdges));
+  });
+
+  it('keeps a gateway whose only cable is its uplink', () => {
+    const stick = [node('router', 'router'), node('switch', 'switch'), node('pc', 'pc')];
+    const stickEdges: Edge[] = [
+      { id: 's', source: 'switch', sourceHandle: 'eth0', target: 'router', targetHandle: 'target-0', data: { connection_type: 'ethernet' } },
+      link('switch', 'pc', 'eth1'),
+    ];
+    expect(sorted(blastRadius(input(stick, stickEdges), 'router').cutOff)).toEqual(['pc', 'switch']);
+  });
+
+  it('does not walk through the Internet node to a VPS', () => {
+    const net = [
+      node('internet', 'internet'),
+      node('modem', 'modem'),
+      node('router', 'router'),
+      node('pc', 'pc'),
+      node('vps', 'vps', undefined, [guest('web'), guest('db')]),
+    ];
+    const netEdges = [link('internet', 'modem'), link('modem', 'router'), link('router', 'pc', 'eth0'), link('internet', 'vps')];
+    const result = blastRadius(input(net, netEdges), 'modem');
+    expect(result.cutOff.size).toBe(0);
+    expect(result.guestsDown).toEqual([]);
+    expect(sorted(result.noInternet)).toEqual(['pc', 'router']);
+    expectSameRanking(input(net, netEdges));
+  });
+
+  it('does not count a BMC cable as reaching the host', () => {
+    const lab = [
+      node('router', 'router'),
+      node('core', 'switch'),
+      node('mgmt', 'switch'),
+      node('server', 'server', { bmc: true }, [guest('a'), guest('b'), guest('c')]),
+    ];
+    const labEdges: Edge[] = [
+      link('router', 'core', 'eth0'),
+      link('router', 'mgmt', 'eth1'),
+      link('core', 'server', 'eth0'),
+      { id: 'bmc', source: 'mgmt', sourceHandle: 'eth0', target: 'server', targetHandle: 'bmc', data: { connection_type: 'ethernet' } },
+    ];
+    const result = blastRadius(input(lab, labEdges), 'core');
+    expect(sorted(result.cutOff)).toEqual(['server']);
+    expect(result.guestsDown).toEqual(['a', 'b', 'c']);
+    expect(result.impact).toBe(4);
+    expectSameRanking(input(lab, labEdges));
+  });
+
+  it('keeps a redundant firewall pair redundant', () => {
+    const pair = [
+      node('modem', 'modem'),
+      node('fw1', 'firewall'),
+      node('fw2', 'firewall'),
+      node('switch', 'switch'),
+      node('pc', 'pc'),
+    ];
+    const pairEdges = [
+      link('modem', 'fw1', 'eth0'),
+      link('modem', 'fw2', 'eth1'),
+      link('fw1', 'switch', 'eth0'),
+      link('fw2', 'switch', 'eth0'),
+      link('switch', 'pc', 'eth1'),
+    ];
+    expect(blastRadius(input(pair, pairEdges), 'fw1').cutOff.size).toBe(0);
+    expect(blastRadius(input(pair, pairEdges), 'fw2').cutOff.size).toBe(0);
+    const spofs = singlePointsOfFailure(input(pair, pairEdges)).map(spof => spof.nodeId);
+    expect(spofs).not.toContain('fw1');
+    expect(spofs).not.toContain('fw2');
+    expectSameRanking(input(pair, pairEdges));
+  });
 });
 
 describe('blastRadius: power', () => {
@@ -106,9 +214,27 @@ describe('blastRadius: power', () => {
       node('poe', 'switch', { poe_budget_w: 64 }),
       node('camera', 'device', { poe_powered: true }),
     ];
-    const edges = [link('router', 'poe'), link('poe', 'camera')];
+    const edges = [link('router', 'poe'), link('poe', 'camera', 'eth0')];
     const result = blastRadius(input(nodes, edges), 'poe');
     expect(sorted(result.down)).toEqual(['camera', 'poe']);
+  });
+
+  it('feeds a PoE device from the first cable on a port that supplies PoE, as the backend does', () => {
+    const nodes = [
+      node('router', 'router'),
+      // Port eth0 of the first switch supplies no PoE: the camera takes its power from the second.
+      node('off', 'switch', { poe_budget_w: 64, port_config: { eth0: { poe: 'off' } } }),
+      node('on', 'switch', { poe_budget_w: 64 }),
+      node('camera', 'device', { poe_powered: true }),
+    ];
+    const edges = [
+      link('router', 'off', 'eth0'),
+      link('router', 'on', 'eth1'),
+      link('off', 'camera', 'eth0'),
+      link('on', 'camera', 'eth3'),
+    ];
+    expect(blastRadius(input(nodes, edges), 'off').down.has('camera')).toBe(false);
+    expect(sorted(blastRadius(input(nodes, edges), 'on').down)).toEqual(['camera', 'on']);
   });
 
   it('takes down an access point fed over its wireless uplink from a PoE switch', () => {
@@ -119,7 +245,7 @@ describe('blastRadius: power', () => {
     ];
     const edges: Edge[] = [
       link('router', 'poe'),
-      { id: 'w', source: 'poe', target: 'ap', data: { connection_type: 'wireless' } },
+      { id: 'w', source: 'poe', sourceHandle: 'eth1', target: 'ap', data: { connection_type: 'wireless' } },
     ];
     expect(sorted(blastRadius(input(nodes, edges), 'poe').down)).toEqual(['ap', 'poe']);
   });
@@ -192,17 +318,17 @@ describe('singlePointsOfFailure', () => {
     for (let k = 0; k < 15; k++) edges.push(link(pick(wired), pick(wired)));
     nodes.push(node('fw', 'firewall'));
     edges.push(link(pick(wired), 'fw'));
+    // A downstream gateway on its uplink, a VPS on the Internet node, and BMC cables.
+    nodes.push(node('lab', 'router'), node('internet', 'internet'), node('vps', 'vps', undefined, [guest('vps-g0')]));
+    edges.push(link(pick(wired), 'lab'), link('lab', pick(wired), 'eth3'), link('internet', 'n0'), link('internet', 'vps'));
     for (const host of nodes.filter(candidate => candidate.type === 'server').slice(0, 8)) {
       edges.push(link(host.id, pick(wired), 'nic-1'));
     }
+    for (const host of nodes.filter(candidate => candidate.type === 'nas').slice(0, 5)) {
+      edges.push({ id: `bmc-${host.id}`, source: pick(wired), target: host.id, targetHandle: 'bmc', data: { connection_type: 'ethernet' } });
+    }
     const built = input(nodes, edges, [{ guestId: 'n5-g0', hostId: 'n5', name: 'Pi-hole' }]);
-    const naive = nodes
-      .map(candidate => ({ nodeId: candidate.id, name: candidate.name, impact: blastRadius(built, candidate.id).impact }))
-      .filter(entry => entry.impact >= 2)
-      .sort((a, b) => b.impact - a.impact || a.name.localeCompare(b.name));
-    expect(naive.length).toBeGreaterThan(10);
-    expect(singlePointsOfFailure(built, Infinity).map(({ nodeId, impact }) => ({ nodeId, impact }))).toEqual(
-      naive.map(({ nodeId, impact }) => ({ nodeId, impact })),
-    );
+    expect(singlePointsOfFailure(built, Infinity).length).toBeGreaterThan(10);
+    expectSameRanking(built);
   });
 });

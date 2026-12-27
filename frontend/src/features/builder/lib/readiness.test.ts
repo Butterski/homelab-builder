@@ -62,13 +62,59 @@ describe('computeReadinessReport', () => {
         hardwareNodes: [node('router', 'router'), poe, ap, node('ups', 'ups')],
         edges: [
           cable('router', 'switch'),
-          { id: 'w', source: 'switch', target: 'ap', data: { connection_type: 'wireless' } },
+          { id: 'w', source: 'switch', sourceHandle: 'eth1', target: 'ap', data: { connection_type: 'wireless' } },
           plug('router', 0),
           plug('switch', 1),
         ],
       }),
     );
     expect(section(report, 'power').message).toBe('3 of 3 devices have a power cable; 3 are on a UPS.');
+  });
+
+  it('counts no PoE feed from a port that supplies none', () => {
+    const poe = (port: 'off' | 'at') =>
+      ({ ...node('switch', 'switch'), details: { poe_budget_w: 64, port_config: { eth1: { poe: port } } } }) as HardwareNode;
+    const camera = { ...node('camera', 'device'), details: { poe_powered: true } } as HardwareNode;
+    const build = (port: 'off' | 'at') =>
+      input({
+        hardwareNodes: [node('router', 'router'), poe(port), camera, node('ups', 'ups')],
+        edges: [
+          cable('router', 'switch'),
+          { id: 'c', source: 'switch', sourceHandle: 'eth1', target: 'camera', data: { connection_type: 'ethernet' } },
+          plug('router', 0),
+          plug('switch', 1),
+        ],
+      });
+    expect(section(computeReadinessReport(build('off')), 'power').message).toBe(
+      '2 of 3 devices have a power cable; 2 are on a UPS.',
+    );
+    expect(section(computeReadinessReport(build('at')), 'power').message).toBe(
+      '3 of 3 devices have a power cable; 3 are on a UPS.',
+    );
+  });
+
+  it('leaves power and backups out in simple mode', () => {
+    const issues: HardwareNodeValidationIssue[] = [
+      { node_id: 'server', message: 'Server is overloaded', type: 'warning', code: 'power_overloaded' },
+      { node_id: 'server', message: 'Server holds data and no backup job covers it.', type: 'warning', code: 'backup_missing' },
+    ];
+    const full = computeReadinessReport(input({ validationIssues: issues }));
+    const simple = computeReadinessReport(input({ validationIssues: issues, simple: true }));
+    expect(simple.sections.map(s => s.id)).not.toContain('power');
+    expect(section(simple, 'resilience').score - section(full, 'resilience').score).toBe(25);
+    expect(section(simple, 'resilience').message).toBe('0 single points of failure.');
+    expect(simple.actions.map(a => a.label)).toEqual([
+      'Generate configs and export the diagram for the deployment runbook.',
+    ]);
+    expect(full.actions.map(a => a.label)).toContain('Plug the core devices into a UPS.');
+  });
+
+  it('subtracts nothing for backups it could not check', () => {
+    const failed = computeReadinessReport(input({ backups: 'failed' }));
+    const unplanned = computeReadinessReport(input());
+    expect(section(failed, 'resilience').message).toBe('0 single points of failure; backups could not be checked.');
+    expect(section(failed, 'resilience').score - section(unplanned, 'resilience').score).toBe(25);
+    expect(section(failed, 'resilience').score).toBe(100);
   });
 
   it('lowers resilience by 12 per single point of failure', () => {

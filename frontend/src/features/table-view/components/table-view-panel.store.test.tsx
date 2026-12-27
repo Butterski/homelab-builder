@@ -13,6 +13,7 @@ vi.mock('@/features/builder/api/builds', () => ({ buildApi: {} }));
 vi.mock('@/features/builder/api/proposals', () => ({ proposalApi: {} }));
 
 import { useBuilderStore, type ProposalPreviewState } from '@/features/builder/store/builder-store';
+import { estimateNodeSize } from '@/features/builder/lib/layout/from-flow';
 import { useTableViewPanel } from '../store/table-view-panel';
 import { TableViewPanel } from './table-view-panel';
 
@@ -59,9 +60,10 @@ describe('TableViewPanel on the builder store', () => {
     const state = useBuilderStore.getState();
     expect(state.hardwareNodes.map(node => node.name)).toEqual(['Router', 'NAS', 'Cam']);
     const nas = state.hardwareNodes[1];
-    expect(nas).toMatchObject({ type: 'nas', ip: '192.168.1.20', mac_address: 'aa:bb:cc:dd:ee:ff', x: 100, y: 250 });
+    const top = 50 + estimateNodeSize(state.hardwareNodes[0]).height + 120;
+    expect(nas).toMatchObject({ type: 'nas', ip: '192.168.1.20', mac_address: 'aa:bb:cc:dd:ee:ff', x: 100, y: top });
     expect(nas.details?.address_mode).toBe('static');
-    expect(state.hardwareNodes[2]).toMatchObject({ x: 360, y: 250 });
+    expect(state.hardwareNodes[2]).toMatchObject({ x: 360, y: top });
     expect(state.historyPast.length).toBe(before + 1);
 
     useBuilderStore.getState().undo();
@@ -77,5 +79,116 @@ describe('TableViewPanel on the builder store', () => {
       { id: 'x', type: 'pc', name: 'PC', x: 0, y: 0, details: {} },
     ]);
     expect(useBuilderStore.getState().hardwareNodes).toHaveLength(1);
+  });
+
+  const importCsv = (csv: string) =>
+    fireEvent.change(screen.getByLabelText('CSV file of devices'), {
+      target: { files: [new File([csv], 'devices.csv', { type: 'text/csv' })] },
+    });
+  const names = () => useBuilderStore.getState().hardwareNodes.map(node => node.name);
+
+  it('refuses a RAM figure that is not whole and says why', () => {
+    act(() =>
+      useBuilderStore.getState().addHardware({
+        id: 'nas',
+        type: 'nas',
+        name: 'NAS',
+        x: 0,
+        y: 0,
+        details: {},
+        vms: [{ id: 'vm1', name: 'Web', type: 'vm', ram_mb: 1024, status: 'running' }],
+      }),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Guests (1)' }));
+    const input = screen.getByRole('textbox', { name: 'RAM (MB) of Web' });
+    fireEvent.change(input, { target: { value: '1536.5' } });
+    fireEvent.blur(input);
+    expect(screen.getByRole('alert')).toHaveTextContent('RAM is a whole number of megabytes.');
+    expect(useBuilderStore.getState().hardwareNodes[1].vms?.[0].ram_mb).toBe(1024);
+  });
+
+  it('cancels a cell edit on Escape and keeps the table open', () => {
+    const input = screen.getByRole('textbox', { name: 'Name of Router' });
+    fireEvent.change(input, { target: { value: 'Edge' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(useTableViewPanel.getState().open).toBe(true);
+    expect(screen.getByRole('textbox', { name: 'Name of Router' })).toHaveValue('Router');
+  });
+
+  it("sets a router's address through its LAN gateway", () => {
+    const input = screen.getByRole('textbox', { name: 'IP of Router' });
+    fireEvent.change(input, { target: { value: '10.0.0.1' } });
+    fireEvent.blur(input);
+    const router = useBuilderStore.getState().hardwareNodes[0];
+    expect(router.ip).toBe('10.0.0.1');
+    expect((router.details as { subnet_mask?: string }).subnet_mask).toBe('255.255.255.0');
+  });
+
+  it('says why a MAC is refused', () => {
+    const input = screen.getByRole('textbox', { name: 'MAC of Router' });
+    fireEvent.change(input, { target: { value: 'zz' } });
+    fireEvent.blur(input);
+    expect(screen.getByRole('alert')).toHaveTextContent('Type a MAC address such as aa:bb:cc:dd:ee:ff');
+    expect(useBuilderStore.getState().hardwareNodes[0].mac_address).toBeFalsy();
+  });
+
+  it('gives no address cell to a device without an address', () => {
+    act(() => useBuilderStore.getState().addHardware({ id: 'ups', type: 'ups', name: 'UPS', x: 0, y: 0, details: {} }));
+    expect(screen.queryByRole('textbox', { name: 'IP of UPS' })).toBeNull();
+  });
+
+  it('offers a speed only on Ethernet cables', () => {
+    act(() => {
+      useBuilderStore.getState().addHardware({ id: 'ap', type: 'access_point', name: 'AP', x: 0, y: 0, details: {} });
+      useBuilderStore.getState().addHardware({ id: 'pc', type: 'pc', name: 'PC', x: 0, y: 0, details: {} });
+      useBuilderStore.setState({
+        edges: [
+          { id: 'e1', source: routerId, target: 'ap', data: { connection_type: 'ethernet', speed: '1 GbE' } },
+          { id: 'e2', source: 'ap', target: 'pc', data: { connection_type: 'wireless' } },
+        ],
+      });
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Cables (2)' }));
+    expect(screen.getByRole('combobox', { name: 'Speed of Router to AP' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Speed of AP to PC' })).toBeNull();
+  });
+
+  it('imports the type labels of an exported CSV, refuses control characters and addresses on devices without one', async () => {
+    importCsv('Name,Type,IP\nAP,Access point,\nBox,SERVER,\nTable,lan_table,\n"Two\nlines",pc,\nUPS,UPS,192.168.1.9\n');
+    expect(await screen.findByText('Row 5: the name holds a line break, a tab or another control character')).toBeInTheDocument();
+    expect(screen.getByText('Row 6: a UPS takes no address')).toBeInTheDocument();
+    expect(useBuilderStore.getState().hardwareNodes.slice(1).map(node => node.type)).toEqual([
+      'access_point',
+      'server_v2',
+      'lan_table',
+    ]);
+  });
+
+  it('leaves an address inside a DHCP pool to the plan and says so', async () => {
+    act(() =>
+      useBuilderStore.getState().updateHardware(routerId, {
+        details: { dhcp_pool: { start: '192.168.1.50', end: '192.168.1.135', size: 86, clients: 0 } },
+      }),
+    );
+    importCsv('name,type,ip\nNAS,nas,192.168.1.120\nPC,pc,192.168.1.200\n');
+    expect(
+      await screen.findByText('Row 2: 192.168.1.120 is inside the DHCP pool of Router, so the plan gives NAS an address.'),
+    ).toBeInTheDocument();
+    const [, nas, pc] = useBuilderStore.getState().hardwareNodes;
+    expect(nas.ip || '').toBe('');
+    expect(nas.details?.address_mode).toBeUndefined();
+    expect(pc).toMatchObject({ ip: '192.168.1.200', details: { address_mode: 'static' } });
+  });
+
+  it('places imported devices below the contents of a rack', async () => {
+    const child = { id: 'srv', type: 'server_v2' as const, name: 'Server', x: 10, y: 1000, details: {}, parent_id: 'rack' };
+    act(() => {
+      useBuilderStore.getState().addHardware({ id: 'rack', type: 'rack', name: 'Rack', x: 0, y: 50, details: { rack_size: 12 } });
+      useBuilderStore.getState().addHardware(child);
+    });
+    importCsv('name,type\nPC,pc\n');
+    await waitFor(() => expect(names()).toContain('PC'));
+    const pc = useBuilderStore.getState().hardwareNodes.find(node => node.name === 'PC');
+    expect(pc!.y).toBeGreaterThanOrEqual(1050 + estimateNodeSize(child).height);
   });
 });

@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dialog';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { useAddressPlan } from '@/features/address-plan/api/address-plan';
-import { useTableViewPanel } from '../store/table-view-panel';
+import { CELL_EDITOR_ATTRIBUTE, useTableViewPanel } from '../store/table-view-panel';
 import { TableViewBody } from './table-view-body';
 
 function TableViewContent() {
@@ -70,7 +70,15 @@ export function TableViewPanel() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex h-[90vh] max-w-[96vw] flex-col gap-0 p-0">
+      <DialogContent
+        className="flex h-[90vh] max-w-[96vw] flex-col gap-0 p-0"
+        onEscapeKeyDown={event => {
+          // Escape in a cell editor puts the cell's value back; the table stays open.
+          if (event.target instanceof Element && event.target.closest(`[${CELL_EDITOR_ATTRIBUTE}]`)) {
+            event.preventDefault();
+          }
+        }}
+      >
         {open && <TableViewContent />}
       </DialogContent>
     </Dialog>

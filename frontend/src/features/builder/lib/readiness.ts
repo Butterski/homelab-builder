@@ -6,7 +6,8 @@ import type { BackupReport } from '../../backups/api/backups';
 import { getVmResourceUsage, hostStorageGb } from './resource-usage';
 import { networkHasLoop } from './network-loop';
 import { isGatewayNode } from './gateways';
-import { POWER_IN_PREFIX, carriesPoE, powerHandleIndex, powerInputCount } from './power-ports';
+import { isPowerEdge, poeFeeds } from './poe-feeds';
+import { POWER_IN_PREFIX, powerHandleIndex, powerInputCount } from './power-ports';
 import type { Spof } from './resilience/blast-radius';
 
 export type ReadinessSectionId = 'topology' | 'addressing' | 'capacity' | 'power' | 'resilience' | 'deployment';
@@ -54,7 +55,13 @@ export type ReadinessInput = {
   edges: Edge[];
   validationIssues: HardwareNodeValidationIssue[];
   spofs: Spof[];
-  backups: BackupReport | null;
+  /** The backup report; null when none was loaded, 'failed' when the request failed. */
+  backups: BackupReport | 'failed' | null;
+  /**
+   * Simple mode: the account sees no power cables and no backup plan, so the
+   * report neither scores nor asks for them.
+   */
+  simple?: boolean;
 };
 
 const MAX_ACTIONS = 8;
@@ -116,47 +123,22 @@ function summarizeResourceUsage(used: number, capacity: number) {
 
 const connectionType = (edge: Edge) => (edge.data as { connection_type?: string } | undefined)?.connection_type;
 
-const isPowerCable = (edge: Edge) =>
-  connectionType(edge) === 'power' ||
-  powerHandleIndex(edge.targetHandle, POWER_IN_PREFIX) >= 0 ||
-  powerHandleIndex(edge.sourceHandle, POWER_IN_PREFIX) >= 0;
-
-function poeBudget(node: HardwareNode): number {
-  const raw = (node.details as Record<string, unknown> | undefined)?.poe_budget_w;
-  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : 0;
-  return Number.isFinite(value) ? value : 0;
-}
-
 /**
  * Who powers each device: the sources its plugged inputs end on, and the PSE of a
- * PoE device (the far end of its first cable that may carry PoE, when that end has a PoE budget).
+ * PoE device (PoEFeeds of backend/internal/wiring/poe.go).
  */
 function powerFeeds(nodes: HardwareNode[], edges: Edge[]) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const plugged = new Map<string, string[]>();
-  const firstWired = new Map<string, string>();
   for (const edge of edges) {
-    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
-    if (isPowerCable(edge)) {
-      const targetIsInput = powerHandleIndex(edge.targetHandle, POWER_IN_PREFIX) >= 0;
-      const [consumer, feeder] = targetIsInput ? [edge.target, edge.source] : [edge.source, edge.target];
-      const list = plugged.get(consumer) ?? [];
-      list.push(feeder);
-      plugged.set(consumer, list);
-      continue;
-    }
-    if (!carriesPoE(connectionType(edge) ?? '', byId.get(edge.source)!.type, byId.get(edge.target)!.type)) continue;
-    if (!firstWired.has(edge.source)) firstWired.set(edge.source, edge.target);
-    if (!firstWired.has(edge.target)) firstWired.set(edge.target, edge.source);
+    if (!byId.has(edge.source) || !byId.has(edge.target) || !isPowerEdge(edge)) continue;
+    const targetIsInput = powerHandleIndex(edge.targetHandle, POWER_IN_PREFIX) >= 0;
+    const [consumer, feeder] = targetIsInput ? [edge.target, edge.source] : [edge.source, edge.target];
+    const list = plugged.get(consumer) ?? [];
+    list.push(feeder);
+    plugged.set(consumer, list);
   }
-  const pse = new Map<string, string>();
-  for (const node of nodes) {
-    if (node.details?.poe_powered !== true) continue;
-    const peer = firstWired.get(node.id);
-    const peerNode = peer ? byId.get(peer) : undefined;
-    if (peerNode && poeBudget(peerNode) > 0) pse.set(node.id, peerNode.id);
-  }
-  return { byId, plugged, pse };
+  return { byId, plugged, pse: poeFeeds(nodes, edges) };
 }
 
 function powerSummary(nodes: HardwareNode[], edges: Edge[]) {
@@ -194,6 +176,7 @@ export function computeReadinessReport({
   validationIssues,
   spofs,
   backups,
+  simple = false,
 }: ReadinessInput): ReadinessReport {
   const totalNodes = hardwareNodes.length;
   const networkNodes = hardwareNodes.filter(node => isNetworkNode(node.type));
@@ -203,7 +186,7 @@ export function computeReadinessReport({
   const gatewaySet = new Set(gatewayIds);
   const networkNodeIds = new Set(networkNodes.map(node => node.id));
   // Power cables carry no network; a VPN is not a cable that can close a loop.
-  const cables = edges.filter(edge => !isPowerCable(edge));
+  const cables = edges.filter(edge => !isPowerEdge(edge));
   const loopEdges = cables.filter(edge => connectionType(edge) !== 'vpn');
   const reachable = reachableFromGateways(gatewayIds, networkNodeIds, cables);
   const orphanNodes = networkNodes.filter(
@@ -298,12 +281,15 @@ export function computeReadinessReport({
             Math.max(0, 20 - 5 * powerIssues.length),
         );
 
-  const backupsOn = !!backups?.enabled;
-  const holders = backups?.holders ?? [];
+  // Backups count only when the account can plan them and the report loaded.
+  const backupState = simple ? 'hidden' : backups === 'failed' ? 'failed' : backups?.enabled ? 'on' : 'off';
+  const holders = backups && backups !== 'failed' ? backups.holders : [];
   const safeHolders = holders.filter(holder => holder.copies >= 2 && holder.offsite).length;
   let resilienceRaw = Math.max(20, 100 - 12 * spofs.length);
-  if (!backupsOn) resilienceRaw -= 25;
-  else resilienceRaw -= Math.round(30 * (1 - (holders.length > 0 ? safeHolders / holders.length : 1)));
+  if (backupState === 'off') resilienceRaw -= 25;
+  else if (backupState === 'on') {
+    resilienceRaw -= Math.round(30 * (1 - (holders.length > 0 ? safeHolders / holders.length : 1)));
+  }
   const resilienceScore = clampScore(resilienceRaw);
 
   const deploymentScore = clampScore(
@@ -352,22 +338,31 @@ export function computeReadinessReport({
               ? 'Compute is present, but no workloads are placed.'
               : 'Workloads fit the declared hardware envelope.',
     },
-    {
-      id: 'power',
-      label: 'Power',
-      score: powerScore,
-      message:
-        power.needs === 0
-          ? 'No device that needs power is planned.'
-          : `${power.fed} of ${power.needs} devices have a power cable; ${power.protected} are on a UPS.`,
-    },
+    ...(simple
+      ? []
+      : [
+          {
+            id: 'power' as const,
+            label: 'Power',
+            score: powerScore,
+            message:
+              power.needs === 0
+                ? 'No device that needs power is planned.'
+                : `${power.fed} of ${power.needs} devices have a power cable; ${power.protected} are on a UPS.`,
+          },
+        ]),
     {
       id: 'resilience',
       label: 'Resilience',
       score: resilienceScore,
-      message: backupsOn
-        ? `${spofText}; ${safeHolders} of ${holders.length} holders of data have an off-site copy.`
-        : `${spofText}; backups are not planned.`,
+      message:
+        backupState === 'on'
+          ? `${spofText}; ${safeHolders} of ${holders.length} holders of data have an off-site copy.`
+          : backupState === 'off'
+            ? `${spofText}; backups are not planned.`
+            : backupState === 'failed'
+              ? `${spofText}; backups could not be checked.`
+              : `${spofText}.`,
     },
     {
       id: 'deployment',
@@ -410,12 +405,14 @@ export function computeReadinessReport({
     }),
   );
   const warnings = validationIssues.filter(issue => issue.type !== 'error');
-  warnings.filter(issue => issue.code?.startsWith('backup_')).slice(0, 2).forEach(issue => actions.push(withNode(issue, 'warning')));
-  warnings.filter(isPowerIssue).slice(0, 2).forEach(issue => actions.push(withNode(issue, 'warning')));
+  if (!simple) {
+    warnings.filter(issue => issue.code?.startsWith('backup_')).slice(0, 2).forEach(issue => actions.push(withNode(issue, 'warning')));
+    warnings.filter(isPowerIssue).slice(0, 2).forEach(issue => actions.push(withNode(issue, 'warning')));
+  }
   if (maxResourceUsage > 90) {
     actions.push({ label: 'Reduce workload load or increase host resources.', tone: 'critical' });
   }
-  if (power.protected === 0 && power.needs > 0) {
+  if (!simple && power.protected === 0 && power.needs > 0) {
     actions.push({ label: 'Plug the core devices into a UPS.', tone: 'info' });
   }
   if (actions.length === 0) {

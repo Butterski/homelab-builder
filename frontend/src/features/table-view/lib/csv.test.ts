@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, toCsv } from './csv';
+import { parseCsv, toCsv, unguardedCell } from './csv';
 
 type Row = { a: string; b: string };
 const columns = [
@@ -24,5 +24,12 @@ describe('csv', () => {
 
   it('keeps a quoted newline in one field', () => {
     expect(parseCsv('x\r\n"a\r\nb"\r\n')).toEqual([['x'], ['a\r\nb']]);
+  });
+
+  it('writes text cells that a spreadsheet would run as formulas with a leading quote', () => {
+    const text = toCsv(columns, [{ a: '=HYPERLINK("x")', b: '+1' }, { a: '-x', b: '@y' }]);
+    expect(text).toBe('a,b\r\n"\'=HYPERLINK(""x"")",\'+1\r\n\'-x,\'@y\r\n');
+    expect(parseCsv(text)[1].map(unguardedCell)).toEqual(['=HYPERLINK("x")', '+1']);
+    expect(unguardedCell("'plain")).toBe("'plain");
   });
 });

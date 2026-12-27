@@ -125,6 +125,11 @@ func TestGuessType(t *testing.T) {
 		{"", "monitoring", "device", "other"},
 		{"Ring LLC", "", "device", "doorbell"},
 		{"", "ring-doorbell", "device", "doorbell"},
+		{"", "raspberrypi", "sbc", ""},
+		{"", "shellyplus1pm-x", "device", "smart_plug"},
+		{"", "synologynas", "nas", ""},
+		{"", "EPSONA1B2C3", "device", "printer"},
+		{"", "ringo", "device", "other"},
 	}
 	for _, c := range cases {
 		nodeType, category := GuessType(c.vendor, c.host)

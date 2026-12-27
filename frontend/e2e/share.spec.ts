@@ -20,4 +20,9 @@ test('a shared link carries a preview image for sites that unfurl it', async ({ 
   const image = await request.get(imagePath);
   expect(image.status()).toBe(200);
   expect(image.headers()['content-type']).toBe('image/png');
+
+  // Some sites that unfurl links ask with HEAD first.
+  const head = await request.head(imagePath);
+  expect(head.status()).toBe(200);
+  expect(head.headers()['content-type']).toBe('image/png');
 });

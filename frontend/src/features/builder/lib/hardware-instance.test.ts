@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withFreshChildIds } from './hardware-instance';
+import { asCopiedDevice, withFreshChildIds } from './hardware-instance';
 import { initialVirtualNetwork } from './virtual-network';
 import type { HardwareNode } from '../../../types';
 
@@ -39,5 +39,28 @@ describe('withFreshChildIds', () => {
     expect(remapped.edges.some(edge => edge.target === vmId)).toBe(true);
     expect(remapped.edges.some(edge => edge.target === 'vm-svc-1')).toBe(false);
     expect(remapped.positions[vmId]).toEqual({ x: 10, y: 20 });
+  });
+});
+
+describe('asCopiedDevice', () => {
+  it('drops a static address with the address, so the copy can be saved', () => {
+    const copy = asCopiedDevice({
+      id: 'n1',
+      type: 'nas',
+      name: 'NAS',
+      x: 0,
+      y: 0,
+      ip: '192.168.1.20',
+      details: { address_mode: 'static', ipv6_address: 'fd00::20', model: 'DS920+' },
+    });
+    expect(copy.ip).toBe('');
+    expect(copy.details?.address_mode).toBeUndefined();
+    expect(copy.details?.ipv6_address).toBeUndefined();
+    expect(copy.details?.model).toBe('DS920+');
+  });
+
+  it('keeps a DHCP mode, which needs no address of its own', () => {
+    const copy = asCopiedDevice({ id: 'n1', type: 'pc', name: 'PC', x: 0, y: 0, details: { address_mode: 'dhcp' } });
+    expect(copy.details?.address_mode).toBe('dhcp');
   });
 });

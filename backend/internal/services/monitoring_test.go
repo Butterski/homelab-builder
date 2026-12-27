@@ -72,6 +72,15 @@ func TestMonitoringFiles_ExtraFileInStackFolder(t *testing.T) {
 	if len(extra) != 1 || extra[0].Path != "prometheus.yml" || extra[0].Content != monitoringFile(t, bundle, "monitoring/prometheus.yml") {
 		t.Fatalf("extra = %+v", extra)
 	}
+
+	bundle = configBundle(monitoringBuild(testGuest("Prometheus", "container", nil), testGuest("Prometheus", "container", nil)), nil)
+	dep := bundle.Deployment[0]
+	if len(dep.Extra) != 2 || dep.Extra[0].Path != "prometheus.yml" || dep.Extra[1].Path != "prometheus-2/prometheus.yml" {
+		t.Fatalf("second Prometheus extra = %+v", dep.Extra)
+	}
+	if !strings.Contains(dep.Compose, "./prometheus-2/prometheus.yml:/etc/prometheus/prometheus.yml:ro") {
+		t.Fatalf("compose does not mount the second file there:\n%s", dep.Compose)
+	}
 }
 
 func TestPublishedPortFor(t *testing.T) {

@@ -4,11 +4,12 @@ import type { TrafficReport } from '../../../traffic/api/traffic';
 import { isPowerSource } from '../../../../lib/hardware-config';
 import { isGatewayNode } from '../gateways';
 import { isSecondaryHandle } from '../host-interfaces';
-import { POWER_IN_PREFIX, carriesPoE, powerHandleIndex, powerInputCount } from '../power-ports';
+import { isPowerEdge, poeFeeds } from '../poe-feeds';
+import { POWER_IN_PREFIX, powerHandleIndex, powerInputCount } from '../power-ports';
 
 // What stops when one device fails: power first, then the network walk from
-// the gateways and from the Internet node. Pure; mirrors the PoE feed rule of
-// backend/internal/wiring/poe.go (PoEFeeds) without the port class.
+// the gateways and from the Internet node. Pure; the PoE feed is the rule of
+// backend/internal/wiring/poe.go (PoEFeeds).
 
 export type DnsServer = { guestId: string; hostId: string; name: string };
 export type BlastInput = { nodes: HardwareNode[]; edges: Edge[]; dnsServers: DnsServer[] };
@@ -36,16 +37,6 @@ const SPOF_TYPES: Record<string, true> = Object.fromEntries(
 );
 
 const connectionType = (edge: Edge) => (edge.data?.connection_type as string | undefined) ?? 'ethernet';
-const isPowerEdge = (edge: Edge) =>
-  connectionType(edge) === 'power' ||
-  powerHandleIndex(edge.targetHandle, POWER_IN_PREFIX) >= 0 ||
-  powerHandleIndex(edge.sourceHandle, POWER_IN_PREFIX) >= 0;
-
-function poeBudget(node: HardwareNode): number {
-  const raw = (node.details as Record<string, unknown> | undefined)?.poe_budget_w;
-  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : 0;
-  return Number.isFinite(value) ? value : 0;
-}
 
 /**
  * The build as index arrays, computed once per input: power feeds, network links
@@ -83,7 +74,8 @@ function buildGraph(input: BlastInput): Graph {
   const next = empty<number>();
   const forwards = empty<boolean>();
   const leaves = empty<boolean>();
-  const firstWired = new Int32Array(count).fill(-1);
+  /** Per node and link, whether the node's own end of the link is its uplink (target-0). */
+  const uplink = empty<boolean>();
 
   for (const edge of input.edges) {
     const s = index.get(edge.source);
@@ -97,26 +89,28 @@ function buildGraph(input: BlastInput): Graph {
       continue;
     }
     const type = connectionType(edge);
-    if (carriesPoE(type, nodes[s].type, nodes[t].type)) {
-      if (firstWired[s] < 0) firstWired[s] = t;
-      if (firstWired[t] < 0) firstWired[t] = s;
-    }
     if (type !== 'ethernet' && type !== 'wireless') continue;
+    // A management port carries no traffic of the host or the network behind it.
+    if (edge.sourceHandle === 'bmc' || edge.targetHandle === 'bmc') continue;
     // A host does not forward from a secondary interface: the walk may enter it there, not leave.
-    const sForwards = !isSecondaryHandle(edge.sourceHandle);
-    const tForwards = !isSecondaryHandle(edge.targetHandle);
+    // The Internet node does not join the networks cabled to it: entered, it forwards nothing.
+    const sForwards = !isSecondaryHandle(edge.sourceHandle) && nodes[s].type !== 'internet';
+    const tForwards = !isSecondaryHandle(edge.targetHandle) && nodes[t].type !== 'internet';
     next[s].push(t);
     forwards[s].push(tForwards);
-    leaves[s].push(sForwards);
+    leaves[s].push(!isSecondaryHandle(edge.sourceHandle));
+    uplink[s].push(edge.sourceHandle === 'target-0');
     next[t].push(s);
     forwards[t].push(sForwards);
-    leaves[t].push(tForwards);
+    leaves[t].push(!isSecondaryHandle(edge.targetHandle));
+    uplink[t].push(!edge.targetHandle || edge.targetHandle === 'target-0');
   }
 
+  const pse = poeFeeds(nodes, input.edges);
   nodes.forEach((node, i) => {
     if (node.details?.poe_powered !== true) return;
-    const pse = firstWired[i];
-    feeders[i] = pse >= 0 && poeBudget(nodes[pse]) > 0 ? [pse] : [];
+    const feeder = pse.get(node.id);
+    feeders[i] = feeder === undefined ? [] : [index.get(feeder)!];
   });
 
   const feeds = empty<number>();
@@ -150,6 +144,29 @@ function buildGraph(input: BlastInput): Graph {
     baseGateway: new Uint8Array(count),
     baseInternet: null,
   };
+  // A gateway's uplink leads away from the networks it serves when another
+  // gateway lies that way: a lab router or a server gateway on the LAN switch
+  // must not keep the LAN reached when the main router fails. Decided on the
+  // links as drawn, then applied, so the order of the gateways does not matter.
+  const isGateway = new Uint8Array(count);
+  for (const g of gateways) isGateway[g] = 1;
+  const blocked: Array<[number, number]> = [];
+  for (const g of gateways) {
+    const without = new Uint8Array(count);
+    without[g] = 1;
+    for (let k = 0; k < next[g].length; k++) {
+      if (!uplink[g][k] || !leaves[g][k]) continue;
+      const to = next[g][k];
+      let other = isGateway[to] === 1 && to !== g;
+      if (!other && forwards[g][k]) {
+        const seen = reach(graph, [to], without);
+        other = gateways.some(o => o !== g && seen[o] === 1);
+      }
+      if (other) blocked.push([g, k]);
+    }
+  }
+  for (const [g, k] of blocked) leaves[g][k] = false;
+
   const none = new Uint8Array(count);
   graph.baseGateway = reach(graph, gateways, none);
   graph.baseInternet = internet >= 0 ? reach(graph, [internet], none) : null;

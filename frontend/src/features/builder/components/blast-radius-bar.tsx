@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { useBuilderStore } from '../store/builder-store';
 import { blastSentence, type BlastResult } from '../lib/resilience/blast-radius';
+import { BELOW_HEADER_STYLE } from '../hooks/use-header-bottom';
 
 /** The failure bar of "What if this fails?". */
 export function BlastRadiusBar({ result }: { result: BlastResult | null }) {
@@ -20,7 +21,11 @@ export function BlastRadiusBar({ result }: { result: BlastResult | null }) {
   const nameOf = (id: string) => names.get(id) ?? id;
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-4 z-20 flex justify-center px-4" data-hide-export="true">
+    <div
+      className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4"
+      style={BELOW_HEADER_STYLE}
+      data-hide-export="true"
+    >
       <div
         role="region"
         aria-label="Failure"

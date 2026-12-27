@@ -203,7 +203,9 @@ export function withoutPools<T extends PoolHost>(node: T, poolIds: ReadonlySet<s
 
 /**
  * The host after its components changed: pools lose disks that are gone, and a pool
- * left under its layout's minimum is removed with the guests' links to it.
+ * left under its layout's minimum, a RAID 10 left with an odd count or a single-disk
+ * pool not left with one disk is removed with the guests' links to it. The same rule
+ * as the backend's dropDiskFromPools.
  */
 export function withPoolsOfComponents<T extends PoolHost>(node: T): T {
   const pools = storagePoolsOf(node);
@@ -214,11 +216,19 @@ export function withPoolsOfComponents<T extends PoolHost>(node: T): T {
   const dropped = new Set<string>();
   const kept = pools.map(pool => {
     const remaining = pool.disks.filter(id => disks.has(id));
-    if (remaining.length === pool.disks.length) return pool;
-    const next = { ...pool, disks: remaining };
-    if (diskSizes(node, next).length < minPoolDisks(pool.layout)) dropped.add(pool.id);
+    const touched = remaining.length !== pool.disks.length;
+    const next = touched ? { ...pool, disks: remaining } : pool;
+    const count = diskSizes(node, next).length;
+    if (
+      (touched && count < minPoolDisks(pool.layout)) ||
+      (pool.layout === 'single' && count !== 1) ||
+      (pool.layout === 'raid10' && count % 2 !== 0)
+    ) {
+      dropped.add(pool.id);
+    }
     return next;
   });
+  if (dropped.size === 0 && kept.every((pool, index) => pool === pools[index])) return node;
   const details = { ...node.details, storage_pools: kept };
   return withoutPools({ ...node, details }, dropped);
 }

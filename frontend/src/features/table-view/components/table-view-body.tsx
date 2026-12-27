@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,8 +26,11 @@ import {
   setDeviceIp,
   setDeviceMac,
   setDeviceModel,
+  takesAddress,
+  type Refusal,
 } from '../lib/table-writes';
-import { useWindowedRows } from '../hooks/use-windowed-rows';
+import { useWindowedRows, WINDOWED_ROW_ATTRIBUTE } from '../hooks/use-windowed-rows';
+import { CELL_EDITOR_ATTRIBUTE } from '../store/table-view-panel';
 
 type Tab = 'devices' | 'interfaces' | 'cables' | 'guests';
 type Value = string | number | null;
@@ -37,8 +40,10 @@ type Column<Row> = {
   value: (row: Row) => Value;
   figure?: boolean;
   mono?: boolean;
-  /** A text cell that commits on blur or Enter; false when refused. */
-  edit?: (row: Row, text: string) => boolean;
+  /** A text cell that commits on blur or Enter; the reason when refused. */
+  edit?: (row: Row, text: string) => Refusal;
+  /** Rows whose cell may be edited; every row when absent. */
+  editable?: (row: Row) => boolean;
   /** A select of these options instead of text. */
   options?: readonly string[];
 };
@@ -53,7 +58,13 @@ const DEVICE_COLUMNS: Column<DeviceRow>[] = [
   { header: 'Site', value: r => r.site },
   { header: 'Network', value: r => r.network },
   { header: 'Mode', value: r => r.mode },
-  { header: 'IP', value: r => r.ip, mono: true, edit: (r, t) => setDeviceIp(r.id, t) },
+  {
+    header: 'IP',
+    value: r => r.ip,
+    mono: true,
+    edit: (r, t) => setDeviceIp(r.id, t),
+    editable: r => takesAddress(r.type),
+  },
   { header: 'IPv6', value: r => r.ipv6, mono: true },
   { header: 'MAC', value: r => r.mac, mono: true, edit: (r, t) => setDeviceMac(r.id, t) },
   { header: 'Rack', value: r => r.rack },
@@ -83,7 +94,8 @@ const CABLE_COLUMNS: Column<CableRow>[] = [
     header: 'Speed',
     value: r => r.speed,
     options: SPEEDS,
-    edit: (r, t) => (r.type === 'ethernet' ? setCableSpeed(r.edgeId, t) : false),
+    edit: (r, t) => setCableSpeed(r.edgeId, t),
+    editable: r => r.type === 'ethernet',
   },
   { header: 'VLAN', value: r => r.vlan, mono: true },
 ];
@@ -96,34 +108,37 @@ const GUEST_COLUMNS: Column<GuestRow>[] = [
     header: 'CPU',
     value: r => r.cpu,
     figure: true,
-    edit: (r, t) => valid(t) && editGuest(r.hostId, r.id, { cpu: numberOrNull(t) }),
+    edit: (r, t) => invalidFigure(t) ?? editGuest(r.hostId, r.id, { cpu: numberOrNull(t) }),
   },
   {
     header: 'RAM (MB)',
     value: r => r.ramMb,
     figure: true,
-    edit: (r, t) => valid(t) && editGuest(r.hostId, r.id, { ramMb: numberOrNull(t) }),
+    edit: (r, t) => invalidFigure(t) ?? editGuest(r.hostId, r.id, { ramMb: numberOrNull(t) }),
   },
   {
     header: 'Disk (GB)',
     value: r => r.diskGb,
     figure: true,
-    edit: (r, t) => valid(t) && editGuest(r.hostId, r.id, { diskGb: numberOrNull(t) }),
+    edit: (r, t) => invalidFigure(t) ?? editGuest(r.hostId, r.id, { diskGb: numberOrNull(t) }),
   },
   { header: 'Mode', value: r => r.mode },
   { header: 'IP', value: r => r.ip, mono: true },
   { header: 'IPv6', value: r => r.ipv6, mono: true },
 ];
 
-/** A resource figure: empty or a number from 0. */
-function valid(text: string): boolean {
+/** Why a resource figure is refused: it is empty or a number from 0. */
+function invalidFigure(text: string): Refusal {
   const value = numberOrNull(text);
-  return value === null || (Number.isFinite(value) && value >= 0);
+  return value === null || (Number.isFinite(value) && value >= 0) ? null : 'Type a number from 0, or leave it empty.';
 }
 
 const asText = (value: Value) => (value === null ? '' : String(value));
 
-/** A cell edited in place: commits on blur or Enter, Escape puts the value back. */
+/**
+ * A cell edited in place: commits on blur or Enter, Escape puts the value back.
+ * A refused value is put back too, with the reason under the cell.
+ */
 function EditCell({
   label,
   value,
@@ -137,47 +152,60 @@ function EditCell({
   mono?: boolean;
   options?: readonly string[];
   locked: boolean;
-  onCommit: (text: string) => boolean;
+  onCommit: (text: string) => Refusal;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  if (options) {
-    return (
-      <select
-        aria-label={label}
-        className="h-8 rounded-md border bg-background px-2 text-sm"
-        value={value}
-        disabled={locked}
-        onChange={event => onCommit(event.target.value)}
-      >
-        {!options.includes(value) && <option value={value}>{value || '—'}</option>}
-        {options.map(option => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    );
-  }
-  const commit = () => {
-    if (draft !== null && draft !== value) onCommit(draft);
-    setDraft(null);
-  };
-  return (
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const described = error ? { 'aria-describedby': errorId, 'aria-invalid': true } : {};
+  const field = options ? (
+    <select
+      aria-label={label}
+      {...described}
+      {...{ [CELL_EDITOR_ATTRIBUTE]: '' }}
+      className="h-8 rounded-md border bg-background px-2 text-sm"
+      value={value}
+      disabled={locked}
+      onChange={event => setError(onCommit(event.target.value))}
+    >
+      {!options.includes(value) && <option value={value}>{value || '—'}</option>}
+      {options.map(option => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </select>
+  ) : (
     <Input
       aria-label={label}
+      {...described}
+      {...{ [CELL_EDITOR_ATTRIBUTE]: '' }}
       value={draft ?? value}
       disabled={locked}
       className={mono ? 'h-8 font-mono' : 'h-8'}
       onChange={event => setDraft(event.target.value)}
-      onBlur={commit}
+      onBlur={() => {
+        if (draft !== null && draft !== value) setError(onCommit(draft));
+        setDraft(null);
+      }}
       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') {
-          event.stopPropagation();
           setDraft(null);
+          setError(null);
         }
       }}
     />
+  );
+  return (
+    <>
+      {field}
+      {error && (
+        <p id={errorId} role="alert" className="mt-1 max-w-56 whitespace-normal text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -208,7 +236,7 @@ function DataTable<Row extends object>({
   const { ref, onScroll, start, end, padTop, padBottom } = useWindowedRows(sorted.length);
 
   return (
-    <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto">
+    <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto" style={{ overflowAnchor: 'none' }}>
       <table className="app-table app-table-sticky">
         <thead>
           <tr>
@@ -241,10 +269,10 @@ function DataTable<Row extends object>({
             </tr>
           )}
           {sorted.slice(start, end).map(row => (
-            <tr key={rowKey(row)}>
+            <tr key={rowKey(row)} {...{ [WINDOWED_ROW_ATTRIBUTE]: '' }}>
               {columns.map(column => {
                 const value = column.value(row);
-                const edit = column.edit;
+                const edit = column.editable?.(row) === false ? undefined : column.edit;
                 return (
                   <td
                     key={column.header}
@@ -300,6 +328,7 @@ export function TableViewBody({ locked }: { locked: boolean }) {
   const [tab, setTab] = useState<Tab>('devices');
   const [query, setQuery] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importNotes, setImportNotes] = useState<string[]>([]);
   const [imported, setImported] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -343,6 +372,7 @@ export function TableViewBody({ locked }: { locked: boolean }) {
     void file.text().then(text => {
       const result = devicesFromCsv(text, useBuilderStore.getState().hardwareNodes);
       setImportErrors(result.errors);
+      setImportNotes(result.notes);
       if (result.nodes.length > 0 && addDevices(result.nodes)) {
         setImported(`Added ${result.nodes.length} devices to the canvas.`);
       } else {
@@ -398,6 +428,13 @@ export function TableViewBody({ locked }: { locked: boolean }) {
       {tab === 'devices' && (imported || importErrors.length > 0) && (
         <div className="space-y-1 text-sm">
           {imported && <p className="text-muted-foreground">{imported}</p>}
+          {imported && importNotes.length > 0 && (
+            <ul className="space-y-0.5 text-muted-foreground">
+              {importNotes.map(note => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
           {importErrors.length > 0 && (
             <ul role="alert" className="space-y-0.5 text-destructive">
               {importErrors.map(error => (

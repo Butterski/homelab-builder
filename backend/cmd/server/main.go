@@ -378,10 +378,13 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 
 			// Public shared build viewer / editor (no auth required)
 			api.GET("/shared/:token", buildHandler.GetShared)
+			// Some sites that unfurl links ask with HEAD before they GET the image.
 			api.GET("/shared/:token/preview.png", sharePreviewHandler.SharedPNG)
+			api.HEAD("/shared/:token/preview.png", sharePreviewHandler.SharedPNG)
 			api.GET("/gallery", galleryHandler.List)
 			api.GET("/gallery/:id", galleryHandler.Get)
 			api.GET("/gallery/:id/preview.png", sharePreviewHandler.GalleryPNG)
+			api.HEAD("/gallery/:id/preview.png", sharePreviewHandler.GalleryPNG)
 			api.GET("/share-meta", sharePreviewHandler.Meta)
 			api.PUT("/shared/:token", buildHandler.UpdateShared)
 

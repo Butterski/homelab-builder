@@ -15,3 +15,12 @@ it('saves a changed electricity rate to the account on blur', () => {
   fireEvent.blur(rate);
   expect(updatePreferences).toHaveBeenCalledWith({ energy: { rate: 0.3, currency: 'USD' } });
 });
+
+it('saves a yen rate above 10', () => {
+  updatePreferences.mockClear();
+  render(<PowerUsagePanel />);
+  const rate = screen.getAllByLabelText('Rate per kWh').at(-1)!;
+  fireEvent.change(rate, { target: { value: '31' } });
+  fireEvent.blur(rate);
+  expect(updatePreferences).toHaveBeenCalledWith({ energy: { rate: 31, currency: 'USD' } });
+});

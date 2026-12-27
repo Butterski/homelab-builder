@@ -109,8 +109,11 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
   hints = [],
 }: ReadinessReportDialogProps) {
   // Nothing is fetched or computed while the dialog is closed.
+  // A simple account plans no backups, so they are neither fetched nor scored.
+  const simple = useBuilderStore(state => state.simpleMode);
   const trafficReport = useTrafficReport(open).data;
-  const backupReport = useBackupReport(open).data;
+  const backupQuery = useBackupReport(open && !simple);
+  const backupReport = backupQuery.isError ? 'failed' : (backupQuery.data ?? null);
 
   const computed = useMemo(() => {
     if (!open) return null;
@@ -124,10 +127,11 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
       edges,
       validationIssues,
       spofs,
-      backups: backupReport ?? null,
+      backups: backupReport,
+      simple,
     });
     return { report, spofs };
-  }, [open, hardwareNodes, edges, validationIssues, trafficReport, backupReport]);
+  }, [open, hardwareNodes, edges, validationIssues, trafficReport, backupReport, simple]);
 
   const show = (nodeId: string) => {
     const store = useBuilderStore.getState();

@@ -48,4 +48,12 @@ describe('table rows', () => {
     expect(rows.filter(row => row.nodeId === 'ups' && row.kind === 'power-out')).toHaveLength(2);
     expect(cableRows([ups, host], [cable('p1', 'ups', 'pwr-out-1', 'nas', 'pwr-in-0', 'power')])[0].type).toBe('power');
   });
+
+  it("shows a router's WAN address on its uplink, not its LAN address", () => {
+    const router: HardwareNode = { ...node('r', 'router', { wan_ip: '203.0.113.7' }), ip: '192.168.1.1' };
+    const uplink = interfaceRows([router], []).find(row => row.nodeId === 'r' && row.kind === 'uplink');
+    expect(uplink?.address).toBe('203.0.113.7');
+    const unknown = interfaceRows([{ ...router, details: {} }], []).find(row => row.kind === 'uplink');
+    expect(unknown?.address).toBe('');
+  });
 });

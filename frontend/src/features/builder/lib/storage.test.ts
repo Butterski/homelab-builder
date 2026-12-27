@@ -9,6 +9,7 @@ import {
   poolUsableGb,
   poolUsedGb,
   poolWastedGb,
+  withPoolsOfComponents,
 } from './storage';
 
 const disk = (id: string, storage: unknown, quantity?: number): HardwareComponent => ({
@@ -124,5 +125,22 @@ describe('poolProblem', () => {
     expect(
       poolProblem(host([...components, disk('d', 4000), disk('e', 4000)]), pool({ layout: 'raid10', disks: ['a', 'b', 'c', 'd', 'e'] })),
     ).toBe('NAS: pool fast needs an even number of disks');
+  });
+});
+
+describe('withPoolsOfComponents', () => {
+  it('removes a RAID 10 left with an odd number of disks, as the backend does', () => {
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => disk(id, 4000));
+    const node = host(six.slice(0, 5), [{ id: 'p1', name: 'fast', layout: 'raid10', disks: six.map(d => d.id) }]);
+    node.vms = [{ id: 'vm1', name: 'VM', type: 'vm', details: { pool: 'p1' }, status: 'running' }];
+    const next = withPoolsOfComponents(node);
+    expect(next.details?.storage_pools).toBeUndefined();
+    expect(next.vms?.[0].details?.pool).toBeUndefined();
+  });
+
+  it('keeps a RAID 10 left with an even number of disks', () => {
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => disk(id, 4000));
+    const node = host(six.slice(0, 4), [{ id: 'p1', name: 'fast', layout: 'raid10', disks: six.map(d => d.id) }]);
+    expect(withPoolsOfComponents(node).details?.storage_pools?.[0].disks).toEqual(['a', 'b', 'c', 'd']);
   });
 });

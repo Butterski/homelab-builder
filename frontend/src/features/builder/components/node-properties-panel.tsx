@@ -578,18 +578,6 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                 <Zap className="size-4" />
               </Button>
             )}
-            {isNetworkNode(selectedNode.type) && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => useBuilderStore.getState().startBlastRadius(selectedNode.id)}
-                className="size-6 rounded-full hover:bg-primary/10 hover:text-primary"
-                title="What if this fails?"
-                aria-label="What if this fails?"
-              >
-                <Zap className="size-4" />
-              </Button>
-            )}
             <Button
               variant="ghost"
               size="icon"
@@ -728,12 +716,12 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           {!simpleMode && (
             <>
-              <PowerFields node={selectedNode} />
+              <PowerFields key={`power:${selectedNode.id}`} node={selectedNode} />
 
               <PortSettingsEditor node={selectedNode} />
 
               {MULTI_NIC_TYPES.has(selectedNode.type) && (
-                <HostInterfacesSection node={selectedNode} />
+                <HostInterfacesSection key={`interfaces:${selectedNode.id}`} node={selectedNode} />
               )}
             </>
           )}

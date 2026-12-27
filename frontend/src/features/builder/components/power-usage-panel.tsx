@@ -20,6 +20,9 @@ interface PieChartStats {
   devicePowers: DevicePower[];
 }
 
+// The highest electricity rate per kWh accepted; it fits every offered currency (JPY is about 31).
+const MAX_ENERGY_RATE = 100;
+
 const PIE_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#6366f1', '#84cc16', '#f97316'];
 
 /** Typical [idle, peak] draw in watts per device type. */
@@ -150,7 +153,7 @@ export function PowerUsagePanel() {
   const commitRate = () => {
     if (rateDraft === null) return;
     const rate = Number(rateDraft);
-    if (rateDraft.trim() === '' || !Number.isFinite(rate) || rate < 0 || rate > 10) {
+    if (rateDraft.trim() === '' || !Number.isFinite(rate) || rate < 0 || rate > MAX_ENERGY_RATE) {
       setRateDraft(null);
       return;
     }
@@ -224,7 +227,7 @@ export function PowerUsagePanel() {
               }}
               step={0.01}
               min={0}
-              max={10}
+              max={MAX_ENERGY_RATE}
               className="h-7 text-xs flex-1"
             />
             <select

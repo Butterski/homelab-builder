@@ -283,10 +283,24 @@ func TestExportShoppingList_OwnedHardwareAndTotals(t *testing.T) {
 	if strings.Contains(shopping, "\nMini PC,") || strings.Contains(shopping, "Wall socket") {
 		t.Errorf("owned hardware or a wall socket is on the shopping list:\n%s", shopping)
 	}
-	if !strings.HasSuffix(shopping, "TOTAL,,,,200,EUR,\n") {
+	if !strings.HasSuffix(shopping, "TOTAL,,,,200.00,EUR,\n") {
 		t.Errorf("the shopping list does not end with its total:\n%s", shopping)
 	}
 	if !strings.Contains(owned, "Mini PC,minipc,,Lenovo M75q,1,topology") || strings.Contains(owned, "Router") {
 		t.Errorf("owned hardware file is wrong:\n%s", owned)
+	}
+
+	formulas := models.Build{Nodes: []models.Node{
+		{Name: "=HYPERLINK(1)", Type: "router", Details: json.RawMessage(`{"model":"+cmd","price_est":0.1,"currency":"EUR"}`)},
+		{Name: "@SUM(1)", Type: "server", Details: json.RawMessage(`{"inventory_item_id":"i","inventory_label":"-2+3"}`)},
+		{Name: "Switch", Type: "switch", Details: json.RawMessage(`{"price_est":0.2,"currency":"EUR"}`)},
+	}}
+	shopping = string(exportShoppingList(formulas))
+	owned = string(exportOwnedHardware(formulas))
+	if !strings.Contains(shopping, "'=HYPERLINK(1),router,'+cmd,") || !strings.HasSuffix(shopping, "TOTAL,,,,0.30,EUR,\n") {
+		t.Errorf("shopping list cells not neutralised or total not two decimals:\n%s", shopping)
+	}
+	if !strings.Contains(owned, "'@SUM(1),server,,'-2+3,1,topology") {
+		t.Errorf("owned hardware cells not neutralised:\n%s", owned)
 	}
 }

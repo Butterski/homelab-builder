@@ -1,12 +1,25 @@
 /** A column of a CSV file: its header and how a row gives its value. */
 export type CsvColumn<Row> = { header: string; value: (row: Row) => string | number | null };
 
+// A spreadsheet reads a text cell starting with one of these as a formula.
+const FORMULA_START = /^[=+\-@]/;
+
 function field(value: string | number | null): string {
-  const text = value === null ? '' : String(value);
+  let text = value === null ? '' : String(value);
+  if (typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** Writes rows as RFC 4180 CSV: fields holding a comma, a quote or a line break are quoted. */
+/** A cell as it was before toCsv guarded it against formulas. */
+export function unguardedCell(text: string): string {
+  return text.startsWith("'") && FORMULA_START.test(text.slice(1)) ? text.slice(1) : text;
+}
+
+/**
+ * Writes rows as RFC 4180 CSV: fields holding a comma, a quote or a line break are
+ * quoted. A text cell starting with =, +, - or @ gets a leading ' so a spreadsheet
+ * shows it as text instead of running it.
+ */
 export function toCsv<Row>(columns: readonly CsvColumn<Row>[], rows: readonly Row[]): string {
   const lines = [columns.map(column => field(column.header)).join(',')];
   for (const row of rows) lines.push(columns.map(column => field(column.value(row))).join(','));

@@ -101,13 +101,22 @@ func stackExtraFiles(dep HostDeployment, monitoring []GeneratedFile) []Generated
 	for _, guest := range dep.Guests {
 		for _, path := range guest.Service.ExtraFiles {
 			source, known := stackExtraSources[path]
-			if !known || seen[path] {
+			if !known {
+				continue
+			}
+			// A later instance of the service mounts its binds under "./<key>/"
+			// (guestVolumes), so its copy goes there too.
+			target := path
+			if guest.SharesService {
+				target = guest.Key + "/" + path
+			}
+			if seen[target] {
 				continue
 			}
 			for _, file := range monitoring {
 				if file.Path == source {
-					seen[path] = true
-					extra = append(extra, GeneratedFile{Path: path, Title: file.Title, Content: file.Content})
+					seen[target] = true
+					extra = append(extra, GeneratedFile{Path: target, Title: file.Title, Content: file.Content})
 				}
 			}
 		}

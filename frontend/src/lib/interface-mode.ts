@@ -1,4 +1,6 @@
+import { toast } from 'sonner';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { errorMessage } from '@/lib/utils';
 
 export type InterfaceMode = 'simple' | 'full';
 
@@ -8,8 +10,14 @@ export function useFullInterface(): boolean {
   return !user || user.preferences?.interface_mode !== 'simple';
 }
 
-/** Switches the account between the simple and the full interface. */
-export function useSetInterfaceMode(): (mode: InterfaceMode) => Promise<unknown> {
+/** Switches the account between the simple and the full interface; a failure shows a toast with the reason. */
+export function useSetInterfaceMode(): (mode: InterfaceMode) => Promise<void> {
   const { updatePreferences } = useAuth();
-  return mode => updatePreferences({ interface_mode: mode });
+  return async mode => {
+    try {
+      await updatePreferences({ interface_mode: mode });
+    } catch (error) {
+      toast.error(errorMessage(error, 'The interface could not be switched.'));
+    }
+  };
 }

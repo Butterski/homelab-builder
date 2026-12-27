@@ -38,14 +38,19 @@ var vendorPatterns = func() map[string]*regexp.Regexp {
 	return out
 }()
 
-// wordPattern matches a name as whole words: not inside a longer run of
-// letters, so "ring" matches "Ring LLC" and "ring-doorbell" but not
-// "Murata Manufacturing" or "monitoring". Digits may follow ("pi4").
+// wordPattern matches a name at a word start: not after a letter, so
+// "raspberrypi", "synologynas" and "EPSONA1B2C3" match. A short name
+// (4 letters or fewer, such as "ring") must also end the word, so it does not
+// match inside "Murata Manufacturing" or "monitoring". Digits may follow ("pi4").
 func wordPattern(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(^|[^a-z])` + regexp.QuoteMeta(name) + `($|[^a-z])`)
+	pattern := `(^|[^a-z])` + regexp.QuoteMeta(name)
+	if len(name) <= 4 {
+		pattern += `($|[^a-z])`
+	}
+	return regexp.MustCompile(pattern)
 }
 
-// GuessType picks a node type (and a device category) from the MAC vendor, then the hostname; case-insensitive whole words.
+// GuessType picks a node type (and a device category) from the MAC vendor, then the hostname; case-insensitive, at a word start.
 func GuessType(vendor, hostname string) (nodeType, category string) {
 	host := strings.ToLower(hostname)
 	for _, text := range []string{strings.ToLower(vendor), host} {

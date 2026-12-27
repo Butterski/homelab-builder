@@ -8,6 +8,9 @@ import (
 )
 
 // ErrInvalidPreferences marks a preference value HLBuilder reads that is out of shape.
+// maxEnergyRate caps energy.rate per kWh; it fits every offered currency (JPY is about 31).
+const maxEnergyRate = 100
+
 var ErrInvalidPreferences = errors.New("invalid preferences")
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -22,8 +25,8 @@ func normalizeUserPreferences(prefs map[string]any) error {
 			return fmt.Errorf("%w: energy must be an object", ErrInvalidPreferences)
 		}
 		rate, ok := energy["rate"].(float64)
-		if !ok || math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > 10 {
-			return fmt.Errorf("%w: energy.rate must be between 0 and 10", ErrInvalidPreferences)
+		if !ok || math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > maxEnergyRate {
+			return fmt.Errorf("%w: energy.rate must be between 0 and %d", ErrInvalidPreferences, maxEnergyRate)
 		}
 		currency, ok := energy["currency"].(string)
 		if !ok || !currencyCode.MatchString(currency) {

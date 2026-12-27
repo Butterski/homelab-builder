@@ -156,4 +156,35 @@ describe('NodePropertiesPanel on the builder store', () => {
     expect(screen.queryByText('Advanced Network Settings')).toBeNull();
     expect(screen.getByLabelText('Number of Ports')).toHaveAttribute('max', '16');
   });
+
+  it('offers one failure view, which starts the blast radius of the device', () => {
+    act(() => useBuilderStore.getState().selectNode('router'));
+
+    const buttons = screen.getAllByRole('button', { name: 'What if this fails?' });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(useBuilderStore.getState().blastRadius).toEqual({ nodeId: 'router' });
+  });
+
+  it('does not carry a pending static interface or a PoE note to the next selected device', () => {
+    const server = (id: string): HardwareNode => ({ id, type: 'server', name: id, x: 0, y: 0, details: { nic_count: 2 } });
+    act(() =>
+      useBuilderStore.setState({
+        hardwareNodes: [server('a'), server('b'), { id: 'ups', type: 'ups', name: 'UPS', x: 0, y: 0 }],
+        edges: [
+          { id: 'p', source: 'ups', sourceHandle: 'pwr-out-0', target: 'a', targetHandle: 'pwr-in-0', data: { connection_type: 'power' } },
+        ],
+        buildStatus: 'ready',
+      }),
+    );
+    act(() => useBuilderStore.getState().selectNode('a'));
+    fireEvent.change(screen.getByLabelText('Address mode of NIC 2'), { target: { value: 'static' } });
+    fireEvent.click(screen.getByLabelText('Powered over Ethernet'));
+    expect(screen.getByLabelText('Static address of NIC 2')).toBeInTheDocument();
+    expect(screen.getByText('A power supply has a cable; remove it first')).toBeInTheDocument();
+
+    act(() => useBuilderStore.getState().selectNode('b'));
+    expect(screen.queryByLabelText('Static address of NIC 2')).toBeNull();
+    expect(screen.queryByText('A power supply has a cable; remove it first')).toBeNull();
+  });
 });
