@@ -1,6 +1,6 @@
 import { readFileSync } from "fs"
 import path from "path"
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -21,6 +21,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // e2e/ holds the Playwright specs, which run against a live stack (make test-e2e).
+    exclude: [...configDefaults.exclude, 'e2e/**'],
     // Component tests that click and type through a dialog take a second or two
     // each. With every file running at once on a CI machine that became more
     // than the default five, without anything being wrong.

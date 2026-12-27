@@ -1,0 +1,25 @@
+# The stack of the browser tests, layered on docker-compose.yml:
+#
+#   make test-e2e
+#
+# It runs as the compose project hlb-e2e with its own container names, so it
+# never meets a running copy of HLBuilder; the Playwright container joins its
+# network (hlb-e2e_default) and opens the app at http://frontend.
+services:
+  postgres:
+    container_name: hlb-e2e-postgres
+
+  hlbipam:
+    container_name: hlb-e2e-hlbipam
+
+  backend:
+    container_name: hlb-e2e-backend
+    environment:
+      # No login: every request is the local admin.
+      GOOGLE_CLIENT_ID: ""
+      GIN_MODE: debug
+      JWT_SECRET: e2e-secret
+      PUBLIC_APP_URL: http://frontend
+
+  frontend:
+    container_name: hlb-e2e-frontend

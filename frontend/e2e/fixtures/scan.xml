@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -sn -oX scan.xml 192.168.1.0/24" start="1798387200" startstr="Sun Dec 27 12:00:00 2026" version="7.95" xmloutputversion="1.05">
+<verbose level="0"/>
+<debugging level="0"/>
+<host><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.168.1.20" addrtype="ipv4"/>
+<address addr="D8:3A:DD:12:34:56" addrtype="mac" vendor="Raspberry Pi Trading"/>
+<hostnames>
+<hostname name="raspberrypi" type="PTR"/>
+</hostnames>
+<times srtt="512" rttvar="5000" to="100000"/>
+</host>
+<host><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.168.1.21" addrtype="ipv4"/>
+<address addr="00:11:32:AB:CD:EF" addrtype="mac" vendor="Synology Incorporated"/>
+<hostnames>
+<hostname name="nas" type="PTR"/>
+</hostnames>
+<times srtt="640" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1798387203" timestr="Sun Dec 27 12:00:03 2026" summary="Nmap done at Sun Dec 27 12:00:03 2026; 256 IP addresses (2 hosts up) scanned in 3.10 seconds" elapsed="3.10" exit="success"/><hosts up="2" down="254" total="256"/>
+</runstats>
+</nmaprun>
