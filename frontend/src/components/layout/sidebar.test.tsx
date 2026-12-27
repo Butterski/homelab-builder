@@ -82,6 +82,7 @@ describe('Sidebar', () => {
       'Inventory',
       'Hardware Catalog',
       'Service Library',
+      'Gallery',
       'Homelab Guide',
     ]);
     expect(within(nav).getByRole('region', { name: 'Current project' })).toBeInTheDocument();

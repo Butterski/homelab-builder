@@ -89,5 +89,6 @@ func Models() []any {
 		&models.Integration{},
 		&models.SystemSetting{},
 		&models.UserNotice{},
+		&models.GalleryEntry{},
 	}
 }

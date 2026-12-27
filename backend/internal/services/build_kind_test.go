@@ -186,6 +186,9 @@ func TestBuildService_SharedReadHidesThePublicHost(t *testing.T) {
 	if plan.Uplink.PublicHost != "" {
 		t.Fatalf("the shared view must not show where the owner lives on the internet, got %q", plan.Uplink.PublicHost)
 	}
+	if public.UserID != uuid.Nil {
+		t.Fatalf("the shared view must not name the owner, got user_id %s", public.UserID)
+	}
 	if plan.Uplink.CGNAT != "no" || public.Kind != "game_server" {
 		t.Fatalf("the rest of the plan should still be shared: %+v", plan)
 	}

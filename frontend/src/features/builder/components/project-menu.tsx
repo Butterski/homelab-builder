@@ -8,6 +8,7 @@ import {
   Map as MapIcon,
   PencilLine,
   Save,
+  Send,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../../components/ui/button';
@@ -30,6 +31,7 @@ import { Input } from '../../../components/ui/input';
 import { plural } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { useHistoryPanel } from '../../versions/store/history-panel';
+import { PublishDialog } from '../../gallery/components/publish-dialog';
 import { useUpdateBuilds } from '../api/use-builds';
 import { saveErrorMessage } from '../lib/save-state';
 import { useBuilderStore } from '../store/builder-store';
@@ -59,6 +61,7 @@ export const ProjectMenu = memo(function ProjectMenu({
   onStartTour,
 }: ProjectMenuProps) {
   const projectName = useBuilderStore(state => state.projectName);
+  const buildId = useBuilderStore(state => state.currentBuildId);
   const saveState = useBuilderStore(state => state.saveState);
   const saveError = useBuilderStore(state => state.saveError);
   const serverReachable = useBuilderStore(state => state.serverReachable);
@@ -66,6 +69,7 @@ export const ProjectMenu = memo(function ProjectMenu({
   const openHistory = useHistoryPanel(state => state.setOpen);
   const updateBuilds = useUpdateBuilds();
   const [renaming, setRenaming] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const issues = useMemo(() => {
     const errors = validationIssues.filter(issue => issue.type === 'error').length;
@@ -124,6 +128,9 @@ export const ProjectMenu = memo(function ProjectMenu({
               <Gamepad2 className="mr-2 size-4" /> Game plan
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem onClick={() => setPublishing(true)} disabled={!buildId}>
+            <Send className="mr-2 size-4" /> Publish to gallery…
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={onSave}>
             <Save className="mr-2 size-4" /> Save now
@@ -158,6 +165,10 @@ export const ProjectMenu = memo(function ProjectMenu({
           </button>
         )}
       </div>
+
+      {publishing && buildId && (
+        <PublishDialog buildId={buildId} projectName={projectName} onClose={() => setPublishing(false)} />
+      )}
 
       {renaming && (
         <RenameDialog

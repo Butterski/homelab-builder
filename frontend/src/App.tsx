@@ -22,6 +22,8 @@ import { isPublicSite } from './lib/site';
 
 const VisualBuilderPage = lazy(() => import('./features/builder/components/visual-builder'));
 const SharedBuildPage = lazy(() => import('./features/builder/pages/shared-build-page'));
+const GalleryPage = lazy(() => import('./features/gallery/pages/gallery-page'));
+const GalleryEntryPage = lazy(() => import('./features/gallery/pages/gallery-entry-page'));
 const ProjectsPage = lazy(() => import('./features/builder/pages/projects-page'));
 const AdminPage = lazy(() => import('./features/admin/pages/admin-page'));
 const HardwareCatalogPage = lazy(() => import('./features/catalog/pages/hardware-catalog-page'));
@@ -125,6 +127,7 @@ function AppContent() {
   const isSharedRoute = location.pathname.startsWith('/shared/');
   const isBuilderRoute = location.pathname.startsWith('/builder/');
   const isArticleVisualRoute = location.pathname.startsWith('/docs/visuals/');
+  const isGalleryEntryRoute = /^\/gallery\/[^/]+/.test(location.pathname);
 
   const showNavigation = !isLandingPage && !isSharedRoute && !isArticleVisualRoute;
 
@@ -139,7 +142,7 @@ function AppContent() {
         </>
       )}
       <main
-        className={`flex-1 min-h-0 relative ${isBuilderRoute || isSharedRoute || isArticleVisualRoute ? 'overflow-hidden' : 'overflow-auto'}`}
+        className={`flex-1 min-h-0 relative ${isBuilderRoute || isSharedRoute || isArticleVisualRoute || isGalleryEntryRoute ? 'overflow-hidden' : 'overflow-auto'}`}
       >
         <Suspense fallback={<LoadingScreen message="Loading HLBuilder..." />}>
           <Routes>
@@ -175,6 +178,8 @@ function AppContent() {
             <Route path="/docs/visuals/:slug" element={<ArticleVisualPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
+            <Route path="/gallery" element={<GalleryPage />} />
+            <Route path="/gallery/:id" element={<GalleryEntryPage />} />
             {/* Public shared build viewer */}
             <Route path="/shared/:token" element={<SharedBuildPage />} />
           </Routes>

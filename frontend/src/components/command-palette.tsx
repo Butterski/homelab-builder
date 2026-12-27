@@ -131,6 +131,14 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         run: go('/services'),
       },
       {
+        id: 'gallery',
+        label: 'Open gallery',
+        hint: 'Builds other people shared',
+        icon: LayoutGrid,
+        keywords: ['gallery', 'community', 'examples', 'shared', 'builds', 'inspiration'],
+        run: go('/gallery'),
+      },
+      {
         id: 'config',
         label: 'Open config generator',
         hint: 'Generate network config',

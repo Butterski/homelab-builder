@@ -1,9 +1,6 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
-  ReactFlow,
-  Controls,
-  MiniMap,
   type Node,
   type Edge,
   type Connection,
@@ -11,24 +8,17 @@ import {
   useEdgesState,
   addEdge,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import { toast } from 'sonner';
 import { Save, Pencil, Eye } from 'lucide-react';
 import { buildApi, type Build, type BuildNodeInput } from '../api/builds';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { Button } from '../../../components/ui/button';
 import { SeoMeta } from '../../../components/seo/seo-meta';
-import { HardwareNode } from '../components/hardware-node';
-import { RackNode } from '../components/rack-node';
-import { CanvasGrid } from '../components/canvas-grid';
-import { useCanvasMoving } from '../hooks/use-canvas-moving';
-import { CustomEdge } from '../components/custom-edge';
-import { mapBuildToFlow } from '../lib/build-mapper';
 import { isPowerHandle, normalizePowerConnection } from '../lib/power-ports';
 import type { HardwareNode as HardwareNodeType } from '../../../types';
+import { SharedCanvas } from '../components/read-only-canvas';
+import { flowOfBuild } from '../lib/shared-flow';
 
-const nodeTypes = { hardware: HardwareNode, rack: RackNode };
-const edgeTypes = { custom: CustomEdge };
 
 export default function SharedBuildPage() {
   const { token } = useParams<{ token: string }>();
@@ -36,8 +26,6 @@ export default function SharedBuildPage() {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [error, setError] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const canvasMoving = useCanvasMoving(canvasRef);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -46,11 +34,10 @@ export default function SharedBuildPage() {
     (async () => {
       try {
         const b = await buildApi.getShared(token);
-        const { nodes: rfNodes, edges: rfEdges } = mapBuildToFlow(b);
+        const { nodes: rfNodes, edges: rfEdges } = flowOfBuild(b);
         // Batch all state updates (React 18 auto-batches in async contexts)
         setBuild(b);
-        // Racks sit behind the devices mounted in them.
-        setNodes(rfNodes.map(node => (node.type === 'rack' ? { ...node, zIndex: -1 } : node)));
+        setNodes(rfNodes);
         setEdges(rfEdges);
       } catch {
         setError('This layout is not available or sharing has been disabled.');
@@ -185,29 +172,14 @@ export default function SharedBuildPage() {
         </div>
       </header>
 
-      <div className="flex-1 min-h-0" ref={canvasRef}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={editable ? onConnect : undefined}
-          nodesDraggable={editable}
-          nodesConnectable={editable}
-          elementsSelectable={editable}
-          deleteKeyCode={editable ? 'Delete' : null}
-          fitView
-          onMoveStart={canvasMoving.onMoveStart}
-          onMoveEnd={canvasMoving.onMoveEnd}
-          proOptions={{ hideAttribution: false }}
-        >
-          <CanvasGrid color="#91919a" opacity={1} />
-          <Controls showInteractive={false} />
-          <MiniMap />
-        </ReactFlow>
-      </div>
+      <SharedCanvas
+        nodes={nodes}
+        edges={edges}
+        editable={editable}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+      />
 
       <footer className="px-4 py-2 border-t text-xs text-muted-foreground text-center shrink-0">
         {editable ? 'Collaborative edit' : 'Read-only view'} &mdash; shared via{' '}

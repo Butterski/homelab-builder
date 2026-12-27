@@ -397,6 +397,13 @@ function ShareModal({
                   )}
                 </Button>
               </div>
+              <img
+                src={`/api/shared/${build.share_token}/preview.png`}
+                alt="Link preview"
+                width={1200}
+                height={630}
+                className="mt-2 h-auto w-full rounded-md border"
+              />
             </div>
           )}
         </div>

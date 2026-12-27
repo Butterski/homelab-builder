@@ -37,10 +37,24 @@ const index = shell
   .replace('</head>', head)
   .replace(MOUNT, `<div id="prerender">${page.html}</div>\n  ${MOUNT}`);
 
+// Shared builds and the gallery are served from this copy of the shell: nginx
+// includes the title and the link preview tags the backend writes for the path
+// (server-side include), in place of the site's own.
+const metaShell = shell
+  .replace(/<title>[\s\S]*?<\/title>\s*/, '')
+  .replace(/<meta\s+(?:name|property)="(?:description|robots|og:[^"]+|twitter:[^"]+)"[\s\S]*?\/>\s*/g, '');
+if (!metaShell.includes('</head>')) {
+  throw new Error('prerender: the app shell has no </head> to put the link preview tags before');
+}
+
 await writeFile(path.join(dist, 'app.html'), shell);
+await writeFile(
+  path.join(dist, 'meta-shell.html'),
+  metaShell.replace('</head>', '<!--# include virtual="/api/share-meta" -->\n</head>'),
+);
 await writeFile(path.join(dist, 'index.html'), index);
 await rm(ssr, { recursive: true, force: true });
 
 console.log(
-  `prerender: landing page written to index.html (${Math.round(page.html.length / 1024)} kB of HTML), app shell kept as app.html`,
+  `prerender: landing page written to index.html (${Math.round(page.html.length / 1024)} kB of HTML), app shell kept as app.html and meta-shell.html`,
 );

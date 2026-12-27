@@ -138,6 +138,32 @@ type HardwareBlueprint struct {
 
 func (HardwareBlueprint) TableName() string { return "hardware_blueprints" }
 
+// GalleryEntry is a build its owner submitted to the public gallery. The
+// snapshot is a sanitised copy of the build at submission; an admin approves
+// it before anyone else sees it.
+type GalleryEntry struct {
+	ID             uuid.UUID       `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
+	BuildID        *uuid.UUID      `gorm:"type:uuid;uniqueIndex" json:"build_id,omitempty"`
+	UserID         uuid.UUID       `gorm:"type:uuid;not null;index" json:"-"`
+	Title          string          `gorm:"not null" json:"title"`
+	Description    string          `gorm:"type:text;not null;default:''" json:"description"`
+	Kind           string          `gorm:"not null;default:'homelab'" json:"kind"`
+	Snapshot       json.RawMessage `gorm:"type:jsonb;not null" json:"-"` // a sanitised SyncGraphInput
+	Devices        int             `gorm:"not null;default:0" json:"devices"`
+	Connections    int             `gorm:"not null;default:0" json:"connections"`
+	Guests         int             `gorm:"not null;default:0" json:"guests"`
+	Status         string          `gorm:"not null;default:'pending';index" json:"status"` // pending | approved | rejected
+	ModerationNote string          `gorm:"type:text;not null;default:''" json:"moderation_note"`
+	ReviewedBy     *uuid.UUID      `gorm:"type:uuid" json:"-"`
+	ReviewedAt     *time.Time      `json:"reviewed_at,omitempty"`
+	Forks          int             `gorm:"not null;default:0" json:"forks"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	Build          *Build          `gorm:"foreignKey:BuildID;constraint:OnDelete:SET NULL" json:"-"`
+}
+
+func (GalleryEntry) TableName() string { return "gallery_entries" }
+
 type HardwareBlueprintFit struct {
 	Score       int                          `json:"score"`
 	Grade       string                       `json:"grade"`

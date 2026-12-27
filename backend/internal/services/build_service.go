@@ -847,8 +847,10 @@ func (s *BuildService) GetByShareToken(token string) (*models.Build, error) {
 
 // asSharedView is a build as someone holding its share link gets it, on a read
 // and in the answer to a save. The address friends connect to is the home
-// address of the owner, so it is left out. Only the copy in memory changes.
+// address of the owner, so it is left out, and so is the owner's id. Only the
+// copy in memory changes.
 func asSharedView(build *models.Build) (*models.Build, error) {
+	build.UserID = uuid.Nil
 	plan, err := gaming.ParsePlan(build.GamingPlan)
 	if err != nil {
 		return nil, err

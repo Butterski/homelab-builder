@@ -6,6 +6,7 @@ import { Skeleton } from "../../../components/ui/skeleton"
 import { ServicesTable } from "../components/services-table"
 import { AdminHardwareManager } from "../components/hardware-manager"
 import { BlueprintModerationManager } from "../components/blueprint-moderation-manager"
+import { GalleryModerationManager } from "../../gallery/components/gallery-moderation-manager"
 import { CatalogComponentsManager } from "../components/catalog-components-manager"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card"
 import { Button } from "../../../components/ui/button"
@@ -76,7 +77,7 @@ const getAvatarColor = (id: string) => {
   return colors[index]
 }
 
-const ADMIN_TABS = ["insights", "users", "services", "hardware", "blueprints", "mass-planner"] as const
+const ADMIN_TABS = ["insights", "users", "services", "hardware", "blueprints", "gallery", "mass-planner"] as const
 type AdminTab = (typeof ADMIN_TABS)[number]
 
 const TAB_LABELS: Record<AdminTab, string> = {
@@ -85,6 +86,7 @@ const TAB_LABELS: Record<AdminTab, string> = {
   services: "Service Catalog",
   hardware: "Community Hardware",
   blueprints: "Blueprint Review",
+  gallery: "Gallery Review",
   "mass-planner": "Component Planner",
 }
 
@@ -430,6 +432,7 @@ function AdminPage() {
       )}
       {tab === "hardware" && <AdminHardwareManager />}
       {tab === "blueprints" && <BlueprintModerationManager />}
+      {tab === "gallery" && <GalleryModerationManager />}
       {tab === "mass-planner" && <CatalogComponentsManager />}
     </Page>
   )

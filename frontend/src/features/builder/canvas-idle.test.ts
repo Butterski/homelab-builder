@@ -23,6 +23,7 @@ function sourcesUnder(dir: string): string[] {
 const canvasSources = [
   ...sourcesUnder(join(src, 'features/builder/components')),
   join(src, 'features/builder/pages/shared-build-page.tsx'),
+  join(src, 'features/gallery/pages/gallery-entry-page.tsx'),
   join(src, 'features/landing/components/landing-demo.tsx'),
   join(src, 'features/guides/pages/article-visual-page.tsx'),
   join(src, 'features/guides/lib/article-visuals.ts'),
@@ -63,7 +64,7 @@ describe('an idle canvas', () => {
   it("draws the grid itself instead of React Flow's pattern on the canvases that are panned", () => {
     for (const file of [
       'features/builder/components/visual-builder.tsx',
-      'features/builder/pages/shared-build-page.tsx',
+      'features/builder/components/read-only-canvas.tsx',
       'features/landing/components/landing-demo.tsx',
     ]) {
       const source = readFileSync(join(src, file), 'utf-8');

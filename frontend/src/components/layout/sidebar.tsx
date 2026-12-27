@@ -10,6 +10,7 @@ import {
   HardDrive,
   Heart,
   LayoutDashboard,
+  LayoutGrid,
   Menu,
   Package,
   Search,
@@ -49,6 +50,7 @@ const INVENTORY_ITEM: NavItem = { label: 'Inventory', href: '/inventory', icon: 
 const REFERENCE_ITEMS: NavItem[] = [
   { label: 'Hardware Catalog', href: '/hardware', icon: HardDrive },
   { label: 'Service Library', href: '/services', icon: AppWindow },
+  { label: 'Gallery', href: '/gallery', icon: LayoutGrid },
   { label: 'Homelab Guide', href: '/how-to-build-a-homelab', icon: BookOpen },
 ];
 /** The app itself, at the foot of the sidebar. */

@@ -11,6 +11,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/openai/openai-go/v3 v3.71.1
 	github.com/stretchr/testify v1.11.1
+	golang.org/x/image v0.45.0
 	golang.org/x/time v0.15.0
 	google.golang.org/api v0.267.0
 	gorm.io/driver/postgres v1.6.0
