@@ -141,7 +141,11 @@ func (h *IntegrationHandler) Create(c *gin.Context) {
 		h.respondError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, h.readAfterSave(c, userID, view))
+	view = h.readAfterSave(c, userID, view)
+	if req.Export != nil {
+		view = h.withDrift(userID, view)
+	}
+	c.JSON(http.StatusCreated, view)
 }
 
 // readAfterSave reads the cluster with the connection that was just stored and
@@ -152,7 +156,7 @@ func (h *IntegrationHandler) readAfterSave(c *gin.Context, userID uuid.UUID, vie
 		return view
 	}
 	if synced, err := h.integrations.Sync(c.Request.Context(), userID, view.ID); err == nil {
-		return synced
+		return h.withDrift(userID, synced)
 	}
 	if latest, err := h.integrations.Get(userID, view.ID); err == nil {
 		return latest
@@ -180,6 +184,9 @@ func (h *IntegrationHandler) Update(c *gin.Context) {
 	if req.BaseURL != nil || req.TokenID != nil || req.Secret != nil || req.TLSFingerprint != nil {
 		view = h.readAfterSave(c, userID, view)
 	}
+	if req.Export != nil {
+		view = h.withDrift(userID, view)
+	}
 	c.JSON(http.StatusOK, view)
 }
 
@@ -202,6 +209,45 @@ func (h *IntegrationHandler) Sync(c *gin.Context) {
 		return
 	}
 	view, err := h.integrations.Sync(c.Request.Context(), userID, id)
+	if err != nil {
+		h.respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, h.withDrift(userID, view))
+}
+
+// withDrift compares the builds on the integration's hosts with what was just
+// read and returns the integration with that drift. A failed comparison is
+// logged only: the reading itself succeeded.
+func (h *IntegrationHandler) withDrift(userID uuid.UUID, view *services.IntegrationView) *services.IntegrationView {
+	if err := h.imports.RecordDrift(userID, view.ID); err != nil {
+		log.Printf("integration drift: %v", err)
+		return view
+	}
+	if latest, err := h.integrations.Get(userID, view.ID); err == nil {
+		return latest
+	}
+	return view
+}
+
+// SetAutoSync turns the six-hourly re-reading of an API connection on or off.
+func (h *IntegrationHandler) SetAutoSync(c *gin.Context) {
+	userID, id, ok := integrationID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		AutoSync *bool `json:"auto_sync"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.AutoSync == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "auto_sync must be true or false"})
+		return
+	}
+	if err := h.integrations.SetAutoSync(userID, id, *req.AutoSync); err != nil {
+		h.respondError(c, err)
+		return
+	}
+	view, err := h.integrations.Get(userID, id)
 	if err != nil {
 		h.respondError(c, err)
 		return

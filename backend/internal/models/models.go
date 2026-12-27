@@ -584,8 +584,12 @@ type Integration struct {
 	Snapshot       json.RawMessage `gorm:"type:jsonb" json:"-"`
 	SyncedAt       *time.Time      `json:"synced_at,omitempty"`
 	LastError      string          `gorm:"type:text;default:''" json:"last_error"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// AutoSync re-reads an API connection every 6 hours and records the drift.
+	AutoSync          bool            `gorm:"not null;default:false" json:"auto_sync"`
+	Drift             json.RawMessage `gorm:"type:jsonb" json:"-"`
+	AutoSyncAttemptAt *time.Time      `json:"-"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
 
 	User *User `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
 }

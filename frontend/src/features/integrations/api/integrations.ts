@@ -30,7 +30,17 @@ export type Integration = {
   last_error: string;
   summary: ProxmoxSummary | null;
   notes: string[];
+  /** An API connection read again every 6 hours. */
+  auto_sync: boolean;
+  /** The last comparison with the projects on its hosts; null until one was made. */
+  drift: IntegrationDrift | null;
   created_at: string;
+};
+
+/** How many differences each project on an integration's hosts has with the cluster. */
+export type IntegrationDrift = {
+  checked_at: string;
+  builds: { build_id: string; name: string; differences: number }[];
 };
 
 /** What this instance can do with integrations. */
@@ -212,6 +222,8 @@ const integrationsApi = {
   update: (id: string, input: IntegrationInput) =>
     api.put<Integration>(`/api/integrations/${id}`, input),
   remove: (id: string) => api.del<unknown>(`/api/integrations/${id}`),
+  setAutoSync: (id: string, autoSync: boolean) =>
+    api.patch<Integration>(`/api/integrations/${id}`, { auto_sync: autoSync }),
   sync: (id: string) => api.post<Integration>(`/api/integrations/${id}/sync`, {}),
   reconcile: (id: string, buildId: string | null, hosts: Record<string, string>) =>
     api.post<ImportPlan>(`/api/integrations/${id}/reconcile`, { build_id: buildId, hosts }),
@@ -260,6 +272,16 @@ export function useSaveIntegration() {
 export function useDeleteIntegration() {
   const refresh = useRefresh();
   return useMutation({ mutationFn: integrationsApi.remove, onSuccess: refresh });
+}
+
+/** Turns the six-hourly reading of an API connection on or off. */
+export function useSetAutoSync() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, autoSync }: { id: string; autoSync: boolean }) =>
+      integrationsApi.setAutoSync(id, autoSync),
+    onSuccess: refresh,
+  });
 }
 
 /** Reads the cluster again. A failed reading also changes what the integration shows. */

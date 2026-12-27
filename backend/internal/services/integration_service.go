@@ -99,20 +99,22 @@ func (s *IntegrationService) Availability() IntegrationAvailability {
 // IntegrationView is an integration as the client sees it. It never contains
 // the secret.
 type IntegrationView struct {
-	ID             uuid.UUID        `json:"id"`
-	Kind           string           `json:"kind"`
-	Name           string           `json:"name"`
-	Source         string           `json:"source"`
-	BaseURL        string           `json:"base_url"`
-	TokenID        string           `json:"token_id"`
-	HasSecret      bool             `json:"has_secret"`
-	SecretUsable   bool             `json:"secret_usable"`
-	TLSFingerprint string           `json:"tls_fingerprint"`
-	SyncedAt       *time.Time       `json:"synced_at"`
-	LastError      string           `json:"last_error"`
-	Summary        *proxmox.Summary `json:"summary"`
-	Notes          []string         `json:"notes"`
-	CreatedAt      time.Time        `json:"created_at"`
+	ID             uuid.UUID         `json:"id"`
+	Kind           string            `json:"kind"`
+	Name           string            `json:"name"`
+	Source         string            `json:"source"`
+	BaseURL        string            `json:"base_url"`
+	TokenID        string            `json:"token_id"`
+	HasSecret      bool              `json:"has_secret"`
+	SecretUsable   bool              `json:"secret_usable"`
+	TLSFingerprint string            `json:"tls_fingerprint"`
+	SyncedAt       *time.Time        `json:"synced_at"`
+	LastError      string            `json:"last_error"`
+	Summary        *proxmox.Summary  `json:"summary"`
+	Notes          []string          `json:"notes"`
+	AutoSync       bool              `json:"auto_sync"`
+	Drift          *IntegrationDrift `json:"drift"`
+	CreatedAt      time.Time         `json:"created_at"`
 }
 
 // IntegrationInput changes the fields that are set. Secret is write-only.
@@ -163,7 +165,7 @@ func (s *IntegrationService) view(row *models.Integration) *IntegrationView {
 		ID: row.ID, Kind: row.Kind, Name: row.Name, Source: row.Source, BaseURL: row.BaseURL, TokenID: row.TokenID,
 		HasSecret: len(row.SecretCiphertext) > 0, SecretUsable: s.secretUsable(row),
 		TLSFingerprint: row.TLSFingerprint, SyncedAt: row.SyncedAt, LastError: row.LastError,
-		Notes: []string{}, CreatedAt: row.CreatedAt,
+		Notes: []string{}, AutoSync: row.AutoSync, Drift: readDrift(row.Drift), CreatedAt: row.CreatedAt,
 	}
 	if snapshot := readSnapshot(row.Snapshot); snapshot != nil {
 		summary := snapshot.Summarize()
@@ -366,6 +368,21 @@ func (s *IntegrationService) Update(userID, id uuid.UUID, in IntegrationInput) (
 		RecordEvent(s.db, &userID, "integration.secret_deleted", map[string]any{"integration_id": row.ID, "reason": "address or token changed"})
 	}
 	return s.view(row), nil
+}
+
+// SetAutoSync turns the periodic re-reading of an API connection on or off.
+func (s *IntegrationService) SetAutoSync(userID, id uuid.UUID, on bool) error {
+	if !s.enabled {
+		return ErrIntegrationsUnavailable
+	}
+	row, err := s.load(userID, id)
+	if err != nil {
+		return err
+	}
+	if on && row.Source != proxmox.SourceAPI {
+		return fmt.Errorf("%w: Only a connection to the API can be read again automatically.", ErrIntegrationInput)
+	}
+	return s.db.Model(&models.Integration{}).Where("id = ?", row.ID).Update("auto_sync", on).Error
 }
 
 // Delete removes an integration with its secret and what was read from it.

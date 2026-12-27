@@ -5,7 +5,13 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
-const apiMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
+const apiMock = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  patch: vi.fn(),
+  del: vi.fn(),
+}));
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -566,6 +572,22 @@ describe('an integration that was read', () => {
       await within(dialog).findByText(/One import holds 3 changes and this is 6/),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Review on the canvas' })).toBeDisabled();
+  });
+
+  it('opens on the tab it is asked for, and turns on reading every 6 hours', async () => {
+    const user = userEvent.setup();
+    renderDialog({ integrationId: 'int-1', initialTab: 'connection' });
+    const dialog = await screen.findByRole('dialog', { name: 'Homelab' });
+
+    apiMock.patch.mockResolvedValue({ ...INTEGRATION, auto_sync: true });
+    const box = await within(dialog).findByRole('checkbox', {
+      name: 'Read the cluster again every 6 hours',
+    });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await waitFor(() =>
+      expect(apiMock.patch).toHaveBeenCalledWith('/api/integrations/int-1', { auto_sync: true }),
+    );
   });
 
   it('reads the cluster again, and removes the integration after asking', async () => {

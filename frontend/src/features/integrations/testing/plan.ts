@@ -22,6 +22,8 @@ export const INTEGRATION: Integration = {
     templates: 0,
   },
   notes: [],
+  auto_sync: false,
+  drift: null,
   created_at: '2026-10-01T10:00:00Z',
 };
 

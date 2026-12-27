@@ -48,6 +48,7 @@ export function IntegrationsSection() {
                 <th scope="col">Name</th>
                 <th scope="col">What it read</th>
                 <th scope="col">Read</th>
+                <th scope="col">Differences</th>
                 <th scope="col">
                   <span className="sr-only">Open</span>
                 </th>
@@ -77,6 +78,15 @@ export function IntegrationsSection() {
                     )}
                   >
                     {integration.synced_at ? timeAgo(integration.synced_at) : 'Never'}
+                  </td>
+                  <td>
+                    {integration.drift && integration.drift.builds.length > 0
+                      ? integration.drift.builds.map(entry => (
+                          <span key={entry.build_id} className="block">
+                            {entry.name}: <span className="tabular-nums">{entry.differences}</span>
+                          </span>
+                        ))
+                      : '–'}
                   </td>
                   <td className="is-end">
                     <button

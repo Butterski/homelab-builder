@@ -22,7 +22,8 @@ import { ProxmoxConnection } from './proxmox-connection';
 import { ProxmoxHosts } from './proxmox-hosts';
 import { ProxmoxImport } from './proxmox-import';
 
-type Tab = 'hosts' | 'import' | 'connection';
+export type ProxmoxDialogTab = 'hosts' | 'import' | 'connection';
+type Tab = ProxmoxDialogTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'hosts', label: 'Hosts and inventory' },
@@ -39,6 +40,8 @@ type ProxmoxDialogProps = {
   openBuildId?: string;
   /** Called with a proposal for the open project, which the canvas then shows for review. */
   onProposal?: (proposalId: string) => void;
+  /** The tab the dialog opens on; the first one when unset. */
+  initialTab?: ProxmoxDialogTab;
 };
 
 function Overview({ integration }: { integration: Integration }) {
@@ -102,12 +105,13 @@ function ProxmoxDialogBody({
   integrationId,
   openBuildId,
   onProposal,
+  initialTab,
 }: ProxmoxDialogProps) {
   const navigate = useNavigate();
   const { data } = useIntegrations();
   // A connection made in this dialog is shown at once, before the list is read again.
   const [created, setCreated] = useState<Integration | null>(null);
-  const [tab, setTab] = useState<Tab>('hosts');
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'hosts');
 
   const currentId = integrationId ?? created?.id ?? null;
   const integration =

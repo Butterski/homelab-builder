@@ -10,6 +10,7 @@ import { errorMessage } from '@/lib/utils';
 import {
   useDeleteIntegration,
   useSaveIntegration,
+  useSetAutoSync,
   useTestIntegration,
   type Certificate,
   type Integration,
@@ -81,6 +82,7 @@ export function ProxmoxConnection({
   const [tokenId, setTokenId] = useState(integration?.token_id ?? '');
   const [secret, setSecret] = useState('');
   const [fingerprint, setFingerprint] = useState(integration?.tls_fingerprint ?? '');
+  const setAutoSync = useSetAutoSync();
   const [exportText, setExportText] = useState('');
   const [result, setResult] = useState<IntegrationTestResult | null>(null);
   /** The values the last successful test was made with. */
@@ -369,6 +371,26 @@ export function ProxmoxConnection({
               </>
             )}
           </p>
+          {integration?.source === 'api' && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={integration.auto_sync}
+                disabled={setAutoSync.isPending}
+                onChange={event =>
+                  setAutoSync.mutate(
+                    { id: integration.id, autoSync: event.target.checked },
+                    {
+                      onError: cause =>
+                        setError(errorMessage(cause, 'The setting could not be saved.')),
+                    },
+                  )
+                }
+              />
+              Read the cluster again every 6 hours
+            </label>
+          )}
         </>
       ) : (
         <div className="grid gap-3">

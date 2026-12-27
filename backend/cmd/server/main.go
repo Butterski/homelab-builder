@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -205,6 +206,9 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		inventoryHandler := handlers.NewInventoryHandler(inventoryService)
 		integrationService := services.NewIntegrationService(db, keyring, cfg.IntegrationsEnabled, cfg.IntegrationsAllowPrivateEndpoints)
 		importService := services.NewProxmoxImportService(db, integrationService, buildService, ipService, proposalService)
+		if cfg.IntegrationsEnabled {
+			go services.WatchIntegrations(context.Background(), db, integrationService, importService)
+		}
 		integrationHandler := handlers.NewIntegrationHandler(integrationService, inventoryService, importService)
 
 		// MCP endpoint for external LLM clients. It authenticates with personal
@@ -357,6 +361,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.POST("/integrations", integrationHandler.Create)
 			protected.POST("/integrations/test", integrationHandler.Test)
 			protected.PUT("/integrations/:id", integrationHandler.Update)
+			protected.PATCH("/integrations/:id", integrationHandler.SetAutoSync)
 			protected.DELETE("/integrations/:id", integrationHandler.Delete)
 			protected.POST("/integrations/:id/sync", integrationHandler.Sync)
 			protected.POST("/integrations/:id/reconcile", integrationHandler.Reconcile)

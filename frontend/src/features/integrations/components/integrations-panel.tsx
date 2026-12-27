@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIntegrations } from '../api/integrations';
 import { integrationHealthy, shortSummary } from '../lib/import-selection';
-import { ProxmoxDialog } from './proxmox-dialog';
+import { ProxmoxDialog, type ProxmoxDialogTab } from './proxmox-dialog';
 
 type IntegrationsPanelProps = {
   /** The project open on the canvas. */
@@ -20,6 +20,11 @@ export function IntegrationsPanel({ buildId, onProposal }: IntegrationsPanelProp
   const { data } = useIntegrations();
   // undefined: closed; null: a new integration; otherwise the one to open.
   const [opened, setOpened] = useState<string | null | undefined>(undefined);
+  const [initialTab, setInitialTab] = useState<ProxmoxDialogTab | undefined>(undefined);
+  const show = (id: string | null, tab?: ProxmoxDialogTab) => {
+    setInitialTab(tab);
+    setOpened(id);
+  };
 
   if (!data || !data.availability.enabled) return null;
   const integrations = data.integrations;
@@ -33,7 +38,7 @@ export function IntegrationsPanel({ buildId, onProposal }: IntegrationsPanelProp
         {integrations.length === 0 ? (
           <button
             type="button"
-            onClick={() => setOpened(null)}
+            onClick={() => show(null)}
             className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground hover:cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <Plus className="size-3" aria-hidden="true" />
@@ -43,7 +48,7 @@ export function IntegrationsPanel({ buildId, onProposal }: IntegrationsPanelProp
           !full && (
             <button
               type="button"
-              onClick={() => setOpened(null)}
+              onClick={() => show(null)}
               aria-label="Add an integration"
               title="Add an integration"
               className="-mr-1.5 grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:cursor-pointer hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -54,40 +59,60 @@ export function IntegrationsPanel({ buildId, onProposal }: IntegrationsPanelProp
         )}
       </div>
       <ul className={cn('space-y-0.5', integrations.length > 0 && 'mt-0.5')}>
-        {integrations.map(integration => (
-          <li key={integration.id}>
-            <button
-              type="button"
-              onClick={() => setOpened(integration.id)}
-              className="-mx-2 flex w-[calc(100%+1rem)] items-baseline gap-2 rounded-md px-2 py-1 text-left hover:cursor-pointer hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'size-1.5 shrink-0 -translate-y-px rounded-full',
-                  integrationHealthy(integration) ? 'bg-status-ok' : 'bg-status-warn',
-                )}
-              />
-              {/* One line: the name, then what it last read. */}
-              <span className="min-w-0 truncate text-[11px] leading-tight">
-                <span className="font-semibold">{integration.name}</span>{' '}
-                <span className="text-[10px] text-muted-foreground">
-                  {integration.last_error
-                    ? 'The last reading failed'
-                    : integration.summary
-                      ? shortSummary(integration.summary)
-                      : 'Not read yet'}
+        {integrations.map(integration => {
+          const differences =
+            integration.drift?.builds.find(entry => entry.build_id === buildId)?.differences ?? 0;
+          return (
+            <li key={integration.id}>
+              <button
+                type="button"
+                onClick={() => show(integration.id)}
+                className="-mx-2 flex w-[calc(100%+1rem)] items-baseline gap-2 rounded-md px-2 py-1 text-left hover:cursor-pointer hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 -translate-y-px rounded-full',
+                    integrationHealthy(integration) ? 'bg-status-ok' : 'bg-status-warn',
+                  )}
+                />
+                {/* One line: the name, then what it last read. */}
+                <span className="min-w-0 truncate text-[11px] leading-tight">
+                  <span className="font-semibold">{integration.name}</span>{' '}
+                  <span className="text-[10px] text-muted-foreground">
+                    {integration.last_error
+                      ? 'The last reading failed'
+                      : integration.summary
+                        ? shortSummary(integration.summary)
+                        : 'Not read yet'}
+                  </span>
                 </span>
-              </span>
-            </button>
-          </li>
-        ))}
+              </button>
+              {differences > 0 && (
+                <p className="flex items-baseline justify-between gap-2 pl-3.5 text-[10px] text-status-warn">
+                  <span className="tabular-nums">
+                    {differences} {differences === 1 ? 'difference' : 'differences'} with this
+                    project
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => show(integration.id, 'import')}
+                    className="app-link text-[10px] hover:cursor-pointer"
+                  >
+                    Compare
+                  </button>
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       <ProxmoxDialog
         open={opened !== undefined}
         onOpenChange={open => !open && setOpened(undefined)}
         integrationId={opened ?? null}
+        initialTab={initialTab}
         openBuildId={buildId}
         onProposal={onProposal}
       />
