@@ -148,6 +148,12 @@ type Config struct {
 	// BaseURL overrides the preset's endpoint for providers that allow it.
 	BaseURL string
 	APIKey  string
+	// UserAgent identifies HLBuilder to providers that ask clients to name
+	// themselves. Empty means "hlbuilder".
+	UserAgent string
+	// SessionID is stable for one conversation. Providers that group requests
+	// by session (OpenCode Go) receive it as a header.
+	SessionID string
 	// HTTPClient performs the requests; see SafeHTTPClient.
 	HTTPClient *http.Client
 

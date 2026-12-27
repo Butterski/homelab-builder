@@ -1,0 +1,438 @@
+# -- This is to override the chart name
+nameOverride: ""
+# -- This is to override the full name
+fullnameOverride: ""
+
+# -- Image pull secrets for every pod, as a list of objects with a `name`
+imagePullSecrets: []
+
+# -- Timezone (`TZ`) for every container. Empty keeps the image default (UTC)
+timezone: ""
+
+serviceAccount:
+  # -- Create a dedicated ServiceAccount for the pods
+  create: true
+  # -- Name of the ServiceAccount. Defaults to the full name when created, `default` otherwise
+  name: ""
+  # -- ServiceAccount annotations
+  annotations: {}
+  # -- Mount the API token into the pods. Nothing in HLBuilder talks to the Kubernetes API
+  automount: false
+
+config:
+  # -- Google OAuth client ID. Leave empty to run with login DISABLED: everyone who can reach the app is a full admin of a single local workspace. Only do that on a trusted network, not behind a public ingress. The frontend reads this from the backend at runtime
+  googleClientId: ""
+  # -- Gin mode, `release` or `debug`. `release` is required for anything but a local trial and makes `secret.data.JWT_SECRET` mandatory
+  ginMode: release
+  # -- Browser-facing URL of the app (e.g. `https://hlb.example.com`), used in review links sent to MCP clients. Derived from the first `ingress.hosts` entry when empty
+  publicAppUrl: ""
+  # -- Serve the MCP endpoint at `/mcp` (requires personal access tokens)
+  mcpEnabled: true
+  # -- Comma-separated browser origins allowed to call `/mcp` cross-origin
+  mcpAllowedOrigins: ""
+  # -- Enable the in-app AI assistant (bring your own provider key)
+  assistantEnabled: true
+  # -- Let users point the assistant at private/LAN addresses such as Ollama. Empty keeps the backend's default, which allows it only when login is disabled
+  assistantAllowPrivateEndpoints: ""
+  # -- Enable the Proxmox integration
+  integrationsEnabled: true
+  # -- Let the Proxmox integration reach private/LAN addresses. Empty follows `assistantAllowPrivateEndpoints`
+  integrationsAllowPrivateEndpoints: ""
+  # -- Version of `SECRETS_KEY`, a number of at least 1. Bump it when you rotate the key
+  secretsKeyVersion: 1
+
+secret:
+  # -- Name of an existing Secret to use instead of creating one. It needs the keys `DB_PASSWORD` and `JWT_SECRET`, and optionally `SECRETS_KEY`
+  existingSecret: ""
+  # -- Annotations for the created Secret
+  annotations: {}
+  # -- Values for the created Secret. Empty entries are left out. Generate them yourself: a random value is not safe to generate at template time, because rotating `DB_PASSWORD` after the database exists locks the app out
+  data:
+    # -- PostgreSQL password. Required unless `externalDatabase.existingSecret` is used. Use letters and digits: the backend builds its connection string without quoting
+    DB_PASSWORD: ""
+    # -- Key that signs login tokens. Required when `config.ginMode` is `release`. Use a long random string, e.g. `openssl rand -hex 32`
+    JWT_SECRET: ""
+    # -- Base64 of 32 random bytes (`openssl rand -base64 32`). Encrypts stored AI provider keys and Proxmox tokens. Without it the assistant and integrations are disabled when login is enabled. Changing it makes stored keys unreadable
+    SECRETS_KEY: ""
+
+backend:
+  image:
+    # -- Backend image repository
+    repository: ghcr.io/butterski/homelab-builder-backend
+    # -- Backend image tag. Defaults to `sha-` plus the chart appVersion, the commit the chart was released from. Use `latest` to follow master
+    tag: ""
+    # -- Backend image pull policy
+    pullPolicy: IfNotPresent
+  # -- Number of backend pods. Every pod runs the schema migration at start and has its own rate limiter, so scale up only once the first pod is running
+  replicaCount: 1
+  # -- Wait for the database to accept connections before starting the backend. Uses the `postgresql.image` (for its `pg_isready`), also with an external database
+  waitForDatabase:
+    enabled: true
+  # -- Extra environment variables for the backend container
+  extraEnv: []
+  # extraEnv:
+  #   - name: HTTPS_PROXY
+  #     value: http://proxy.example.com:3128
+  # -- backend resources. Measured at about 15Mi, the limit leaves room for streamed assistant replies
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+  # -- backend podSecurityContext. The image runs as `appuser` (uid 1000)
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  # -- backend container securityContext
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  # -- Startup probe. The backend retries the database for 30s and then migrates and seeds, so allow a few minutes on a first start. Set it to an empty object to disable
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 5
+    failureThreshold: 60
+  # -- Liveness probe. Set it to an empty object to disable
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- Readiness probe. Set it to an empty object to disable
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- backend podAnnotations
+  podAnnotations: {}
+  # -- backend podLabels
+  podLabels: {}
+  # -- backend priorityClassName
+  priorityClassName: ""
+  # -- backend nodeSelector
+  nodeSelector: {}
+  # -- backend tolerations
+  tolerations: []
+  # -- backend affinity
+  affinity: {}
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for the backend. With a single replica this blocks node drains
+    enabled: false
+    # -- Minimum available pods
+    minAvailable: 1
+
+ipam:
+  image:
+    # -- IPAM image repository
+    repository: ghcr.io/butterski/homelab-builder-ipam
+    # -- IPAM image tag. Defaults to `sha-` plus the chart appVersion
+    tag: ""
+    # -- IPAM image pull policy
+    pullPolicy: IfNotPresent
+  # -- Number of IPAM pods. The service is stateless and can be scaled freely
+  replicaCount: 1
+  # -- Extra environment variables for the IPAM container
+  extraEnv: []
+  # -- ipam resources
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 128Mi
+  # -- ipam podSecurityContext. The image runs as `appuser` (uid 1000)
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  # -- ipam container securityContext
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  # -- Startup probe. Set it to an empty object to disable
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 2
+    failureThreshold: 30
+  # -- Liveness probe. Set it to an empty object to disable
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- Readiness probe. Set it to an empty object to disable
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- ipam podAnnotations
+  podAnnotations: {}
+  # -- ipam podLabels
+  podLabels: {}
+  # -- ipam priorityClassName
+  priorityClassName: ""
+  # -- ipam nodeSelector
+  nodeSelector: {}
+  # -- ipam tolerations
+  tolerations: []
+  # -- ipam affinity
+  affinity: {}
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for IPAM. With a single replica this blocks node drains
+    enabled: false
+    # -- Minimum available pods
+    minAvailable: 1
+
+frontend:
+  image:
+    # -- Frontend image repository
+    repository: ghcr.io/butterski/homelab-builder-frontend
+    # -- Frontend image tag. Defaults to `sha-` plus the chart appVersion
+    tag: ""
+    # -- Frontend image pull policy
+    pullPolicy: IfNotPresent
+  # -- Number of frontend pods. The service is stateless and can be scaled freely
+  replicaCount: 1
+  # -- Extra environment variables for the nginx container
+  extraEnv: []
+  service:
+    # -- Service type to expose the web app to the cluster. Options are ClusterIP, NodePort or LoadBalancer
+    type: ClusterIP
+    # -- Port to expose the web app service on
+    port: 80
+    # -- Fixed node port, only used when the service type is NodePort or LoadBalancer
+    nodePort: ""
+    # -- Service annotations
+    annotations: {}
+  # -- frontend resources
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 128Mi
+  # -- frontend podSecurityContext. The stock nginx image runs as root on port 80. The chart runs it as the image's `nginx` user (uid 101) on port 8080 by rewriting the image's own config at pod start
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  # -- frontend container securityContext
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  # -- Startup probe. Set it to an empty object to disable
+  startupProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 2
+    failureThreshold: 30
+  # -- Liveness probe. Set it to an empty object to disable
+  livenessProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- Readiness probe. Set it to an empty object to disable
+  readinessProbe:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- frontend podAnnotations
+  podAnnotations: {}
+  # -- frontend podLabels
+  podLabels: {}
+  # -- frontend priorityClassName
+  priorityClassName: ""
+  # -- frontend nodeSelector
+  nodeSelector: {}
+  # -- frontend tolerations
+  tolerations: []
+  # -- frontend affinity
+  affinity: {}
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for the frontend. With a single replica this blocks node drains
+    enabled: false
+    # -- Minimum available pods
+    minAvailable: 1
+
+postgresql:
+  # -- Deploy a single-instance PostgreSQL next to the app. Set to false to use `externalDatabase`
+  enabled: true
+  image:
+    # -- PostgreSQL image repository
+    repository: docker.io/library/postgres
+    # -- PostgreSQL image tag. Stay on one major version: a new major cannot start on the old data directory
+    tag: "17"
+    # -- PostgreSQL image pull policy
+    pullPolicy: IfNotPresent
+  auth:
+    # -- Database user, created on first start
+    username: homelab
+    # -- Database name, created on first start
+    database: homelab_builder
+  persistence:
+    # -- Keep the data on a PersistentVolumeClaim. When disabled the data is lost whenever the pod restarts
+    enabled: true
+    # -- Storage class of the PVC. Empty uses the cluster default, `-` disables dynamic provisioning
+    storageClass: ""
+    # -- Access mode of the PVC
+    accessMode: ReadWriteOnce
+    # -- Size of the PVC
+    size: 5Gi
+  # -- Extra environment variables for the PostgreSQL container
+  extraEnv: []
+  # -- postgresql resources
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # -- postgresql podSecurityContext. The image's `postgres` user is uid 999
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  # -- postgresql container securityContext
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  # -- Startup probe. A first start runs initdb. Set it to an empty object to disable
+  startupProbe:
+    exec:
+      command:
+        - sh
+        - -c
+        - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    periodSeconds: 5
+    failureThreshold: 60
+  # -- Liveness probe. Set it to an empty object to disable
+  livenessProbe:
+    exec:
+      command:
+        - sh
+        - -c
+        - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  # -- Readiness probe. Set it to an empty object to disable
+  readinessProbe:
+    exec:
+      command:
+        - sh
+        - -c
+        - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  # -- postgresql podAnnotations
+  podAnnotations: {}
+  # -- postgresql podLabels
+  podLabels: {}
+  # -- postgresql priorityClassName
+  priorityClassName: ""
+  # -- postgresql nodeSelector
+  nodeSelector: {}
+  # -- postgresql tolerations
+  tolerations: []
+  # -- postgresql affinity
+  affinity: {}
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for PostgreSQL. It is a single instance, so this blocks node drains
+    enabled: false
+    # -- Minimum available pods
+    minAvailable: 1
+
+# -- Database to use when `postgresql.enabled` is false. Needs PostgreSQL, and a user that can create tables and the `pgcrypto` extension
+externalDatabase:
+  # -- Database host
+  host: ""
+  # -- Database port
+  port: 5432
+  # -- Database user
+  username: homelab
+  # -- Database name
+  database: homelab_builder
+  # -- TLS mode: `disable`, `require`, `verify-ca` or `verify-full`
+  sslmode: disable
+  # -- Existing Secret holding the database password, e.g. one generated by a PostgreSQL operator. Takes the place of `secret.data.DB_PASSWORD`
+  existingSecret: ""
+  # -- Key of the password inside `externalDatabase.existingSecret`
+  existingSecretPasswordKey: password
+
+ingress:
+  # -- Enable Ingress for the web app. It serves the UI, the API, `/auth` and `/mcp` from one host
+  enabled: false
+  # -- Ingress class to use, e.g., for GKE Ingress use "gce", for NGINX Ingress use "nginx". If using an Ingress class other than the default, ensure your cluster has the corresponding Ingress controller installed and configured.
+  className: ""
+  # -- Use appropriate annotations for your Ingress controller
+  annotations: {}
+    # The assistant streams its replies and /mcp holds connections open. With ingress-nginx:
+    # nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    # nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    # cert-manager.io/cluster-issuer: letsencrypt
+  # -- Host names to serve the app on
+  hosts:
+    - chart-example.local
+  # -- TLS configuration, a list of objects with a `secretName` and optionally `hosts`, which default to `ingress.hosts`
+  tls: []
+
+networkPolicy:
+  # -- Create NetworkPolicies that only let the frontend reach the backend, and only the backend reach IPAM and PostgreSQL. Requires a CNI that enforces them. Egress is not restricted: the backend must reach AI providers and Proxmox
+  enabled: false
+  # -- Who may reach the frontend (a list of NetworkPolicy `from` peers, e.g. your ingress controller's namespace). Empty allows any source
+  frontendIngressFrom: []
+  # frontendIngressFrom:
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: ingress-nginx
+
+tests:
+  # -- Image for `helm test`, which needs `wget`
+  image: docker.io/library/busybox:1.37

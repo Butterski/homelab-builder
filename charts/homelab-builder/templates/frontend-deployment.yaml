@@ -1,0 +1,119 @@
+{{- $v := .Values.frontend }}
+{{- $image := include "homelab-builder.image" (dict "root" . "image" $v.image) }}
+{{- $backend := include "homelab-builder.componentName" (dict "root" . "component" "backend") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "frontend") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "frontend") | nindent 8 }}
+        {{- with $v.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "homelab-builder.podSpec" (dict "root" . "v" $v) | nindent 6 }}
+      initContainers:
+        # The image's nginx config proxies to a Service called "backend" and listens on
+        # port 80, which only root may bind. Take the config from the image itself, so it
+        # always matches the app version, and point it at this release's backend Service
+        # and an unprivileged port. Fail loudly if those lines change.
+        - name: nginx-config
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- with $v.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command:
+            - sh
+            - -ec
+            - |
+              src=/etc/nginx/conf.d/default.conf
+              out=/nginx-conf/default.conf
+              sed -e 's#http://backend:8080#http://{{ $backend }}:8080#g' \
+                  -e 's#listen\([[:space:]]\{1,\}\)80;#listen\18080;#' "$src" > "$out"
+              if grep -q 'http://backend:8080' "$out" || ! grep -q 'http://{{ $backend }}:8080' "$out" || ! grep -qE 'listen[[:space:]]+8080;' "$out"; then
+                echo "unexpected nginx config in the frontend image, cannot rewrite it:" >&2
+                cat "$src" >&2
+                exit 1
+              fi
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /nginx-conf
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      containers:
+        - name: frontend
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- with $v.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- if or .Values.timezone $v.extraEnv }}
+          env:
+            {{- with .Values.timezone }}
+            - name: TZ
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with $v.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            # Temp files for proxied requests and the pid file
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /run
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-conf
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

@@ -7,6 +7,7 @@ const (
 	ProviderGemini           = "gemini"
 	ProviderOpenRouter       = "openrouter"
 	ProviderOllama           = "ollama"
+	ProviderOpenCodeGo       = "opencode_go"
 	ProviderOpenAICompatible = "openai_compatible"
 )
 
@@ -50,6 +51,12 @@ var Presets = []Preset{
 		ID: ProviderOpenRouter, Label: "OpenRouter",
 		BaseURL: "https://openrouter.ai/api/v1", KeyRequired: true,
 		KeyHelpURL: "https://openrouter.ai/keys",
+	},
+	{
+		ID: ProviderOpenCodeGo, Label: "OpenCode Go",
+		BaseURL: "https://opencode.ai/inference/go/v1", KeyRequired: true,
+		KeyHelpURL: "https://opencode.ai/console",
+		Note:       "Needs an OpenCode Go subscription. Pick a model that supports tool calling. Usage counts against the plan's 5-hour, weekly and monthly limits.",
 	},
 	{
 		ID: ProviderOllama, Label: "Ollama (local models)",

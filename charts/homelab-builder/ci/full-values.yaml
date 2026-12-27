@@ -1,0 +1,35 @@
+# Throwaway credentials for `ct lint` and `ct install` only.
+# Turns on the optional objects so they are linted and installed too.
+secret:
+  data:
+    DB_PASSWORD: ci0nlyPassw0rd
+    JWT_SECRET: ci-only-jwt-secret-do-not-use-anywhere-else-0123456789abcdef
+    SECRETS_KEY: Y2ktb25seS1zZWNyZXRzLWtleS0zMi1ieXRlcy0hISE=
+config:
+  googleClientId: ci-client-id.apps.googleusercontent.com
+timezone: UTC
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - hlb.example.com
+  tls:
+    - secretName: hlb-tls
+networkPolicy:
+  enabled: true
+backend:
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 0
+ipam:
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 0
+frontend:
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 0
+postgresql:
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 0

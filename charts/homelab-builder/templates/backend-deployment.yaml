@@ -1,0 +1,140 @@
+{{- $v := .Values.backend }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "backend") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 8 }}
+        {{- with $v.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if or (not .Values.secret.existingSecret) $v.podAnnotations }}
+      annotations:
+        {{- if not .Values.secret.existingSecret }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    spec:
+      {{- include "homelab-builder.podSpec" (dict "root" . "v" $v) | nindent 6 }}
+      {{- if $v.waitForDatabase.enabled }}
+      initContainers:
+        - name: wait-for-database
+          image: {{ include "homelab-builder.image" (dict "root" . "image" .Values.postgresql.image) | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          {{- with $v.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME"; do
+                echo "waiting for the database"
+                sleep 2
+              done
+          env:
+            - name: DB_HOST
+              value: {{ include "homelab-builder.dbHost" . | quote }}
+            - name: DB_PORT
+              value: {{ include "homelab-builder.dbPort" . | quote }}
+            - name: DB_USER
+              value: {{ include "homelab-builder.dbUser" . | quote }}
+            - name: DB_NAME
+              value: {{ include "homelab-builder.dbName" . | quote }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      {{- end }}
+      containers:
+        - name: backend
+          image: {{ include "homelab-builder.image" (dict "root" . "image" $v.image) | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- with $v.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: GIN_MODE
+              value: {{ .Values.config.ginMode | quote }}
+            - name: IPAM_URL
+              value: {{ printf "http://%s:8081" (include "homelab-builder.componentName" (dict "root" . "component" "ipam")) | quote }}
+            - name: DB_TYPE
+              value: postgres
+            - name: DB_HOST
+              value: {{ include "homelab-builder.dbHost" . | quote }}
+            - name: DB_PORT
+              value: {{ include "homelab-builder.dbPort" . | quote }}
+            - name: DB_USER
+              value: {{ include "homelab-builder.dbUser" . | quote }}
+            - name: DB_NAME
+              value: {{ include "homelab-builder.dbName" . | quote }}
+            - name: DB_SSLMODE
+              value: {{ include "homelab-builder.dbSslMode" . | quote }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  {{- include "homelab-builder.dbPasswordSecretRef" . | trim | nindent 18 }}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "homelab-builder.secretName" . }}
+                  key: JWT_SECRET
+                  optional: true
+            - name: SECRETS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "homelab-builder.secretName" . }}
+                  key: SECRETS_KEY
+                  optional: true
+            - name: SECRETS_KEY_VERSION
+              value: {{ .Values.config.secretsKeyVersion | quote }}
+            - name: MCP_ENABLED
+              value: {{ .Values.config.mcpEnabled | quote }}
+            - name: ASSISTANT_ENABLED
+              value: {{ .Values.config.assistantEnabled | quote }}
+            - name: INTEGRATIONS_ENABLED
+              value: {{ .Values.config.integrationsEnabled | quote }}
+            {{- with (include "homelab-builder.backendOptionalEnv" .) }}
+            {{- trim . | nindent 12 }}
+            {{- end }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $v.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

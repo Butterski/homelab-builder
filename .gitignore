@@ -56,5 +56,8 @@ frontend/playwright-report/
 # Docker
 docker-compose.override.yml
 
+# Packaged Helm chart
+homelab-builder-*.tgz
+
 # Postgres data
 postgres-data/

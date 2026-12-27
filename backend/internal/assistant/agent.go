@@ -15,6 +15,7 @@ import (
 	"github.com/Butterski/homelab-builder/backend/internal/llm"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/Butterski/homelab-builder/backend/internal/services"
+	"github.com/Butterski/homelab-builder/backend/internal/version"
 	"github.com/google/uuid"
 )
 
@@ -285,7 +286,7 @@ func (a *Agent) prepareLocked(userID uuid.UUID, build *models.Build, creds *serv
 	if len(history) >= maxThreadMessages {
 		return nil, ErrThreadFull
 	}
-	provider, err := a.newProvider(creds)
+	provider, err := a.newProvider(creds, thread.ID.String())
 	if err != nil {
 		return nil, err
 	}
@@ -319,10 +320,11 @@ func (t *Turn) system() string {
 	return prompt.String()
 }
 
-func (a *Agent) newProvider(creds *services.AssistantCredentials) (llm.Provider, error) {
+func (a *Agent) newProvider(creds *services.AssistantCredentials, sessionID string) (llm.Provider, error) {
 	provider, err := a.deps.NewProvider(llm.Config{
 		Provider: creds.Provider, Model: creds.Model, BaseURL: creds.BaseURL, APIKey: creds.APIKey,
 		HTTPClient: a.deps.Settings.HTTPClient(),
+		UserAgent:  "hlbuilder/" + version.Version, SessionID: sessionID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", services.ErrAssistantNotConfigured, err.Error())
@@ -1056,7 +1058,7 @@ func (a *Agent) TestProvider(ctx context.Context, userID uuid.UUID) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	provider, err := a.newProvider(creds)
+	provider, err := a.newProvider(creds, "")
 	if err != nil {
 		return nil, err
 	}

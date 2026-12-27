@@ -627,3 +627,63 @@ func TestNew_ValidatesTheConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeGo_SendsItsIdentifyingHeaders(t *testing.T) {
+	preset, ok := PresetByID(ProviderOpenCodeGo)
+	if !ok || preset.CustomBaseURL || preset.BaseURL != "https://opencode.ai/inference/go/v1" || !preset.KeyRequired {
+		t.Fatalf("unexpected preset: %+v", preset)
+	}
+
+	log := &recorded{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"kimi-k3","object":"model"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	// The preset's address is fixed, so the stand-in server is wired in directly.
+	provider := newOpenAICompatible(Config{
+		Provider: ProviderOpenCodeGo, Model: "kimi-k3", APIKey: "oc-key", BaseURL: server.URL + "/v1",
+		UserAgent: "hlbuilder/9.9.9", SessionID: "thread-1", HTTPClient: SafeHTTPClient(true),
+	}, preset)
+	if _, err := provider.ListModels(context.Background()); err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	header := log.last(t).Header
+	if got := header.Get("User-Agent"); got != "hlbuilder/9.9.9" {
+		t.Errorf("user agent %q", got)
+	}
+	if got := header.Get("x-opencode-session"); got != "thread-1" {
+		t.Errorf("session header %q", got)
+	}
+	if got := header.Get("Authorization"); got != "Bearer oc-key" {
+		t.Errorf("authorization %q", got)
+	}
+
+	// Other providers must not receive the OpenCode header.
+	other := newOpenAICompatible(Config{
+		Provider: ProviderOpenAICompatible, Model: "m", APIKey: "k", BaseURL: server.URL + "/v1",
+		SessionID: "thread-1", HTTPClient: SafeHTTPClient(true),
+	}, Preset{ID: ProviderOpenAICompatible})
+	if _, err := other.ListModels(context.Background()); err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	if got := log.last(t).Header.Get("x-opencode-session"); got != "" {
+		t.Errorf("session header leaked to another provider: %q", got)
+	}
+
+	// Without a configured user agent it still names itself.
+	bare := newOpenAICompatible(Config{
+		Provider: ProviderOpenCodeGo, Model: "m", APIKey: "k", BaseURL: server.URL + "/v1", HTTPClient: SafeHTTPClient(true),
+	}, preset)
+	if _, err := bare.ListModels(context.Background()); err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	if got := log.last(t).Header.Get("User-Agent"); got != "hlbuilder" {
+		t.Errorf("default user agent %q", got)
+	}
+	if got := log.last(t).Header.Get("x-opencode-session"); got != "" {
+		t.Errorf("empty session id should send no header, got %q", got)
+	}
+}

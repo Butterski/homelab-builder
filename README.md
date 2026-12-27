@@ -49,7 +49,7 @@ A sophisticated backend microservice manages network addressing:
 
 ### 4. Design With an LLM
 - **MCP server**: Connect Claude Code, Cursor, VS Code or any MCP client to `/mcp` with a personal access token. The client can read your builds, search the catalogs and propose changes. See [docs/MCP.md](./docs/MCP.md).
-- **In-app assistant**: An optional chat panel in the builder, off by default. You bring your own provider and API key (Anthropic, OpenAI, Gemini, OpenRouter, Ollama or any OpenAI-compatible endpoint). It shows each step it takes while it works: what it reads, what it searches for and what came of it.
+- **In-app assistant**: An optional chat panel in the builder, off by default. You bring your own provider and API key (Anthropic, OpenAI, Gemini, OpenRouter, OpenCode Go, Ollama or any OpenAI-compatible endpoint). It shows each step it takes while it works: what it reads, what it searches for and what came of it.
 - **You approve every change**: An LLM never edits a build. It sends a proposal that you review on the canvas itself, drawn as the build would be with every change marked, and then apply or reject; one `Ctrl+Z` undoes an applied proposal.
 - **Keys you can verify**: Provider keys are stored AES-256-GCM encrypted and never sent back to the browser. The settings page shows the stored record and links to the code. See [docs/AI-ASSISTANT-SECURITY.md](./docs/AI-ASSISTANT-SECURITY.md).
 
@@ -109,7 +109,7 @@ The export is a set of files that run as they are. See [docs/DEPLOYMENT.md](./do
 | **IPAM Microservice**| Go 1.24+, Standard Library REST API |
 | **Database** | PostgreSQL 17 |
 | **Auth & Security** | Google OAuth 2.0 + JWT |
-| **Deploy** | Docker & Docker Compose |
+| **Deploy** | Docker Compose, Helm |
 
 ---
 
@@ -258,6 +258,16 @@ docker compose up -d --build
 
 # Open http://localhost:3000
 ```
+
+### Kubernetes
+
+A Helm chart is published to GitHub's container registry:
+
+```bash
+helm install hlb oci://ghcr.io/butterski/charts/homelab-builder --set secret.existingSecret=hlb-secrets
+```
+
+Create the `hlb-secrets` Secret first. The [chart README](./charts/homelab-builder/README.md#quick-start) shows how, and lists every value.
 
 ## 👨‍💻 Local Development
 

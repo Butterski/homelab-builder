@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" . "component" "backend") }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "homelab-builder.selectorLabels" (dict "root" . "component" "backend") | nindent 4 }}

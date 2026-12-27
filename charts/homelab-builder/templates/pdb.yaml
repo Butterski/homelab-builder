@@ -1,0 +1,20 @@
+{{- $components := dict "backend" .Values.backend "ipam" .Values.ipam "frontend" .Values.frontend }}
+{{- if .Values.postgresql.enabled }}
+{{- $_ := set $components "postgresql" .Values.postgresql }}
+{{- end }}
+{{- range $component, $v := $components }}
+{{- if $v.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "homelab-builder.componentName" (dict "root" $ "component" $component) }}
+  labels:
+    {{- include "homelab-builder.labels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  minAvailable: {{ $v.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "homelab-builder.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}
