@@ -5,7 +5,7 @@ import { Button } from '../../../components/ui/button';
 import { isNetworkNode } from '../../../lib/hardware-config';
 import { useBuilderStore } from '../store/builder-store';
 import { findPath } from '../lib/path';
-import { BELOW_HEADER_STYLE } from '../hooks/use-header-bottom';
+import { useBarPlacement } from '../hooks/use-header-bottom';
 
 /** The path finder: every hop between two devices and the slowest link on the way. */
 export function PathBar() {
@@ -39,13 +39,15 @@ export function PathBar() {
     () => (pathTool && toId ? findPath(hardwareNodes, edges, pathTool.fromId, toId) : null),
     [hardwareNodes, edges, pathTool, toId],
   );
+  const { ref, style } = useBarPlacement();
 
   if (!pathTool || !from) return null;
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4"
-      style={BELOW_HEADER_STYLE}
+      ref={ref}
+      className="pointer-events-none absolute z-20 flex justify-center px-4"
+      style={style}
       data-hide-export="true"
     >
       <div

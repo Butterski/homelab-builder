@@ -3,13 +3,14 @@ import { X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { useBuilderStore } from '../store/builder-store';
 import { blastSentence, type BlastResult } from '../lib/resilience/blast-radius';
-import { BELOW_HEADER_STYLE } from '../hooks/use-header-bottom';
+import { useBarPlacement } from '../hooks/use-header-bottom';
 
 /** The failure bar of "What if this fails?". */
 export function BlastRadiusBar({ result }: { result: BlastResult | null }) {
   const active = useBuilderStore(state => state.blastRadius !== null);
   const hardwareNodes = useBuilderStore(state => state.hardwareNodes);
   const endBlastRadius = useBuilderStore(state => state.endBlastRadius);
+  const { ref, style } = useBarPlacement();
 
   // The failed device was deleted.
   useEffect(() => {
@@ -22,8 +23,9 @@ export function BlastRadiusBar({ result }: { result: BlastResult | null }) {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4"
-      style={BELOW_HEADER_STYLE}
+      ref={ref}
+      className="pointer-events-none absolute z-20 flex justify-center px-4"
+      style={style}
       data-hide-export="true"
     >
       <div

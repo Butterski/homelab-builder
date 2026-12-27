@@ -545,7 +545,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
         onClose={() => setBlueprintCreatorOpen(false)}
         initialNode={selectedNode}
       />
-      <Card className="absolute right-8 top-8 z-10 flex max-h-[calc(100vh-6rem)] w-80 flex-col border-l bg-card shadow-none animate-in slide-in-from-right-10 max-md:left-2 max-md:right-2 max-md:top-2 max-md:w-auto max-md:max-h-[calc(100vh-5rem)]">
+      <Card className="builder-properties-panel absolute right-8 top-8 z-10 flex max-h-[calc(100vh-6rem)] w-80 flex-col border-l bg-card shadow-none animate-in slide-in-from-right-10 max-md:left-2 max-md:right-2 max-md:top-2 max-md:w-auto max-md:max-h-[calc(100vh-5rem)]">
         <CardHeader className="flex flex-row items-center justify-between py-3 bg-muted/50 border-b shrink-0">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
             Node Properties
