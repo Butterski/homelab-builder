@@ -23,6 +23,9 @@ function serializeTopologyMutation<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/** IPv6 planning of a build (settings.ipv6). */
+export type IPv6Settings = { enabled: boolean; prefix: string; subnets?: Record<string, number> };
+
 /**
  * What a build keeps besides its graph. The builder manages `setupDone`; the
  * planner's answers and keys written by older versions are sent back as loaded,
@@ -43,6 +46,8 @@ export type BuildSettings = {
   traffic?: { rules: TrafficRule[] };
   /** The backup jobs; their presence turns the backup checks on. */
   backups?: { jobs: BackupJob[] };
+  /** IPv6 planning: a /64 per network out of `prefix`; `subnets` pins a network's subnet id. */
+  ipv6?: IPv6Settings;
   [key: string]: unknown;
 };
 

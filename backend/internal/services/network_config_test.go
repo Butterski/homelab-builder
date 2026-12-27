@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/google/uuid"
 )
 
@@ -160,7 +161,7 @@ func TestNetworkConfigs_TrafficRules(t *testing.T) {
 	files := f.files(t)
 	mikrotik := files["mikrotik"]
 	for _, line := range []string{
-		"add list=hlb-router-lan address=192.168.1.1/24",
+		"add list=hlb-router-lan address=192.168.1.0/24",
 		"add chain=forward in-interface-list=WAN dst-address-list=hlb-router-lan protocol=tcp dst-port=443,8000-8100 action=accept",
 		"add chain=forward in-interface-list=WAN dst-address-list=hlb-router-lan protocol=udp dst-port=51820 action=accept",
 		"add chain=forward src-address-list=hlb-router-lan dst-address-list=!hlb-internal action=drop",
@@ -179,4 +180,53 @@ func TestNetworkConfigs_TrafficRules(t *testing.T) {
 	if !strings.Contains(files["opnsense"], "| Pass | TCP | any | hlb_router_lan | 443, 8000-8100 |") {
 		t.Fatalf("opnsense:\n%s", files["opnsense"])
 	}
+}
+
+func TestNetworkConfigs_IPv6(t *testing.T) {
+	f := newNetworkFixture(t, func(router string) map[string]any {
+		return map[string]any{
+			"ipv6": map[string]any{"enabled": true, "prefix": "fd00:1:2::/48"},
+			"traffic": map[string]any{"rules": []any{
+				map[string]any{"from": "internet", "to": router, "action": "allow", "ports": []string{"tcp/443"}},
+			}},
+		}
+	})
+	plan, err := f.ip.AddressPlan(f.build.ID)
+	if err != nil {
+		t.Fatalf("address plan: %v", err)
+	}
+	var nasV6, routerV6 string
+	for _, entry := range plan.Entries {
+		switch entry.Name {
+		case "Backup NAS":
+			nasV6 = entry.IPv6
+		case "Router":
+			routerV6 = entry.IPv6
+		}
+	}
+	if nasV6 == "" || !strings.HasSuffix(nasV6, "::"+f.nasIP[strings.LastIndex(f.nasIP, ".")+1:]) {
+		t.Fatalf("the NAS at %s has IPv6 %q", f.nasIP, nasV6)
+	}
+	if router := nodeByName(t, f.reload(t), "Router"); routerV6 == "" || !strings.HasSuffix(routerV6, "::1") || storedIPv6(router) != routerV6 {
+		t.Fatalf("the router's IPv6 %q, stored %s", routerV6, router.Details)
+	}
+	files := f.files(t)
+	if !strings.Contains(files["hosts"], nasV6+"\tbackup-nas.home.arpa backup-nas\n") {
+		t.Fatalf("hosts:\n%s", files["hosts"])
+	}
+	mikrotik := files["mikrotik"]
+	for _, line := range []string{"type=AAAA address=" + nasV6, "/ipv6 firewall filter", "/ipv6 firewall address-list"} {
+		if !strings.Contains(mikrotik, line) {
+			t.Fatalf("mikrotik lacks %q:\n%s", line, mikrotik)
+		}
+	}
+	if !strings.Contains(files["openwrt"], "uci set firewall.@rule[-1].family='ipv6'") || !strings.Contains(files["pihole"], "DHCPv6 reservations are not generated") {
+		t.Fatalf("openwrt:\n%s", files["openwrt"])
+	}
+}
+
+func storedIPv6(node models.Node) string {
+	details, _ := detailsMap(node.Details)
+	address, _ := details["ipv6"].(string)
+	return address
 }

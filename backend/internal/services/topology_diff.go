@@ -126,7 +126,7 @@ var derivedDetailKeys = map[string]bool{
 	"wan_ip": true, "lan_gateway_ip": true, "lan_subnet": true, "interfaces": true,
 	"virtual_network": true, "address_mode": true, "rack_position": true,
 	"dhcp_pool": true, "port_networks": true, "power_load": true, "poe_load": true,
-	"iface_addresses": true,
+	"iface_addresses": true, "ipv6": true,
 }
 
 // storedGame reads the game settings of a stored guest.

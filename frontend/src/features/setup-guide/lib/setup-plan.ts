@@ -1,3 +1,4 @@
+import { net64Of } from '@/lib/ipv6';
 import { isNetworkNode, isWifiAssociation } from '../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { hardwareTypeName as typeName } from '../../../lib/hardware-taxonomy';
@@ -397,6 +398,13 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
         text: `Set the LAN address of ${router.name} to ${withMask(router.ip, maskOf(router))}.`,
       });
     }
+    const lan64 = router.details?.ipv6 ? net64Of(router.details.ipv6) : '';
+    if (lan64) {
+      steps.push({
+        id: `ipv6:${router.id}`,
+        text: `Turn on IPv6 on ${router.name}: give its LAN the prefix ${lan64} and send router advertisements (SLAAC).`,
+      });
+    }
     const pool = router.details?.dhcp_pool;
     if (pool?.start && router.details?.dhcp_enabled !== false) {
       steps.push({
@@ -584,6 +592,7 @@ function hostSection(
       step(
         'address',
         `Give it the static address ${withMask(host.ip, maskOf(host), maskOf(gateway))}` +
+          (host.details?.ipv6 ? ` and the IPv6 address ${host.details.ipv6}/64` : '') +
           (gateway?.ip ? `, with ${gateway.ip} as its gateway.` : '.'),
       ),
     );

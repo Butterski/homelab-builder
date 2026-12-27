@@ -1,7 +1,8 @@
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { readPortConfig } from '@/features/builder/lib/port-config';
-import type { AddressMode } from '@/lib/address-mode';
-import type { HardwareNode, HardwareSpec, HostInterface, NetworkPlan, PortSettings } from '@/types';
+import { addressModeOf, type AddressMode } from '@/lib/address-mode';
+import { defaultIPv6Mode } from '@/lib/ipv6';
+import type { HardwareNode, HardwareSpec, HostInterface, IPv6Mode, NetworkPlan, PortSettings } from '@/types';
 import { prunePlan } from './plan-rules';
 
 // Every edit of the address plan goes through the builder store, and the
@@ -54,6 +55,63 @@ export function setGuestMode(hostId: string, vmId: string, mode: AddressMode, ip
   }
   if (mode !== 'auto') details.address_mode = mode;
   useBuilderStore.getState().updateVM(hostId, vmId, { details });
+}
+
+/**
+ * Writes `ipv6_mode` and `ipv6_address` into a copy of `target`. A mode equal
+ * to the default removes the key; the address is kept only with static, and
+ * an empty address removes it (the plan's mirrored address applies).
+ */
+function withIPv6<T extends { ipv6_mode?: IPv6Mode; ipv6_address?: string }>(
+  target: T,
+  fallback: IPv6Mode,
+  mode: IPv6Mode,
+  address?: string,
+): T {
+  const next = { ...target };
+  const kept = (address ?? next.ipv6_address ?? '').trim();
+  delete next.ipv6_mode;
+  delete next.ipv6_address;
+  if (mode !== fallback) next.ipv6_mode = mode;
+  if (mode === 'static' && kept) next.ipv6_address = kept;
+  return next;
+}
+
+/** Sets how a device gets its IPv6 address, and its own address for static. */
+export function setNodeIPv6(nodeId: string, mode: IPv6Mode, address?: string): void {
+  const node = editableNode(nodeId);
+  if (!node || node.type === 'router') return;
+  const details = withIPv6({ ...node.details }, defaultIPv6Mode(addressModeOf(node.details)), mode, address);
+  useBuilderStore.getState().updateHardware(nodeId, { details });
+}
+
+/** Sets how a guest gets its IPv6 address, and its own address for static. */
+export function setGuestIPv6(hostId: string, vmId: string, mode: IPv6Mode, address?: string): void {
+  const vm = editableNode(hostId)?.vms?.find(guest => guest.id === vmId);
+  if (!vm) return;
+  const onHostPorts = vm.type === 'container' && vm.details?.container_network !== 'macvlan';
+  const details = withIPv6(
+    { ...vm.details } as Record<string, unknown> & { ipv6_mode?: IPv6Mode; ipv6_address?: string },
+    defaultIPv6Mode(addressModeOf(vm.details), onHostPorts),
+    mode,
+    address,
+  );
+  useBuilderStore.getState().updateVM(hostId, vmId, { details });
+}
+
+/** Sets how a host's extra NIC or BMC port gets its IPv6 address, in `host_ifaces[handle]`. */
+export function setInterfaceIPv6(nodeId: string, handle: string, mode: IPv6Mode, address?: string): void {
+  const node = editableNode(nodeId);
+  if (!node) return;
+  const current: HostInterface = { ...node.details?.host_ifaces?.[handle] };
+  const iface = withIPv6(current, defaultIPv6Mode(current.mode ?? 'auto'), mode, address);
+  const ifaces = { ...node.details?.host_ifaces };
+  if (Object.keys(iface).length > 0) ifaces[handle] = iface;
+  else delete ifaces[handle];
+  const details: HardwareSpec = { ...node.details };
+  if (Object.keys(ifaces).length > 0) details.host_ifaces = ifaces;
+  else delete details.host_ifaces;
+  useBuilderStore.getState().updateHardware(nodeId, { details });
 }
 
 /** Replaces the owner's plan of one network; an empty plan removes its entry. */

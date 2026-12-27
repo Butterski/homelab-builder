@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { AddressMode } from '@/lib/address-mode';
-import type { NetworkPlan } from '@/types';
+import type { IPv6Mode, NetworkPlan } from '@/types';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 
 // Mirrors GET /api/builds/:id/address-plan: what hlbIPAM makes of the stored
@@ -37,6 +37,8 @@ export interface PlanNetwork {
   host_start: number;
   host_block: number;
   plan: NetworkPlan | null;
+  /** The network's /64 when IPv6 is planned. */
+  ipv6_prefix?: string;
 }
 
 export interface PlanEntry {
@@ -49,6 +51,9 @@ export interface PlanEntry {
   network_id: string | null;
   mode: AddressMode;
   ip: string;
+  /** With IPv6 on: the mode in effect, defaults included, and the address. */
+  ipv6_mode?: IPv6Mode;
+  ipv6?: string;
 }
 
 export interface PlanIssue {
@@ -64,6 +69,7 @@ export interface AddressPlan {
   networks: PlanNetwork[];
   entries: PlanEntry[];
   issues: PlanIssue[];
+  ipv6?: { enabled: boolean; prefix: string };
 }
 
 export const addressPlanApi = {

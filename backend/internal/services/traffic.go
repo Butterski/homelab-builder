@@ -264,6 +264,21 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 			})
 		}
 	}
+	if _, ipv6On := ReadIPv6Settings(build.Settings).prefix(); ipv6On {
+		for _, cell := range report.Cells {
+			if cell.From != TrafficInternet || cell.To == TrafficInternet || cell.Allowed == CellNone {
+				continue
+			}
+			ports := "every port"
+			if cell.Allowed == CellPorts {
+				ports = strings.Join(cell.Ports, ", ")
+			}
+			report.Issues = append(report.Issues, TrafficIssue{
+				Code: "ipv6_inbound_direct", Level: "info", From: cell.From, To: cell.To,
+				Message: fmt.Sprintf("With IPv6, the rule from the Internet reaches every device in %s on %s, not only one forwarded host.", zoneName(cell.To), ports),
+			})
+		}
+	}
 	for _, cell := range report.Cells {
 		if cell.To == TrafficInternet || cell.From == TrafficInternet || cell.Allowed != CellAll {
 			continue

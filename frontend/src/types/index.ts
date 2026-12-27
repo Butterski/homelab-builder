@@ -250,13 +250,23 @@ export interface HardwareSpec {
   host_ifaces?: Record<string, HostInterface>;
   bonds?: HostBond[];
   /** Derived on save: the address of each cabled secondary interface. */
-  iface_addresses?: Record<string, { ip: string; network_id: string }>;
+  iface_addresses?: Record<string, { ip: string; network_id: string; ipv6?: string }>;
+  /** How the device gets its IPv6 address; absent is the default of its IPv4 mode. */
+  ipv6_mode?: IPv6Mode;
+  /** The owner's IPv6 address, used only with ipv6_mode static. */
+  ipv6_address?: string;
+  /** Derived on save: the IPv6 address the plan gives the device. */
+  ipv6?: string;
 }
+
+export type IPv6Mode = 'static' | 'slaac' | 'dhcpv6' | 'none';
 
 export type InterfaceRole = 'data' | 'storage' | 'mgmt';
 
 export interface HostInterface {
   mode?: 'auto' | 'static' | 'dhcp' | 'none';
+  ipv6_mode?: IPv6Mode;
+  ipv6_address?: string;
   ip?: string;
   mac?: string;
   role?: InterfaceRole;

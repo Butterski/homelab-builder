@@ -185,6 +185,23 @@ func validateNodeAddress(node NodeDTO) error {
 	if mode == addressModeStatic && node.Type != "router" && !nonNetworkTypes[node.Type] && !isIPv4(node.IP) {
 		return errors.New("a static address needs a valid IPv4 address")
 	}
+	if err := validateIPv6Device(node.Details); err != nil {
+		return err
+	}
+	if ifaces, ok := node.Details["host_ifaces"].(map[string]any); ok {
+		handles := make([]string, 0, len(ifaces))
+		for handle := range ifaces {
+			handles = append(handles, handle)
+		}
+		sort.Strings(handles)
+		for _, handle := range handles {
+			if entry, ok := ifaces[handle].(map[string]any); ok {
+				if err := validateIPv6Device(entry); err != nil {
+					return fmt.Errorf("interface %s: %w", handle, err)
+				}
+			}
+		}
+	}
 	value, present := node.Details["address_plan"]
 	if !present || value == nil {
 		return nil
@@ -226,7 +243,7 @@ func validateGuestAddress(vm VMDTO) error {
 			return errors.New("a static address needs a valid IPv4 static_ip")
 		}
 	}
-	return nil
+	return validateIPv6Device(vm.Details)
 }
 
 // planKeyAllowed reports whether key names a network the node can serve: its
@@ -415,6 +432,13 @@ type AddressPlan struct {
 	Networks []AddressNetwork       `json:"networks"`
 	Entries  []AddressEntry         `json:"entries"`
 	Issues   []AddressIssue         `json:"issues"`
+	IPv6     *AddressPlanIPv6       `json:"ipv6,omitempty"`
+}
+
+// AddressPlanIPv6 is the IPv6 prefix every network takes its /64 from.
+type AddressPlanIPv6 struct {
+	Enabled bool   `json:"enabled"`
+	Prefix  string `json:"prefix"`
 }
 
 // AddressZone is where hlbIPAM places a device type by default.
@@ -442,6 +466,7 @@ type AddressNetwork struct {
 	HostStart   int            `json:"host_start"`
 	HostBlock   int            `json:"host_block"`
 	Plan        NetworkPlan    `json:"plan"`
+	IPv6Prefix  string         `json:"ipv6_prefix,omitempty"`
 }
 
 // AddressEntry is the address of one networked device or guest.
@@ -454,6 +479,8 @@ type AddressEntry struct {
 	NetworkID *string `json:"network_id"`
 	Mode      string  `json:"mode"`
 	IP        string  `json:"ip"`
+	IPv6Mode  string  `json:"ipv6_mode,omitempty"`
+	IPv6      string  `json:"ipv6,omitempty"`
 }
 
 // AddressIssue is a conflict (error) or a warning hlbIPAM reported.
@@ -467,7 +494,7 @@ type AddressIssue struct {
 // writing anything, and describes its networks.
 func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 	var build models.Build
-	if err := s.db.Select("id", "revision").First(&build, "id = ?", buildID).Error; err != nil {
+	if err := s.db.Select("id", "revision", "settings").First(&build, "id = ?", buildID).Error; err != nil {
 		return nil, err
 	}
 	nodes, edges, err := loadTopology(s.db, buildID)
@@ -528,6 +555,7 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 			network.HostStart, network.HostBlock = rr.HostStart, rr.HostBlock
 			network.Free = max(rr.Capacity-rr.Assigned-rr.DHCPSize, 0)
 		}
+		network.Subnet = networkCIDR(network.Subnet)
 		view.Networks = append(view.Networks, network)
 	}
 
@@ -591,6 +619,10 @@ func (s *IPService) AddressPlan(buildID uuid.UUID) (*AddressPlan, error) {
 	for _, issue := range result.Warnings {
 		view.Issues = append(view.Issues, AddressIssue{NodeID: issue.NodeID, Message: issue.Message, Level: "warning"})
 	}
+	if settings := ReadIPv6Settings(build.Settings); settings.Enabled {
+		build.Nodes = nodes
+		applyIPv6(view, &build, settings)
+	}
 	return view, nil
 }
 
@@ -616,4 +648,15 @@ func (s *IPService) callZones() (map[string]AddressZone, error) {
 		payload.Zones = map[string]AddressZone{}
 	}
 	return payload.Zones, nil
+}
+
+// networkCIDR turns a gateway with its mask, as hlbIPAM answers it
+// ("192.168.1.1/24" or "192.168.1.1/255.255.255.0"), into the network
+// ("192.168.1.0/24"). A value it cannot read is returned unchanged.
+func networkCIDR(subnet string) string {
+	address, mask, _ := strings.Cut(subnet, "/")
+	if prefix, _, ok := gatewayNetwork(address, mask); ok {
+		return prefix.Masked().String()
+	}
+	return subnet
 }

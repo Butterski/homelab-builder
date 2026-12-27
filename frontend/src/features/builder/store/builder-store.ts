@@ -24,6 +24,7 @@ import {
   type BuildEdgeInput,
   type BuildNodeInput,
   type BuildSettings,
+  type IPv6Settings,
   type CreateBuildParams,
 } from '../api/builds';
 import {
@@ -69,6 +70,7 @@ const DERIVED_DETAIL_KEYS: Array<keyof HardwareSpec> = [
   'poe_load',
   'port_networks',
   'iface_addresses',
+  'ipv6',
 ];
 
 function mergeServerDetails(local: HardwareSpec | undefined, server: HardwareSpec): HardwareSpec {
@@ -438,6 +440,8 @@ interface BuilderState {
   setTrafficRules: (rules: TrafficRule[]) => void;
   /** The backup jobs; null deletes settings.backups. Refused during a review. */
   setBackupJobs: (jobs: BackupJob[] | null) => void;
+  /** IPv6 planning of the build; null removes it. Refused during a review. */
+  setIPv6Settings: (settings: IPv6Settings | null) => void;
 
   // Visual Preferences
   edgePreferences: EdgePreferences;
@@ -644,6 +648,14 @@ export const useBuilderStore = create<BuilderState>()(
             return { buildSettings: rest };
           }
           return { buildSettings: { ...state.buildSettings, backups: { jobs } } };
+        }),
+      setIPv6Settings: settings =>
+        set(state => {
+          if (state.proposalPreview) return state;
+          const next: BuildSettings = { ...state.buildSettings };
+          if (settings) next.ipv6 = settings;
+          else delete next.ipv6;
+          return { buildSettings: next };
         }),
       historyPast: [],
       historyFuture: [],

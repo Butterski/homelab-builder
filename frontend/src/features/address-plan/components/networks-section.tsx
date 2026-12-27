@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import type { AddressPlan, PlanIssue } from '../api/address-plan';
+import { useBuilderStore } from '@/features/builder/store/builder-store';
+import { IPv6Section, SubnetInput } from './ipv6-section';
 import { IssueList } from './issue-list';
 import { NetworkEditor } from './network-editor';
 
@@ -14,19 +16,24 @@ export function NetworksSection({
   locked: boolean;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const ipv6 = useBuilderStore(state => state.buildSettings.ipv6?.enabled ?? false);
   const selected =
     plan.networks.find(network => network.id === selectedId) ?? plan.networks[0] ?? null;
 
   if (!selected) {
     return (
-      <p className="app-empty-state text-sm text-muted-foreground">
-        There is no network yet. Add a router and connect devices to it.
-      </p>
+      <div className="space-y-6">
+        <IPv6Section locked={locked} />
+        <p className="app-empty-state text-sm text-muted-foreground">
+          There is no network yet. Add a router and connect devices to it.
+        </p>
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
+      <IPv6Section locked={locked} />
       <div className="app-table-scroll">
         <table className="app-table min-w-[48rem]">
           <thead>
@@ -45,6 +52,8 @@ export function NetworksSection({
               <th scope="col" className="is-end">
                 Free
               </th>
+              {ipv6 && <th scope="col">IPv6</th>}
+              {ipv6 && <th scope="col">Subnet</th>}
             </tr>
           </thead>
           <tbody>
@@ -72,6 +81,17 @@ export function NetworksSection({
                 <td className="is-figure is-end">{network.capacity}</td>
                 <td className="is-figure is-end">{network.assigned}</td>
                 <td className="is-figure is-end">{network.free}</td>
+                {ipv6 && <td className="is-figure">{network.ipv6_prefix || '-'}</td>}
+                {ipv6 && (
+                  <td>
+                    <SubnetInput
+                      key={String(plan.revision)}
+                      networkId={network.id}
+                      name={network.name}
+                      locked={locked}
+                    />
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

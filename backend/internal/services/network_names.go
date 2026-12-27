@@ -62,6 +62,7 @@ func uniqueLabels(names, fallbacks []string) []string {
 // need to know about it.
 type networkHost struct {
 	ID, Kind, Name, Label, Type, IP, MAC, Mode, NetworkID string
+	IPv6                                                  string // the static IPv6 address; empty without one
 	Container                                             bool
 	HostID                                                string
 }
@@ -138,7 +139,7 @@ func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
 	hosts := make([]networkHost, 0, len(plan.Entries))
 	for _, entry := range plan.Entries {
 		host := networkHost{
-			ID: entry.ID, Kind: entry.Kind, Name: entry.Name, Type: entry.Type, IP: entry.IP,
+			ID: entry.ID, Kind: entry.Kind, Name: entry.Name, Type: entry.Type, IP: entry.IP, IPv6: entry.IPv6,
 			MAC: strings.TrimSpace(macByID[entry.ID]), Mode: entry.Mode, HostID: entry.HostID,
 			Container: containers[entry.ID], Label: labels[entry.ID],
 		}

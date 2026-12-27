@@ -223,3 +223,20 @@ func TestValidateNetwork_TrafficIssuesOnlyWithRules(t *testing.T) {
 		t.Fatalf("validation lacks the DNS warning: %s", body)
 	}
 }
+
+func TestTrafficReport_IPv6InboundDirect(t *testing.T) {
+	f := newTrafficFixture()
+	rule := TrafficRule{From: TrafficInternet, To: f.zoneB, Action: TrafficAllow, Ports: []string{"tcp/25565"}}
+	if issue := findIssue(f.report(rule), "ipv6_inbound_direct"); issue != nil {
+		t.Fatalf("without IPv6: %+v", issue)
+	}
+	f.build.Settings = rawDetails(map[string]any{
+		"traffic": TrafficSettings{Rules: []TrafficRule{rule}},
+		"ipv6":    map[string]any{"enabled": true, "prefix": "fd00:1::/48"},
+	})
+	issue := findIssue(TrafficReportFor(f.build, f.plan), "ipv6_inbound_direct")
+	if issue == nil || issue.Level != "info" || issue.To != f.zoneB ||
+		issue.Message != "With IPv6, the rule from the Internet reaches every device in Lab · LAN on tcp/25565, not only one forwarded host." {
+		t.Fatalf("with IPv6: %+v", issue)
+	}
+}

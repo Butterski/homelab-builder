@@ -44,6 +44,24 @@ type netConfig struct {
 	noMAC        []networkHost // hosts that should, but have no MAC yet
 	aliases      []zoneAlias
 	aliasByZone  map[string]zoneAlias
+	ipv6         bool              // the plan gives every network a /64
+	v6ByZone     map[string]string // zone id -> /64
+}
+
+// zoneSubnet is the IPv4 subnet of a zone, or its /64 when v6; empty when it has none.
+func (n *netConfig) zoneSubnet(zoneID string, v6 bool) string {
+	if v6 {
+		return n.v6ByZone[zoneID]
+	}
+	return n.aliasByZone[zoneID].zone.Subnet
+}
+
+// dhcpv6Note ends every file of a plan with IPv6.
+func (n *netConfig) dhcpv6Note(prefix string) string {
+	if !n.ipv6 {
+		return ""
+	}
+	return "\n" + prefix + "DHCPv6 reservations are not generated: devices set to DHCPv6 take addresses from the router's pool.\n"
 }
 
 func (n *netConfig) fqdn(host networkHost) string { return host.Label + "." + n.domain }
@@ -157,18 +175,27 @@ func newNetConfig(build *models.Build, plan *AddressPlan) *netConfig {
 		build: build, domain: domain, traffic: traffic,
 		report:      TrafficReportFor(build, plan),
 		aliasByZone: map[string]zoneAlias{},
+		ipv6:        plan.IPv6 != nil,
+		v6ByZone:    map[string]string{},
+	}
+	for _, network := range plan.Networks {
+		if network.IPv6Prefix != "" {
+			n.v6ByZone[network.ID] = network.IPv6Prefix
+		}
 	}
 	networks := networkByID(plan)
 	hostIP := map[string]string{}
+	hostIPv6 := map[string]string{}
 	for _, entry := range plan.Entries {
 		if entry.Kind == "node" {
 			hostIP[entry.ID] = entry.IP
+			hostIPv6[entry.ID] = entry.IPv6
 		}
 	}
 	for _, host := range collectHosts(plan, build) {
 		if host.Container {
 			// A container answers on its host's address and gets no reservation.
-			host.IP = hostIP[host.HostID]
+			host.IP, host.IPv6 = hostIP[host.HostID], hostIPv6[host.HostID]
 			if host.IP != "" {
 				n.records = append(n.records, host)
 			}
@@ -261,10 +288,14 @@ func (n *netConfig) hostsFile() string {
 	out.WriteString("\n")
 	for _, host := range n.records {
 		fmt.Fprintf(&out, "%s\t%s %s\n", host.IP, n.fqdn(host), host.Label)
+		if host.IPv6 != "" {
+			fmt.Fprintf(&out, "%s\t%s %s\n", host.IPv6, n.fqdn(host), host.Label)
+		}
 	}
 	if len(n.records) == 0 {
 		out.WriteString("# No device has an address yet.\n")
 	}
+	out.WriteString(n.dhcpv6Note("# "))
 	return out.String()
 }
 
@@ -297,59 +328,88 @@ func (n *netConfig) openWrt() string {
 	out.WriteString(n.noMACComment("#"))
 	first := true
 	for _, host := range n.records {
-		if reserved[host.ID] {
+		if reserved[host.ID] && host.IPv6 == "" {
 			continue
 		}
 		if first {
 			out.WriteString("\n# DNS records (hlbuilder)\n")
 			first = false
 		}
-		out.WriteString("uci add dhcp domain\n")
-		fmt.Fprintf(&out, "uci set dhcp.@domain[-1].name=%s\n", shellQuote(n.fqdn(host)))
-		fmt.Fprintf(&out, "uci set dhcp.@domain[-1].ip=%s\n", shellQuote(host.IP))
+		if !reserved[host.ID] {
+			out.WriteString("uci add dhcp domain\n")
+			fmt.Fprintf(&out, "uci set dhcp.@domain[-1].name=%s\n", shellQuote(n.fqdn(host)))
+			fmt.Fprintf(&out, "uci set dhcp.@domain[-1].ip=%s\n", shellQuote(host.IP))
+		}
+		if host.IPv6 != "" {
+			out.WriteString("uci add dhcp domain\n")
+			fmt.Fprintf(&out, "uci set dhcp.@domain[-1].name=%s\n", shellQuote(n.fqdn(host)))
+			fmt.Fprintf(&out, "uci set dhcp.@domain[-1].ip=%s\n", shellQuote(host.IPv6))
+		}
 	}
 
 	if n.firewall() {
 		out.WriteString("\n# Traffic rules (hlbuilder)\n")
-		rule := func(fields [][2]string) {
+		write := func(fields [][2]string) {
 			out.WriteString("uci add firewall rule\n")
 			for _, field := range fields {
 				fmt.Fprintf(&out, "uci set firewall.@rule[-1].%s=%s\n", field[0], shellQuote(field[1]))
 			}
 		}
+		// rule writes a rule for IPv4 and, with IPv6, again for the /64s;
+		// a rule naming a zone without a /64 has no IPv6 twin.
+		rule := func(fields func(v6 bool) [][2]string) {
+			if !n.ipv6 {
+				write(fields(false))
+				return
+			}
+			write(append(fields(false), [2]string{"family", "ipv4"}))
+			twin := fields(true)
+			for _, field := range twin {
+				if (field[0] == "src_ip" || field[0] == "dest_ip") && field[1] == "" {
+					return
+				}
+			}
+			write(append(twin, [2]string{"family", "ipv6"}))
+		}
 		for _, cell := range n.allowCells() {
 			for _, group := range cellGroups(cell) {
-				fields := [][2]string{{"name", fmt.Sprintf("hlbuilder %s→%s", n.zoneName(cell.From), n.zoneName(cell.To))}}
-				if cell.From == TrafficInternet {
-					fields = append(fields, [2]string{"src", "wan"})
-				} else {
-					fields = append(fields, [2]string{"src", "*"}, [2]string{"src_ip", n.aliasByZone[cell.From].zone.Subnet})
-				}
-				fields = append(fields, [2]string{"dest", "*"}, [2]string{"dest_ip", n.aliasByZone[cell.To].zone.Subnet})
-				switch group.Proto {
-				case "any":
-					fields = append(fields, [2]string{"proto", "all"})
-				case "icmp":
-					fields = append(fields, [2]string{"proto", "icmp"})
-				default:
-					fields = append(fields, [2]string{"proto", group.Proto}, [2]string{"dest_port", strings.Join(group.Ports, " ")})
-				}
-				rule(append(fields, [2]string{"target", "ACCEPT"}))
+				rule(func(v6 bool) [][2]string {
+					fields := [][2]string{{"name", fmt.Sprintf("hlbuilder %s→%s", n.zoneName(cell.From), n.zoneName(cell.To))}}
+					if cell.From == TrafficInternet {
+						fields = append(fields, [2]string{"src", "wan"})
+					} else {
+						fields = append(fields, [2]string{"src", "*"}, [2]string{"src_ip", n.zoneSubnet(cell.From, v6)})
+					}
+					fields = append(fields, [2]string{"dest", "*"}, [2]string{"dest_ip", n.zoneSubnet(cell.To, v6)})
+					switch group.Proto {
+					case "any":
+						fields = append(fields, [2]string{"proto", "all"})
+					case "icmp":
+						fields = append(fields, [2]string{"proto", "icmp"})
+					default:
+						fields = append(fields, [2]string{"proto", group.Proto}, [2]string{"dest_port", strings.Join(group.Ports, " ")})
+					}
+					return append(fields, [2]string{"target", "ACCEPT"})
+				})
 			}
 		}
 		for _, cell := range n.blockedPairs() {
-			rule([][2]string{
-				{"name", fmt.Sprintf("hlbuilder %s→%s blocked", n.zoneName(cell.From), n.zoneName(cell.To))},
-				{"src", "*"}, {"src_ip", n.aliasByZone[cell.From].zone.Subnet},
-				{"dest", "*"}, {"dest_ip", n.aliasByZone[cell.To].zone.Subnet},
-				{"proto", "all"}, {"target", "REJECT"},
+			rule(func(v6 bool) [][2]string {
+				return [][2]string{
+					{"name", fmt.Sprintf("hlbuilder %s→%s blocked", n.zoneName(cell.From), n.zoneName(cell.To))},
+					{"src", "*"}, {"src_ip", n.zoneSubnet(cell.From, v6)},
+					{"dest", "*"}, {"dest_ip", n.zoneSubnet(cell.To, v6)},
+					{"proto", "all"}, {"target", "REJECT"},
+				}
 			})
 		}
 		for _, cell := range n.internetBlocks() {
-			rule([][2]string{
-				{"name", fmt.Sprintf("hlbuilder %s→Internet blocked", n.zoneName(cell.From))},
-				{"src", "*"}, {"src_ip", n.aliasByZone[cell.From].zone.Subnet},
-				{"dest", "wan"}, {"proto", "all"}, {"target", "REJECT"},
+			rule(func(v6 bool) [][2]string {
+				return [][2]string{
+					{"name", fmt.Sprintf("hlbuilder %s→Internet blocked", n.zoneName(cell.From))},
+					{"src", "*"}, {"src_ip", n.zoneSubnet(cell.From, v6)},
+					{"dest", "wan"}, {"proto", "all"}, {"target", "REJECT"},
+				}
 			})
 		}
 	}
@@ -362,6 +422,7 @@ func (n *netConfig) openWrt() string {
 	if n.firewall() {
 		out.WriteString("/etc/init.d/firewall restart\n")
 	}
+	out.WriteString(n.dhcpv6Note("# "))
 	return out.String()
 }
 
@@ -382,6 +443,9 @@ func (n *netConfig) mikroTik() string {
 		out.WriteString("\n/ip dns static\n")
 		for _, host := range n.records {
 			fmt.Fprintf(&out, "add name=%s address=%s comment=\"hlbuilder\"\n", n.fqdn(host), host.IP)
+			if host.IPv6 != "" {
+				fmt.Fprintf(&out, "add name=%s type=AAAA address=%s comment=\"hlbuilder\"\n", n.fqdn(host), host.IPv6)
+			}
 		}
 	}
 	if len(n.reservations) > 0 {
@@ -399,17 +463,51 @@ func (n *netConfig) mikroTik() string {
 		for _, alias := range n.aliases {
 			fmt.Fprintf(&out, "add list=hlb-internal address=%s comment=\"hlbuilder\"\n", alias.zone.Subnet)
 		}
+		if n.ipv6 && len(n.v6ByZone) > 0 {
+			out.WriteString("\n/ipv6 firewall address-list\n")
+			for _, alias := range n.aliases {
+				if v6 := n.v6ByZone[alias.zone.ID]; v6 != "" {
+					fmt.Fprintf(&out, "add list=%s address=%s comment=%s\n", alias.routerOSList(), v6, routerOSQuote("hlbuilder "+alias.zone.Name))
+				}
+			}
+			for _, alias := range n.aliases {
+				if v6 := n.v6ByZone[alias.zone.ID]; v6 != "" {
+					fmt.Fprintf(&out, "add list=hlb-internal address=%s comment=\"hlbuilder\"\n", v6)
+				}
+			}
+		}
 	}
-	if !n.firewall() {
-		return out.String()
+	if n.firewall() {
+		n.routerOSFilter(&out, "/ip firewall filter", false)
+		if n.ipv6 {
+			n.routerOSFilter(&out, "/ipv6 firewall filter", true)
+		}
 	}
-	out.WriteString("\n/ip firewall filter\n")
+	out.WriteString(n.dhcpv6Note("# "))
+	return out.String()
+}
+
+// routerOSFilter writes the forward rules of the traffic matrix, for IPv4 or
+// for the /64s; with IPv6, a rule naming a zone without a /64 is left out.
+func (n *netConfig) routerOSFilter(out *strings.Builder, menu string, v6 bool) {
+	has := func(zoneID string) bool { return zoneID == TrafficInternet || n.zoneSubnet(zoneID, v6) != "" }
+	icmp := "icmp"
+	if v6 {
+		icmp = "icmpv6"
+	}
+	fmt.Fprintf(out, "\n%s\n", menu)
 	out.WriteString("add chain=forward connection-state=established,related action=accept comment=\"hlbuilder\"\n")
 	for _, cell := range n.internetBlocks() {
-		fmt.Fprintf(&out, "add chain=forward src-address-list=%s dst-address-list=!hlb-internal action=drop comment=%s\n",
+		if !has(cell.From) {
+			continue
+		}
+		fmt.Fprintf(out, "add chain=forward src-address-list=%s dst-address-list=!hlb-internal action=drop comment=%s\n",
 			n.aliasByZone[cell.From].routerOSList(), routerOSQuote(fmt.Sprintf("hlbuilder %s → Internet blocked", n.zoneName(cell.From))))
 	}
 	for _, cell := range n.allowCells() {
+		if !has(cell.From) || !has(cell.To) {
+			continue
+		}
 		source := "src-address-list=" + n.aliasByZone[cell.From].routerOSList()
 		if cell.From == TrafficInternet {
 			source = "in-interface-list=WAN"
@@ -419,11 +517,11 @@ func (n *netConfig) mikroTik() string {
 			switch group.Proto {
 			case "any":
 			case "icmp":
-				match = " protocol=icmp"
+				match = " protocol=" + icmp
 			default:
 				match = fmt.Sprintf(" protocol=%s dst-port=%s", group.Proto, strings.Join(group.Ports, ","))
 			}
-			fmt.Fprintf(&out, "add chain=forward %s dst-address-list=%s%s action=accept comment=%s\n",
+			fmt.Fprintf(out, "add chain=forward %s dst-address-list=%s%s action=accept comment=%s\n",
 				source, n.aliasByZone[cell.To].routerOSList(), match,
 				routerOSQuote(fmt.Sprintf("hlbuilder %s → %s", n.zoneName(cell.From), n.zoneName(cell.To))))
 		}
@@ -431,7 +529,6 @@ func (n *netConfig) mikroTik() string {
 	if len(n.aliases) > 0 {
 		out.WriteString("add chain=forward src-address-list=hlb-internal dst-address-list=hlb-internal action=drop comment=\"hlbuilder: zones are separated unless allowed\"\n")
 	}
-	return out.String()
 }
 
 // ── Pi-hole v6 ──────────────────────────────────────────────────────────────
@@ -449,6 +546,9 @@ func (n *netConfig) piHole() string {
 	out.WriteString("\n[dns]\nhosts = [\n")
 	for _, host := range n.records {
 		fmt.Fprintf(&out, "  %s,\n", tomlString(fmt.Sprintf("%s %s %s", host.IP, n.fqdn(host), host.Label)))
+		if host.IPv6 != "" {
+			fmt.Fprintf(&out, "  %s,\n", tomlString(fmt.Sprintf("%s %s %s", host.IPv6, n.fqdn(host), host.Label)))
+		}
 	}
 	out.WriteString("]\n\n[dhcp]\nhosts = [\n")
 	for _, host := range n.reservations {
@@ -456,6 +556,7 @@ func (n *netConfig) piHole() string {
 	}
 	out.WriteString("]\n")
 	out.WriteString(n.noMACComment("#"))
+	out.WriteString(n.dhcpv6Note("# "))
 	return out.String()
 }
 
@@ -468,6 +569,9 @@ func (n *netConfig) adGuard() string {
 	out.WriteString("\nfiltering:\n  rewrites:\n")
 	for _, host := range n.records {
 		fmt.Fprintf(&out, "    - domain: %s\n      answer: %s\n      enabled: true\n", n.fqdn(host), host.IP)
+		if host.IPv6 != "" {
+			fmt.Fprintf(&out, "    - domain: %s\n      answer: %s\n      enabled: true\n", n.fqdn(host), host.IPv6)
+		}
 	}
 	if len(n.records) == 0 {
 		out.WriteString("    []\n")
@@ -480,6 +584,7 @@ func (n *netConfig) adGuard() string {
 		}
 	}
 	out.WriteString(n.noMACComment("#"))
+	out.WriteString(n.dhcpv6Note("# "))
 	return out.String()
 }
 
@@ -523,8 +628,13 @@ func (n *netConfig) aliasRows() [][]string {
 	rows := make([][]string, 0, len(n.aliases)+1)
 	subnets := make([]string, 0, len(n.aliases))
 	for _, alias := range n.aliases {
-		rows = append(rows, []string{alias.name, "Network(s)", alias.zone.Subnet, "hlbuilder " + alias.zone.Name})
+		content := alias.zone.Subnet
 		subnets = append(subnets, alias.zone.Subnet)
+		if v6 := n.v6ByZone[alias.zone.ID]; n.ipv6 && v6 != "" {
+			content += ", " + v6
+			subnets = append(subnets, v6)
+		}
+		rows = append(rows, []string{alias.name, "Network(s)", content, "hlbuilder " + alias.zone.Name})
 	}
 	if len(subnets) > 0 {
 		rows = append(rows, []string{"hlb_internal", "Network(s)", strings.Join(subnets, ", "), "hlbuilder: every network"})
@@ -569,7 +679,7 @@ func (n *netConfig) markdownRules(out *strings.Builder, menu string) {
 			rows = append(rows, []string{"Block", "any", alias.name, "any", "any", fmt.Sprintf("hlbuilder %s → Internet blocked", alias.zone.Name)})
 		}
 		fmt.Fprintf(out, "## %s → %s\n\n", menu, markdownCell(alias.zone.Name))
-		markdownTable(out, header, rows)
+		n.ruleTable(out, header, rows)
 		out.WriteString("\nKeep the Pass rules above the Block rules; rules are matched top to bottom.\n\n")
 	}
 	var wan [][]string
@@ -584,9 +694,23 @@ func (n *netConfig) markdownRules(out *strings.Builder, menu string) {
 	}
 	if len(wan) > 0 {
 		fmt.Fprintf(out, "## %s → WAN\n\n", menu)
-		markdownTable(out, header, wan)
+		n.ruleTable(out, header, wan)
 		out.WriteString("\nAdd a matching port forward under Firewall → NAT for each of these.\n\n")
 	}
+}
+
+// ruleTable writes a firewall table; with IPv6 every rule covers both versions.
+func (n *netConfig) ruleTable(out *strings.Builder, header []string, rows [][]string) {
+	if !n.ipv6 {
+		markdownTable(out, header, rows)
+		return
+	}
+	header = append([]string{header[0], "TCP/IP version"}, header[1:]...)
+	versioned := make([][]string, len(rows))
+	for i, row := range rows {
+		versioned[i] = append([]string{row[0], "IPv4+IPv6"}, row[1:]...)
+	}
+	markdownTable(out, header, versioned)
 }
 
 func (n *netConfig) opnSense() string {
@@ -600,6 +724,9 @@ func (n *netConfig) opnSense() string {
 	rows := make([][]string, 0, len(n.records))
 	for _, host := range n.records {
 		rows = append(rows, []string{host.Label, n.domain, host.IP, reserved[host.ID], "hlbuilder " + host.Name})
+		if host.IPv6 != "" {
+			rows = append(rows, []string{host.Label, n.domain, host.IPv6, "", "hlbuilder " + host.Name})
+		}
 	}
 	markdownTable(&out, []string{"Host", "Domain", "IP address", "Hardware address", "Description"}, rows)
 	out.WriteString("\n")
@@ -610,6 +737,7 @@ func (n *netConfig) opnSense() string {
 		out.WriteString("\n")
 	}
 	n.markdownRules(&out, "Firewall → Rules")
+	out.WriteString(n.dhcpv6Note(""))
 	return out.String()
 }
 
@@ -640,6 +768,9 @@ func (n *netConfig) pfSense() string {
 	rows := make([][]string, 0, len(n.records))
 	for _, host := range n.records {
 		rows = append(rows, []string{host.Label, n.domain, host.IP, "hlbuilder " + host.Name})
+		if host.IPv6 != "" {
+			rows = append(rows, []string{host.Label, n.domain, host.IPv6, "hlbuilder " + host.Name})
+		}
 	}
 	markdownTable(&out, []string{"Host", "Domain", "IP", "Description"}, rows)
 	out.WriteString("\n")
@@ -649,5 +780,6 @@ func (n *netConfig) pfSense() string {
 		out.WriteString("\n")
 	}
 	n.markdownRules(&out, "Firewall → Rules")
+	out.WriteString(n.dhcpv6Note(""))
 	return out.String()
 }

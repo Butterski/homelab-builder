@@ -189,6 +189,21 @@ describe('buildSetupPlan', () => {
     expect(network.warning).toBeUndefined();
   });
 
+  it('turns IPv6 on at a router that has an IPv6 address', () => {
+    const { nodes, links, services } = homelab();
+    const withIPv6 = nodes.map(item =>
+      item.type === 'router'
+        ? { ...item, details: { ...item.details, ipv6: 'fd12:3456:789a:0::1' } }
+        : item,
+    );
+    const network = section(buildSetupPlan({ nodes: withIPv6, links, services }), 'network');
+
+    expect(texts(network)).toContain(
+      'Turn on IPv6 on Lab Router: give its LAN the prefix fd12:3456:789a::/64 and send router advertisements (SLAAC).',
+    );
+    expect(sectionStepIds(network).some(id => id.includes('ipv6:router'))).toBe(true);
+  });
+
   it('says so when a device has no address', () => {
     const { nodes, links, services } = homelab();
     const plan = buildSetupPlan({

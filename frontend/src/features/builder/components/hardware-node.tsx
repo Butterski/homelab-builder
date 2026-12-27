@@ -1004,6 +1004,15 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                   </div>
                 )}
 
+                {isNetworkNode(nodeData.type) && nodeData.details?.ipv6 && (
+                  <div className="node-telemetry-cell col-span-full">
+                    <span className="node-telemetry-label">IPv6:</span>
+                    <span className="node-telemetry-value font-mono text-[10px] text-muted-foreground truncate">
+                      {nodeData.details.ipv6}
+                    </span>
+                  </div>
+                )}
+
                 {isDualHomedGateway && (
                   <div className="node-telemetry-cell">
                     <span className="node-telemetry-label">LAN GW:</span>

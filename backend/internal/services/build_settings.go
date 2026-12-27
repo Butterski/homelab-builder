@@ -101,6 +101,11 @@ func validateBuildSettings(settings map[string]any) error {
 			return fmt.Errorf("%w: settings.timezone is not a known time zone", ErrInvalidTopology)
 		}
 	}
+	if raw, ok := settings["ipv6"]; ok {
+		if err := validateIPv6Settings(raw); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidTopology, err)
+		}
+	}
 	if raw, ok := settings["traffic"]; ok {
 		encoded, err := json.Marshal(raw)
 		if err != nil {

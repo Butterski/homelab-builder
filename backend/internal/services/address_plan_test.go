@@ -233,6 +233,10 @@ func TestAddressPlan_DescribesNetworksAndEntries(t *testing.T) {
 	if port.Kind != "port" || port.Key != "eth1" || port.Name != "Router · eth1" || port.NodeID != routerID || port.Plan.HostBlock != 4 {
 		t.Fatalf("port network: %+v", port)
 	}
+	// The router stores a dotted mask; the plan gives the network, not the gateway.
+	if lan.Subnet != "192.168.1.0/24" || lan.Gateway != "192.168.1.1" || port.Subnet != "192.168.10.0/24" {
+		t.Fatalf("subnets: LAN %s via %s, port %s", lan.Subnet, lan.Gateway, port.Subnet)
+	}
 
 	entries := map[string]AddressEntry{}
 	for _, entry := range view.Entries {
@@ -286,5 +290,18 @@ func TestCalculateNetwork_RouterGuestSharesRouterAddress(t *testing.T) {
 	}
 	if ip := fetchIP(t, tx, sw.ID); ip == "" || ip == "192.168.1.1" {
 		t.Fatalf("the switch should keep its own address, got %q", ip)
+	}
+}
+
+func TestNetworkCIDR(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.168.1.1/24":            "192.168.1.0/24",
+		"192.168.1.1/255.255.255.0": "192.168.1.0/24",
+		"10.0.20.1/255.255.0.0":     "10.0.0.0/16",
+		"":                          "",
+	} {
+		if got := networkCIDR(in); got != want {
+			t.Errorf("networkCIDR(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

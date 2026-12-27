@@ -771,6 +771,18 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 		routerIPByID := gatewayAddresses(plan, result)
 		ifaceAddresses := interfaceAddresses(result)
 
+		var stored models.Build
+		if err := tx.Select("id", "settings").First(&stored, "id = ?", buildID).Error; err != nil {
+			return err
+		}
+		ipv6, ipv6On := calculatedIPv6Planner(ReadIPv6Settings(stored.Settings), plan, result)
+		networkByNode := make(map[string]string, len(result.Nodes))
+		for _, nr := range result.Nodes {
+			if nr.RouterID != "" {
+				networkByNode[nr.ID] = nr.RouterID
+			}
+		}
+
 		type natInterfaceAllocation struct {
 			gatewayIP string
 			subnet    string
@@ -877,6 +889,33 @@ func (s *IPService) CalculateNetwork(buildID uuid.UUID) error {
 				}
 				nodes[i].Details = withPorts
 			}
+			details, _ := detailsMap(nodes[i].Details)
+			nodeIPv6 := ""
+			if ipv6On {
+				mode := addressModeAuto
+				if !plan.realGatewayIDs[nid] {
+					mode = detailsByID[nid].mode()
+				}
+				ipv6Mode, override := ipv6Choice(details, mode)
+				networkID, _ := ipv6.network(networkByNode[nid], nid)
+				nodeIPv6, _ = ipv6.address(networkID, nodes[i].IP, ipv6Mode, override)
+				ifaces, _ := details["host_ifaces"].(map[string]any)
+				for handle, value := range ifaceAddresses[nid] {
+					address, _ := value.(map[string]any)
+					ifaceSettings, _ := ifaces[handle].(map[string]any)
+					ipv6Mode, override := ipv6Choice(ifaceSettings, hostIfaceOf(details, handle).Mode)
+					ip, _ := address["ip"].(string)
+					networkID, _ := address["network_id"].(string)
+					if v6, _ := ipv6.address(networkID, ip, ipv6Mode, override); v6 != "" {
+						address["ipv6"] = v6
+					}
+				}
+			}
+			withV6, err := withIPv6(nodes[i].Details, nodeIPv6)
+			if err != nil {
+				return fmt.Errorf("marshal node details: %w", err)
+			}
+			nodes[i].Details = withV6
 			if multiNICNodeTypes[nodes[i].Type] {
 				withIfaces, err := withInterfaceAddresses(nodes[i].Details, ifaceAddresses[nid])
 				if err != nil {

@@ -229,6 +229,30 @@ describe('AddressPlanPanel on the builder store', () => {
     expect(stored('router')?.details).toEqual({ dhcp_enabled: true });
   });
 
+  it('turns IPv6 on with a generated private prefix', async () => {
+    await openNetworks();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate a private prefix' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Plan IPv6' }));
+    const ipv6 = useBuilderStore.getState().buildSettings.ipv6;
+    expect(ipv6?.enabled).toBe(true);
+    expect(ipv6?.prefix).toMatch(/^fd[0-9a-f]{2}(:[0-9a-f]{1,4}){2}::\/48$/);
+  });
+
+  it('writes an IPv6 mode that differs from the default, and removes it again', async () => {
+    act(() =>
+      useBuilderStore.setState({
+        buildSettings: { ipv6: { enabled: true, prefix: 'fd12:3456:789a::/48' } },
+      }),
+    );
+    const select = await screen.findByLabelText('IPv6 mode of Storage NAS');
+    fireEvent.change(select, { target: { value: 'slaac' } });
+    expect(stored('nas')?.details?.ipv6_mode).toBe('slaac');
+    fireEvent.change(screen.getByLabelText('IPv6 mode of Storage NAS'), {
+      target: { value: 'static' },
+    });
+    expect(stored('nas')?.details).toEqual({ model: 'DS923+' });
+  });
+
   it('changes nothing while a proposal is reviewed', async () => {
     act(() => useBuilderStore.setState({ proposalPreview: {} as ProposalPreviewState }));
     expect(await screen.findByLabelText('Address mode of Storage NAS')).toBeDisabled();
