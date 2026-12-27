@@ -1,13 +1,16 @@
 # Gaming builds: LAN parties and game servers
 
 Since 1.3 a build has a **kind**: `homelab`, `lan_party` or `game_server`. A homelab works exactly
-as before. The two gaming kinds add a plan (your internet line, the venue's power circuits, the
-event) and a report that checks the things that go wrong on the day: too little upload, a port
-that cannot be forwarded, not enough addresses or switch ports, a breaker that trips.
+as before. The two gaming kinds add a plan (whether your line has a public address, the venue's
+power circuits, the event) and a report that checks the things that go wrong on the day: too
+little upload, a port that cannot be forwarded, not enough addresses or switch ports, a breaker
+that trips. The speed of your line is not part of the plan: it is set on the device that connects
+to your provider (see [The speed of your line](#the-speed-of-your-line)).
 
 - [Start a gaming build](#start-a-gaming-build)
 - [Plan a LAN party](#plan-a-lan-party)
 - [Plan a game server](#plan-a-game-server)
+- [The speed of your line](#the-speed-of-your-line)
 - [The Game plan report](#the-game-plan-report)
 - [Devices and rules gaming builds add](#devices-and-rules-gaming-builds-add)
 - [Files you get](#files-you-get)
@@ -28,7 +31,7 @@ that cannot be forwarded, not enough addresses or switch ports, a breaker that t
 
 The planner asks for the number of players (up to 64), consoles, whether to add Wi-Fi, and what
 the venue offers: mains voltage, breaker rating, how many separate circuits, the line speed and
-the length of the event.
+the length of the event. The line speed is written on the router the planner draws.
 
 - **Tables.** Players are seated at LAN tables. A table is one node on the canvas that stands for
   its seats and the small switch on it. The planner seats as many per table as one circuit carries
@@ -52,7 +55,8 @@ on its own counts as one seat.
 
 Pick up to eight games and how many players are online at once, and optionally a Mumble voice
 server. The planner sizes a host for them with a quarter of headroom (a mini PC up to 32 GB and
-8 cores, a server beyond that), puts it behind your router, and records how friends reach it:
+8 cores, a server beyond that), puts it behind your router, cables the router to an Internet
+node, writes your line's speed on the router, and records how friends reach it:
 
 | Reachable | What it means | Needs |
 |---|---|---|
@@ -77,6 +81,22 @@ Crafty Controller, Mumble and TeamSpeak 3. Drag one onto a server, PC or mini PC
 documentation. Memory, cores and upload per player are planning figures: enough to tell a mini PC
 from a workstation, not a benchmark. Mods and large worlds need more.
 
+## The speed of your line
+
+The download and upload speed of a line belong to the device that connects to your provider, not
+to the game plan. Which device that is:
+
+- with an *Internet* node on the canvas, every device cabled to it (a modem, router, firewall,
+  VPS or server);
+- without one, every modem;
+- without a modem either, every router.
+
+Select that device: its properties have an *Internet line* block with *Download (Mbps)*,
+*Upload (Mbps)* and the kind of line. The *Internet line* fields of *Plan details* in the game
+plan write to the first of these devices, and say which one; with none on the canvas they ask you
+to add an Internet node or a modem. With several lines, the report uses the one with the highest
+upload.
+
 ## The Game plan report
 
 *Game plan* in the project menu (the project's name above the canvas) opens the report for the
@@ -89,7 +109,8 @@ For game servers it checks:
 - the **port forwards to add**, per router, with protocol, port and target address. Behind two
   routers every one of them needs the rule, and the report warns about the double NAT;
 - two servers that need the same port on one host or one router;
-- the **upload** remote players need against the upload of your line;
+- the **upload** remote players need against the upload of your line (see
+  [The speed of your line](#the-speed-of-your-line));
 - **carrier-grade NAT**: with it, a port forward cannot work, and the report says to use a VPN,
   a relay or a VPS;
 - a host that has no path to a router.
@@ -108,9 +129,10 @@ For a LAN party it checks:
 The party checks also run in any build that has a LAN table. With the length of the event filled
 in, the report estimates the energy the party uses.
 
-Under *Plan details* you enter what the canvas cannot show: download and upload speed, whether
-your line has a public address, and the address friends connect to. For a LAN party also the
-mains voltage, the circuits with their breaker ratings, and the event's date and length.
+Under *Plan details* you enter what the canvas cannot show: whether your line has a public
+address, and the address friends connect to. For a LAN party also the mains voltage, the circuits
+with their breaker ratings, and the event's date and length. The download and upload speed shown
+there are those of the device that connects to your provider.
 
 ## Devices and rules gaming builds add
 
@@ -138,8 +160,9 @@ when the build has something to put in it:
 | `gaming/connect-sheet.md` | What to send your players: address and how to get in. No passwords. | The build has a game server or gaming tool. |
 | `gaming/party-plan.md` | Tables, circuits, addresses, switch ports and what is left to fix. | A LAN party, or any build with a LAN table. |
 
-Game servers are kept out of the homelab `docker-compose.yml`: they publish their ports on the
-host instead of joining a shared network. A server that announces its own port (Valheim, Palworld,
+Game servers are kept out of the per-host compose files under `deployment/` (see
+[DEPLOYMENT.md](./DEPLOYMENT.md)); those files leave the game servers' host ports free. A server
+that announces its own port (Valheim, Palworld,
 CS2, Rust and most others) gets the same port inside and outside the container; Minecraft and
 Terraria keep their default port inside.
 7 Days to Die and V Rising have no suggested container image and are listed for a manual install.
@@ -151,7 +174,9 @@ adds steps for bringing the servers online and preparing the room.
 
 The MCP server and the in-app assistant know about gaming builds. They can read the report
 (`gaming_report`), add game servers with players and exposure, add tables and consoles, and
-propose changes to the plan (`set_plan`). As always they only propose: you review and apply.
+propose changes to the plan (`set_plan`). The line's speed is a change to the device that
+connects to your provider (`update_node` with `uplink_down_mbps` and `uplink_up_mbps`), not to the
+plan. As always they only propose: you review and apply.
 The answer to a proposal already includes what the report would say once it is applied.
 
 ## Known limits

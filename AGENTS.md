@@ -42,7 +42,7 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **HLBIPAM**: Standalone Go microservice for IP Address Management
 - **Frontend**: React 19, TypeScript, Vite, ReactFlow, Zustand, Vitest
 - **LLM access**: built-in MCP server (`/mcp`) and an opt-in, bring-your-own-key chat assistant; both can only propose changes
-- **Gaming (1.3)**: a build has a kind (`homelab`, `lan_party`, `game_server`); the gaming kinds add a plan (internet line, power circuits, event) and a report computed on the backend
+- **Gaming (1.3)**: a build has a kind (`homelab`, `lan_party`, `game_server`); the gaming kinds add a plan (carrier-grade NAT and public address of the line, power circuits, event) and a report computed on the backend. The line's speed lives on the WAN device since 1.6
 - **Canvas (1.3)**: Polish arranges the canvas with a layout engine of its own (`features/builder/lib/layout`); an LLM proposal is reviewed on the live canvas, not on a copy
 - **Inventory**: the hardware a user owns belongs to the account, not to a build. An owned device dragged onto the canvas is that machine: it keeps its link to the item
 - **Proxmox import**: a read-only connection to Proxmox VE, or a pasted export, says what really runs on that hardware. What differs from a build becomes a proposal the owner reviews; nothing is imported by itself
@@ -52,6 +52,24 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **Version history**: a checkpoint of a build at most every 15 minutes of saving, before every proposal Apply and every restore (newest 50 kept), plus up to 100 named versions; any two can be compared on the canvas and any one restored (see [Versions, Network Files and Traffic](#versions-network-files-and-traffic))
 - **Network files and traffic matrix**: DNS records, DHCP reservations and firewall rules for OpenWrt, MikroTik, Pi-hole, AdGuard Home, OPNsense and pfSense, from the address plan and the build's local domain; which network may reach which, checked against the services planned there. Owner only; LLMs read them
 - **What's new (1.4)**: once per account per release, a dialog with the release notes and what an upgrade changed in the user's builds; "Show me" takes the user to the feature in their own project (see [What's New](#whats-new))
+- **Deployment files (1.6)**: a registry of 35 services with exact image tags (`internal/stacks`) gives every Docker host its own compose file and `.env.example` with companions, free host ports and the secrets to fill in; an Ansible inventory and playbook, nginx and Traefik labels follow the build's DNS labels and local domain. A container answers on its host's address unless it is macvlan (see [Deployment, Hardware and Resilience](#deployment-hardware-and-resilience); user guide `docs/DEPLOYMENT.md`)
+- **Internet node, lines and sites**: an `internet` node (one per build) stands for the outside world; the speed of a line is `uplink_down_mbps` / `uplink_up_mbps` / `uplink_kind` on the device cabled to it (the WAN device). Each network behind a line of its own is a site, derived from the graph and outlined on the canvas. Path to another device shows every hop and the slowest link
+- **Several NICs, BMC and bonds**: servers, NAS, PCs, mini PCs and SBCs take up to 4 NICs (`nic-N` handles) and a `bmc` handle; each cabled interface gets an address in the network it is cabled to, and bonds carry traffic on their first member
+- **PoE, UPS runtime and heat**: a switch, router or firewall with `poe_budget_w` powers devices on its ports; a UPS reports its runtime at the load it carries; the power panel and racks show heat in BTU/h
+- **Storage pools**: disks of a host grouped into pools (single to RAID-Z3, RAID 10) with usable size and tolerance; guests sit on a pool
+- **Backup plan**: `settings.backups` holds jobs (restic, Proxmox Backup Server, other); a report checks every holder of data against 3-2-1, and the export writes the jobs
+- **Monitoring and dashboard files**: Prometheus, Gatus and Homepage files for everything planned
+- **Blast radius and single points of failure**: what a failed device takes down (power, network, Internet, guests, DNS), on the canvas; the readiness report ranks single points of failure
+- **Readiness report on the real checks**: six sections (topology, addresses, capacity, power, resilience, deployment) scored from the validation issues by code, the single points of failure and the backup report
+- **Paste imports**: nmap XML, a Compose file, an OPNsense or pfSense `config.xml` become one proposal (source `import`)
+- **OpenTofu and drift checks**: `provisioning/proxmox/` creates the planned VMs and LXC containers with `bpg/proxmox` and adopts existing ones; a Proxmox API connection may re-read the cluster every 6 hours and record how far each build drifted
+- **IPv6**: `settings.ipv6` gives every network a /64 from a ULA or delegated prefix; a device's address mirrors its IPv4 host part (`prefix::150`), by SLAAC, DHCPv6, static or none; the network files carry AAAA records and IPv6 firewall lines
+- **Table view**: devices, interfaces, cables and guests as rows to sort, search, edit, export and import as CSV
+- **Generic device**: type `device` with a category (camera, doorbell, TV, phone ...) and its icon
+- **Simple mode**: new accounts start with `interface_mode: simple`, which hides the advanced controls and keeps their data; existing accounts keep the full interface
+- **Gallery and link previews**: shared links carry an Open Graph picture of the build; owners submit a sanitised snapshot to a moderated gallery, and anyone signed in copies it with fresh ids
+- **Shopping list and electricity rate**: owned hardware leaves the shopping list for `hardware/owned-hardware.csv`; the electricity rate is an account preference
+- **Browser tests**: Playwright specs in `frontend/e2e/` against the whole stack (`make test-e2e`)
 - **Infrastructure**: Docker Compose (postgres + backend + hlbipam + frontend)
 
 ---
@@ -62,6 +80,7 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 homelab-builder/
 ├── docker-compose.yml          # running your own copy: postgres + hlbipam + backend + frontend, from the published images or built from the checkout
 ├── docker-compose.test.yml     # test-specific compose overrides
+├── docker-compose.e2e.yml      # the stack of the browser tests (project hlb-e2e), layered on docker-compose.yml
 ├── Makefile                    # dev and test commands
 ├── AGENTS.md                   # this file
 ├── backend/
@@ -74,15 +93,18 @@ homelab-builder/
 │   │   ├── config/config.go    # env var loading
 │   │   ├── gaming/             # build kinds, gaming plan, game registry, sizing, report, game compose
 │   │   ├── handlers/           # Gin route handlers (one file per domain)
+│   │   ├── importers/          # pasted nmap XML, Compose files, OPNsense / pfSense config.xml as plain values; vendor to device type (pure)
 │   │   ├── inventory/          # owned hardware: kinds, figures, how an item reads as in use, an item as a node
 │   │   ├── llm/                # provider adapters (Anthropic, OpenAI-compatible); llmtest/ is the scripted provider
 │   │   ├── mcpserver/          # /mcp endpoint: token auth, rate limits
 │   │   ├── middleware/         # auth, admin, rate limiter, security headers
 │   │   ├── models/models.go    # ALL GORM models in one file
 │   │   ├── netguard/           # which addresses the server may call for a user (the LLM and the Proxmox client)
+│   │   ├── preview/            # the 1200×630 PNG link preview of a build (pure)
 │   │   ├── proxmox/            # read-only Proxmox VE client, pasted exports, host matching, plan against reality; pvetest/ is the made-up cluster
 │   │   ├── secrets/            # AES-256-GCM sealing of stored provider keys
 │   │   ├── services/           # business logic; most tests live here
+│   │   ├── stacks/             # the service registry: image at an exact tag, ports, volumes, environment, companions, checks (pure)
 │   │   ├── testutil/           # Postgres transaction helper for packages outside services
 │   │   ├── version/version.go  # release number; a frontend test keeps package.json in step
 │   │   └── wiring/             # power cables, port settings, VLANs: loads and warnings (pure)
@@ -105,18 +127,22 @@ homelab-builder/
 │   │   │   ├── admin/          # admin dashboard & management
 │   │   │   ├── assistant/      # in-app chat panel (SSE client, store, components)
 │   │   │   ├── auth/           # authentication (Google OAuth, profile)
-│   │   │   ├── builder/        # visual network builder (main feature)
+│   │   │   ├── backups/        # the backup plan: jobs, holders of data, the 3-2-1 report
+│   │   │   ├── builder/        # visual network builder (main feature); lib/resilience/ is the blast radius and single points of failure
 │   │   │   ├── catalog/        # hardware & service catalog browsing
 │   │   │   ├── donate/         # donation page
+│   │   │   ├── gallery/        # the public gallery, an entry page, the publish dialog, admin moderation
 │   │   │   ├── gaming/         # game plan dialog and report, game server / LAN table / console fields
 │   │   │   ├── guides/         # the homelab guide (an article) and the diagrams of the static docs
-│   │   │   ├── integrations/   # Proxmox: connection, hosts matched to the inventory, compare and import
+│   │   │   ├── imports/        # the Import devices dialog: nmap, Docker Compose, OPNsense, pfSense
+│   │   │   ├── integrations/   # Proxmox: connection, hosts matched to the inventory, compare and import, drift
 │   │   │   ├── inventory/      # owned hardware: the panel beside the canvas, the inventory page, the item form
 │   │   │   ├── landing/        # landing page for guests: demo on the real planners, prerendered into index.html
 │   │   │   ├── legal/          # privacy policy, terms of service
 │   │   │   ├── settings/       # settings page: appearance, AI assistant, MCP access
 │   │   │   ├── setup-guide/    # the setup guide of a build: cables, addresses, hosts; ticked off and printed
 │   │   │   ├── survey/         # beta survey
+│   │   │   ├── table-view/     # the table view: devices, interfaces, cables, guests; CSV out and in
 │   │   │   ├── traffic/        # the traffic matrix: zones, rules per pair of networks, issues
 │   │   │   ├── versions/       # version history: timeline, compare on the canvas, restore
 │   │   │   └── whats-new/      # the What's new dialog: release notes, what an upgrade changed, "Show me"
@@ -138,7 +164,9 @@ homelab-builder/
 │   │   ├── App.tsx             # root component with routing
 │   │   ├── main.tsx            # React entry point
 │   │   └── prerender.tsx       # landing page as HTML, built with `vite build --ssr`
-│   ├── scripts/prerender.mjs   # last build step: writes that HTML into dist/index.html
+│   ├── e2e/                    # Playwright specs and their helpers (make test-e2e); checked with tsconfig.e2e.json
+│   ├── playwright.config.ts
+│   ├── scripts/prerender.mjs   # last build step: writes that HTML into dist/index.html, and dist/meta-shell.html
 │   ├── DESIGN.md               # the design contract of every screen outside the canvas
 │   ├── nginx.conf              # "/" is index.html, app routes are app.html, the rest is 404
 │   ├── vite.config.ts
@@ -148,6 +176,7 @@ homelab-builder/
     ├── GAMING.md               # user guide: LAN party and game server builds
     ├── INVENTORY.md            # user guide: inventory and Proxmox import; how the token is handled
     ├── VIRTUAL-NETWORKS.md     # user guide: a host's virtual network editor
+    ├── DEPLOYMENT.md           # user guide: the exported files (compose stacks, Ansible, proxy, OpenTofu, monitoring, backups, macvlan)
     └── AI-ASSISTANT-SECURITY.md # how provider keys and chat data are handled
 ```
 
@@ -179,7 +208,7 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 | File | Responsibility |
 |---|---|
 | `context.go` | `currentUser` and `uuidParam`: the caller and a UUID path parameter; each writes its own 401 / 400 |
-| `auth.go` | Google OAuth login, dev login, get current user, update preferences |
+| `auth.go` | Google OAuth login, dev login, get current user, update preferences (an invalid `energy` or `interface_mode` is a 400) |
 | `build_handler.go` | Build CRUD, rename, duplicate, share links, topology save, validate-network, `GET /builds/:id/address-plan` (owner, session only) |
 | `hardware_handler.go` | Public hardware catalog, favorites, community submission + admin CRUD, bulk import, approve |
 | `hardware_blueprint_handler.go` | Hardware blueprints: own list, create, import/export, share code, submit for review; admin moderation |
@@ -195,9 +224,11 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 |`api_token_handler.go`|Personal access tokens for MCP clients (JWT only); `GET /tokens/tools` lists the tools a token can be limited to|
 |`assistant_handler.go`|Assistant settings, provider test, chat thread, chat stream (SSE), steer (409 `not_running` when no turn runs), skills, per-build settings (`/assistant/builds/:buildId/settings`), AI activity|
 | `inventory_handler.go` | Inventory CRUD (`/api/inventory`); session only |
-| `integration_handler.go` | Proxmox integrations (`/api/integrations`): test, save, read again, link hosts to items, compare with a build, import; session only |
+| `integration_handler.go` | Proxmox integrations (`/api/integrations`): test, save, read again, link hosts to items, compare with a build, import, `PATCH /:id` (`auto_sync`); records the drift after every reading; session only |
 | `whats_new_handler.go` | The What's new dialog: `GET /api/whats-new` (last release seen, notices), `POST /api/whats-new/seen` |
-| `build_versions_handler.go` | Versions (`/builds/:id/versions`: list, name, rename, delete, compare, restore) and `GET /builds/:id/traffic`; session only |
+| `build_versions_handler.go` | Versions (`/builds/:id/versions`: list, name, rename, delete, compare, restore), `GET /builds/:id/traffic` and `GET /builds/:id/backups`; session only |
+| `paste_import_handler.go` | `POST /builds/:id/import-paste`: pasted nmap, Compose, OPNsense or pfSense text to a proposal; body capped at 2 MB + 64 KB (nginx allows 3 MB on `/api/`); session only |
+| `gallery_handler.go` | Gallery: a build's entry (`POST`/`GET`/`DELETE /builds/:id/gallery`), fork (`POST /gallery/:id/fork`), the public list and entry, admin queue and moderation (`/admin/gallery`). `SharePreviewHandler`: the PNG of a shared build and of a gallery entry, and `GET /api/share-meta`, the `<head>` tags nginx includes |
 
 ### Key Services
 
@@ -221,14 +252,28 @@ HTTP Request → Gin Router → Middleware → Handler → Service → GORM → 
 | `recommendation_service.go` | Hardware tiers for a set of services (the assistant's `recommend_hardware` tool) |
 | `service_service.go` | Service catalog CRUD, own services, community submissions |
 | `selection_service.go` | User service selections |
-| `config_service.go`, `export_service.go` | Config files of a build (compose, .env, Ansible inventory, nginx) and the export bundle; each loads the build once |
+| `config_service.go`, `export_service.go` | `ConfigBundle` (per-host deployment files, Ansible inventory and playbook, nginx, Traefik labels, game compose, network, monitoring, backup and provisioning files) and the export bundle; each loads the build and computes the address plan once |
+| `deployment.go`, `compose_render.go` | `PlanDeployments`: which hosts get a compose file, which containers go in, macvlan, host ports (fixed ports dropped, others moved up, game ports kept free); `renderHostCompose`: the compose file and `.env.example` of one host |
+| `service_endpoints.go` | `serviceEndpoints`: where the web page of each planned service answers; nginx, Traefik and Homepage use it |
+| `monitoring.go` | `monitoringFiles`: `monitoring/prometheus.yml`, `monitoring/gatus.yaml`, `dashboard/services.yaml`, and their copies in the stack folders |
+| `provisioning.go`, `vmids.go` | OpenTofu files for the VMs and LXC containers of Proxmox hosts; `plannedVMIDs` (a guest's `proxmox_vmid`, else the next free id from 200) |
+| `backups.go`, `backup_files.go` | `BackupReportFor` (holders of data, copies, other machine, off site, issues) and the backup files of the export |
+| `storage.go` | Storage pools: capacity parsing, pool math, save validation (`validateStoragePools`), `pool_full` / `pool_no_redundancy` |
+| `host_interfaces.go` | Extra NICs, BMC and bonds: save validation (`validateHostInterfaces`), handles, `bond_lacp_split` / `bond_member_uncabled` |
+| `internet_node.go`, `wan.go`, `sites.go` | Device categories and the Internet node's rules; `wanLines` / `primaryLine`; `sitesOf` |
+| `ipv6.go` | `settings.ipv6`, subnet ids, the /64 of each network, the mirrored address, `applyIPv6` on the address plan |
+| `paste_import.go` | `PasteImportService.Import`: pasted text to one proposal (source `import`) |
+| `gallery_service.go`, `share_preview.go` | Gallery entries: submit a sanitised snapshot, list, fork with fresh ids, moderate; preview PNGs (LRU of 256) and the Open Graph tags of `/shared/<token>` and `/gallery` pages |
+| `integration_drift.go`, `integration_watch.go` | `RecordDrift`: differences of each build on an integration's hosts; `WatchIntegrations`: the six-hourly re-reading of API connections with `auto_sync` |
+| `user_preferences.go` | `normalizeUserPreferences`: `energy` and `interface_mode` |
+| `text_safety.go` | Names with control characters are refused on save (`validateGraphNames`); `oneLine` flattens names written into generated files |
 | `catalog_component_service.go` | Catalog component CRUD |
 | `inventory_service.go` | Owned hardware per account; where each item is planned (read from the builds) and what its integration reports |
 | `integration_service.go` | Proxmox connections: encrypted token secret, trusted certificate, the last snapshot, host-to-item links, outbound rate limit |
 | `proxmox_import.go` | Compares a snapshot with a build (`Plan`) and turns the owner's choices into a proposal, or into a new build (`Import`) |
 | `whats_new_service.go` | The release an account saw last (`users.whats_new_seen`) and its `UserNotice`s; `MarkSeen` never moves the seen release back |
 | `build_versions.go` | Checkpoints taken on save (`maybeCheckpointTx`), before Apply and before a restore; `BuildVersionService`: list, name, compare (`DiffBuilds` of two snapshots), restore through `SaveAndCalculateTx` |
-| `build_settings.go` | `settings.local_domain` and `settings.traffic` of a build: validation on save, `ReadNetworkSettings`, port tokens |
+| `build_settings.go` | `settings.local_domain`, `settings.traffic`, `settings.timezone`, `settings.backups` and `settings.ipv6` of a build: validation on save, `ReadNetworkSettings`, `ReadDeploySettings`, port tokens |
 | `traffic.go`, `service_ports.go` | `TrafficReportFor`: zones (the address plan's networks and the Internet), cells, issues; the ports a guest listens on |
 | `network_config.go`, `network_names.go` | The network files of the Config Generator and the export bundle (`network/`) |
 
@@ -242,7 +287,7 @@ Every write goes through one path: `PUT /builds/:id/topology` -> `BuildService.U
 3. Runs the IP calculation (hlbIPAM) in the same transaction and bumps the revision.
 4. IMPORTANT: `Preload("Nodes.VirtualMachines")` is required on all build fetches or VMs disappear from responses.
 
-The same save carries the build's `kind` and `gaming_plan` (`applyKindAndPlan`). Both are optional in `SyncGraphInput`: an empty kind and a nil plan leave the stored values alone, so a client that does not know about them cannot wipe them. A save through a share link (`UpdateByShareToken`) never changes them, and whatever a share link gets back goes through `asSharedView`, which leaves out `gaming_plan.uplink.public_host`.
+The same save carries the build's `kind` and `gaming_plan` (`applyKindAndPlan`). Both are optional in `SyncGraphInput`: an empty kind and a nil plan leave the stored values alone, so a client that does not know about them cannot wipe them. A save through a share link (`UpdateByShareToken`) never changes them, and whatever a share link gets back goes through `asSharedView`, which leaves out `gaming_plan.uplink.public_host` and the owner's id (`user_id` is the zero UUID).
 
 `BuildService.PreviewTopology` runs the same steps and then rolls the transaction back (sentinel `errDryRun`). It is how a proposal is checked without touching the build.
 
@@ -326,7 +371,7 @@ POST /builds/:id/proposals/:pid/apply          replays the ops on the latest rev
 - One pending proposal per build: a new one supersedes the older.
 - Partial apply: `POST .../apply` takes `{exclude?: number[], auto?: bool}`. Excluded operations take the operations that need them along (`DependencyClosure`); the rest replay as usual. A subset that does not fit returns 422 `subset_invalid` and leaves the proposal pending; a full replay that does not fit is still a `conflict`. `POST .../preview` with `{exclude}` shows the subset without storing anything. The applied proposal keeps `excluded_ops`, and the next chat turn is told what was left out.
 - Auto-apply: a build's owner may switch it on (`assistant_build_settings.auto_apply`). Only chat proposals without removals, without validation errors and with at most 25 changes qualify (`AutoApplyCheck`). The browser applies with `auto: true`; the server checks both again inside the lock (409 `not_auto_eligible` otherwise) and records `proposal.auto_applied`.
-- A proposal says where it comes from (`source`): `mcp`, `chat` or `import` (a Proxmox import, see [Inventory and Proxmox Import](#inventory-and-proxmox-import)). All three are reviewed and applied the same way.
+- A proposal says where it comes from (`source`): `mcp`, `chat` or `import` (a Proxmox import, see [Inventory and Proxmox Import](#inventory-and-proxmox-import), or a pasted nmap scan, Compose file or firewall config, `paste_import.go`). All three are reviewed and applied the same way; only an `import` may set `port_config` (`ApplyOptions.OwnerOps`).
 - Apply rebases: edits saved after the proposal was created are kept. If the operations no longer fit, the proposal becomes `conflict` (409).
 - Connections are addressed by their unordered node pair, never by edge ID.
 - New entities keep their UUIDs in the stored operations, but a canvas position the server chose is not stored with them: `placeNodes` runs again on refresh and on apply, against the canvas as it is then. A position the model gave explicitly stays.
@@ -562,7 +607,7 @@ The builder feature uses a single Zustand store at `features/builder/store/build
 - `applyProposal` saves pending edits first, applies on the server, reloads, pushes one undo step that also restores the name, kind and plan, and sets `appliedGlow` so the canvas lights up what was applied.
 - A proposal the chat made in this session opens by itself, and so does one an import just made (`reviewImported`). One from an MCP client shows `proposal-banner.tsx`, which leaves a chip when it is put aside. `proposal-review-bar.tsx` steps through the changes; the list of changes (`proposal-review-panel.tsx`) is a second tab of the side panel, next to the chat, which stays mounted.
 
-**Canvas header:** what is used while editing, and nothing else: the project menu, Addresses, Traffic, Polish and View. The project menu (`project-menu.tsx`) is the project's name with its save state and the number of validation errors or warnings, which opens the readiness report; its menu holds rename, History, the readiness report, the game plan (when the build has something for it), Save now, export of the diagram and the guided tour. The assistant opens from a button at the bottom right of the canvas (`assistant-launcher.tsx`, hidden while the panel is open or a proposal is reviewed) or with Ctrl+J. Labels give way to icons when the canvas is narrower than 900 px (a container query in `index.css`); the header has to fit next to the resource dashboard with the assistant panel open on a Full HD screen.
+**Canvas header:** what is used while editing, and nothing else: the project menu, Addresses, Traffic, Table, Polish and View (`canvas-header-actions.tsx` holds Addresses, Traffic and Table, which simple mode leaves out, and the chip "Some settings are hidden · Show all"). The project menu (`project-menu.tsx`) is the project's name with its save state and the number of validation errors or warnings, which opens the readiness report; its menu holds rename, History, Backups, Import devices…, the readiness report, the game plan (when the build has something for it), Publish to gallery…, Save now, export of the diagram and the guided tour. Simple mode leaves out Backups and Import devices…. The assistant opens from a button at the bottom right of the canvas (`assistant-launcher.tsx`, hidden while the panel is open or a proposal is reviewed) or with Ctrl+J. Labels give way to icons when the canvas is narrower than 900 px (a container query in `index.css`); the header has to fit next to the resource dashboard with the assistant panel open on a Full HD screen.
 
 **Polish:** `polishLayout(style)` asks the layout engine (see below) and `applyLayout(positions)` writes the final positions in one update: one undo step, none when nothing moves, the existing node objects kept so `measured` survives, `hardwareNodes[].x/y` in step. The glide is only drawn (`layoutMotion` and the class `is-arranging`), so a save can never see a half-way position. `lib/polish.ts` adds the toasts and remembers the style used last (`hlb-polish-style`); the command palette calls it too.
 
@@ -692,13 +737,13 @@ Every screen outside the canvas is built to one contract, `frontend/DESIGN.md`. 
 | `UserAvatar` | `components/ui/user-avatar.tsx`, `lib/avatar.ts` | A picture or initials. The backend gives accounts made without Google the address of a generated cartoon (DiceBear); it is not fetched. |
 | `@media print` | end of `index.css` | Dark ink on white whatever the theme, the page at its full length (on screen the app scrolls inside `<main>`), and `print:hidden` on what is only for a screen. |
 
-**Sidebar** (`components/layout/sidebar.tsx`). The work is at the top: Projects, the open project as a card with its pages (Canvas, Config Generator, Setup Guide), then Inventory (what the user owns, whichever project is open), then what is looked up (Hardware Catalog, Service Library, Homelab Guide). The app itself is at the foot: the command menu, Settings, Admin for an admin, the usage survey until it is answered, Support. Under that the account, whose menu holds what is rarely needed: profile, What's new, docs, GitHub, Discord, privacy, terms. The guided planner is not a place in the sidebar: it is reached from the Projects page, the project switcher and the command menu. The mobile menu is a sheet with the same places, What's new among them.
+**Sidebar** (`components/layout/sidebar.tsx`). The work is at the top: Projects, the open project as a card with its pages (Canvas, Config Generator, Setup Guide), then Inventory (what the user owns, whichever project is open), then what is looked up (Hardware Catalog, Service Library, Gallery, Homelab Guide). The app itself is at the foot: the command menu, Settings, Admin for an admin, the usage survey until it is answered, Support. Under that the account, whose menu holds what is rarely needed: profile, What's new, docs, GitHub, Discord, privacy, terms. The guided planner is not a place in the sidebar: it is reached from the Projects page, the project switcher and the command menu. The mobile menu is a sheet with the same places, What's new among them.
 
 **Setup Guide** (`features/setup-guide/`, route `/checklist`). The guide is worked out from the open build by a pure function, `buildSetupPlan` in `lib/setup-plan.ts`, so it always says what the canvas says:
 - sections in the order the work is done: mount the rack, run the cables (a schedule: from, port, to, link), set up the network (the router's LAN address and DHCP range, then the address of every device), one section per host (BIOS, system, static address and gateway, SSH, Docker, and a table of what runs on it), start the services, and the steps of a gaming build (`gaming/lib/setup-steps.ts`);
 - every step and every table row has an id made from node and guest ids. A cable is named by its two ends in a fixed order (`cable:<a>~<b>`), never by its edge id (pitfall 10) or its place in a list;
 - an access point's uplink is drawn as a wireless link and still takes a port of the switch, so it is listed as a cable; a client joined to an access point (`isWifiAssociation`) is a step, not a cable;
-- a container answers on its host (the generated Compose file publishes its ports there and gives it its planned address on a bridge network of its own), a VM on its own address. The DNS and reverse-proxy steps use that rule, like `setup-steps.ts`;
+- a container answers on its host's address (the host's compose file publishes its ports there) unless it is macvlan (`details.container_network: "macvlan"`), a VM on its own address. The DNS and reverse-proxy steps use that rule (`reachableAt`), like `setup-steps.ts`;
 - what is ticked is `buildSettings.setupDone`. The page starts `startAutosave` itself, so a tick is saved with the build through the one save path, and shows in the project card's save state. Ticks for steps the plan no longer has are not counted and are dropped at the next tick;
 - the page prints as a runbook: the rail, the buttons and the sidebar are left out.
 
@@ -752,7 +797,11 @@ feature/
 | `inventory/` | What the user owns: the panel beside the canvas, the inventory page (a table grouped by where things are kept), the item form, the "Physical machine" block of a device |
 | `integrations/` | Proxmox: connecting, matching hosts to the inventory, comparing a project with what runs, importing the differences as a proposal |
 | `whats-new/` | The What's new dialog: release notes as data, what an upgrade changed in the user's builds, "Show me" into the user's own project |
-| `address-plan/` | The Address plan panel: every device and guest with its network, mode and address; networks with subnet, gateway, DHCP and use; role ranges, host blocks, DHCP range and reservations per network |
+| `address-plan/` | The Address plan panel: every device and guest with its network, mode and address; networks with subnet, gateway, DHCP and use; role ranges, host blocks, DHCP range and reservations per network; IPv6 |
+| `backups/` | Backup plan panel (project menu, command palette `backup-plan`): holders of data, jobs, issues; the Holds data tick box |
+| `imports/` | Import devices dialog (project menu, command palette `import-devices`): four tabs, paste or open a file, the proposal is reviewed on the canvas |
+| `table-view/` | Table view (canvas header, command palette `table-view`): pure row builders, CSV, windowed rows, writes through the store |
+| `gallery/` | Gallery and entry pages (public), publish dialog (project menu), admin moderation tab |
 
 ### Routing (App.tsx)
 
@@ -773,6 +822,7 @@ feature/
 | `/how-to-build-a-homelab` | `HomelabGuidePage` | No |
 | `/privacy`, `/terms` | `PrivacyPolicyPage`, `TermsOfServicePage` | No |
 | `/shared/:token` | `SharedBuildPage` (no sidebar) | No |
+| `/gallery`, `/gallery/:id` | `GalleryPage`, `GalleryEntryPage` | No |
 
 ---
 
@@ -788,10 +838,11 @@ UserSelection >── User
 UserSelection >── Service
 User ──< APIToken                  (optional restriction to one Build)
 User ──< InventoryItem             (owned hardware; a Node points at one through details.inventory_item_id)
-User ──< Integration               (Proxmox: encrypted token secret, trusted certificate, last snapshot)
+User ──< Integration               (Proxmox: encrypted token secret, trusted certificate, last snapshot, auto_sync, the last drift)
 Build ──< BuildProposal
 User ──1 AssistantSettings         (encrypted provider key)
 User ──< UserNotice                (what an upgrade changed in one of the user's builds; users.whats_new_seen is the last release shown)
+User ──< GalleryEntry >── Build    (a sanitised snapshot; pending, approved or rejected; deleted with its build)
 User + Build ──1 AssistantThread ──< AssistantMessage
 SystemSetting                      (key/value, instance-wide)
 ```
@@ -808,8 +859,11 @@ Each node type maps to a fixed IP offset block within a `/24` subnet:
 | switch | 10 | 1 | No |
 | access_point | 20 | 1 | No |
 | console | 30 | 1 | No |
+| bmc | 40 | 1 | No (a host's management port, `<host>:bmc`) |
+| device | 60 | 1 | No (a generic device; `details.category` picks its icon) |
 | ups | 80 | 1 | No |
 | pdu | 85 | 1 | No |
+| nic | 90 | 1 | No (an extra NIC `<host>:nic-N` whose host number is taken in its network; otherwise it mirrors its host's number) |
 | nas | 100 | 10 | Yes (.101–.109) |
 | server | 150 | 10 | Yes (.151–.159) |
 | pc | 160 | 10 | Yes (.161–.169) |
@@ -820,8 +874,9 @@ Each node type maps to a fixed IP offset block within a `/24` subnet:
 | pcie | 198 | 1 | No (non-network) |
 | lan_table | - | - | No (non-network; its seats take DHCP leases) |
 | power_outlet | - | - | No (non-network; power only) |
+| internet | - | - | No (non-network; one per build; every walk of the IP calculation stops there) |
 
-Non-network types (`disk`, `gpu`, `hba`, `pcie`, `pdu`, `ups`, `power_outlet`, `lan_table`) are never assigned IPs. `ups`, `pdu` and `power_outlet` have no network handles at all (see [Power, Ports and VLANs](#power-ports-and-vlans)).
+Non-network types (`disk`, `gpu`, `hba`, `pcie`, `pdu`, `ups`, `power_outlet`, `lan_table`, `internet`) are never assigned IPs. `ups`, `pdu` and `power_outlet` have no network handles at all (see [Power, Ports and VLANs](#power-ports-and-vlans)).
 
 The demo on the landing page repeats these zones in `frontend/src/features/landing/lib/demo-addresses.ts`. Change them together.
 
@@ -882,8 +937,56 @@ Change these together:
 - **Versions** (`build_versions`, `models.BuildVersion`): a snapshot is a `SyncGraphInput` with settings, kind and plan. `saveRevisionTx` takes an `editing` checkpoint before a save when the newest version of the build is older than 15 minutes, so owner saves, share-link saves and Apply all count; startup conversions and Rename do not. An empty build gets no automatic checkpoint. Apply takes a `before_apply` checkpoint inside its savepoint, a restore a `before_restore` one; a refused save rolls both back. Restoring keeps the project's name and replaces graph, kind, plan and settings.
 - **Comparing** reuses the proposal review: `startVersionComparison` sets `proposalPreview` with `comparison`, so the live graph stays untouched (pitfall 23) and nothing can be saved during it. `use-proposals.ts` does not follow a comparison as a proposal.
 - **Local domain** (`settings.local_domain`, default `home.arpa`) and **traffic rules** (`settings.traffic.rules`) are saved through the one save path and validated in `validateBuildSettings`. LLM operations never write settings; `get_build` shows both.
-- **Traffic policy**: networks are separated unless a rule allows ports between them, every network reaches the Internet unless blocked, nothing comes in from the Internet unless allowed. A zone is a network of the address plan; a container answers in its host's zone. Service ports come from the game registry and `serviceImages` only. `ValidateNetwork` adds the traffic errors and warnings only when `settings.traffic` exists. The client repeats the cell rules in `features/traffic/lib/cells.ts` and the port grammar in `lib/ports.ts` (`ParsePortToken`): change them together.
+- **Traffic policy**: networks are separated unless a rule allows ports between them, every network reaches the Internet unless blocked, nothing comes in from the Internet unless allowed. A zone is a network of the address plan; a container answers in its host's zone on its published ports, a macvlan container in its own zone on its container ports. Service ports come from the game registry and the service registry (`internal/stacks`) only. With two or more sites every zone name is prefixed with its site's name. `ValidateNetwork` adds the traffic errors and warnings only when `settings.traffic` exists. The client repeats the cell rules in `features/traffic/lib/cells.ts` and the port grammar in `lib/ports.ts` (`ParsePortToken`): change them together.
 - **Network files** need hlbIPAM: when the address plan cannot be calculated the bundle carries `network: []` and the export a manifest warning.
+
+## Deployment, Hardware and Resilience
+
+What 1.6 added around the plan. User guide of the generated files: `docs/DEPLOYMENT.md`.
+
+**Deployment files**
+- **Service registry** (`internal/stacks`): one `Service` per non-game catalog service, with the image at an exact tag, ports (`Fixed`, `Internal`, `Web`, `TLS`), volumes, environment templates, companions, a health check, metrics and whether it holds data (`Stateful`). `Lookup` matches the name and aliases without regard to case; `ByImage` finds the service of an image reference (registry host, `library/`, tag and digest stripped). `guestService(vm)` finds a guest's entry by its name, then by `details.catalog_service_name`.
+- **One plan for every generator** (`PlanDeployments`): a host gets a compose file when it has a `container` guest that is not a game server and is not on a router. Host ports are given per host: the game servers' ports first, then `Fixed` ports and every port of a host-network service in guest order (a port already taken is `Dropped`, written as a comment and a warning), then the other ports, moved up to the first free one when taken (`Remapped`). Compose and `.env.example` (`renderHostCompose`), nginx and Traefik (`serviceEndpoints`), DNS records, traffic (`publishedPortsByGuest`), monitoring and backup paths all read that plan.
+- **Labels** (`buildLabels`): one DNS label per node, guest and host interface, unique across the build in a fixed order; compose keys, DNS names, Ansible names, OpenTofu resource names and stack folders come from it.
+- **Environment templates**: `{{secret:NAME}}` becomes `${<KEY>_<NAME>}` with an empty line in `.env.example`; `{{fqdn}}`, `{{url}}`, `{{host_ip}}`, `{{companion:NAME}}` and `{{find:SERVICE}}` are filled from the plan. One that resolves to nothing leaves the variable out, as a comment with the reason.
+- **Time zone**: `settings.timezone` (checked with `time.LoadLocation`; `time/tzdata` is linked in, the image has no zoneinfo), `Etc/UTC` when unset.
+
+**Hardware**
+- **Internet node and lines**: `internet` has `ethN` handles only, no address and no power input. A cable to it needs a `modem`, `router`, `firewall`, `vps` or `server_v2` at the other end, `ethernet`, from the Internet's `ethN` to the device's `target-0`. The WAN devices (`wanLines`, `wanDevices`) are the devices cabled to it, else every modem, else every router; `primaryLine` (highest upload) is the line the gaming report reads. `uplink_down_mbps`, `uplink_up_mbps` and `uplink_kind` are LLM-writable details of that device.
+- **Sites** (`sitesOf`, `computeSites`): drop the Internet node and every vpn and power edge; each connected part with a router, firewall, modem, vps or server_v2 is a site, named by its anchor's `site_name` or "Site N". Never stored. Two sites may use the same subnet (pitfall 55); a VPN between two sites with an equal subnet is the traffic warning `vpn_subnet_overlap`.
+- **Host interfaces** (`server`, `server_v2`, `nas`, `pc`, `minipc`, `sbc`): `nic_count` (1–4) and `bmc` are LLM-writable; `host_ifaces` (mode, address, MAC, role, comment per handle) and `bonds` are owner only; `iface_addresses` is derived. Each cabled `nic-N` or `bmc` is sent to hlbIPAM as `<host>:<handle>` of type `nic` or `bmc`, joined only to its own cable, so a host never bridges two networks; a NIC takes its host's host number in its own network when that is free (`mirror_of`), else the `nic` zone. A bond carries its traffic on its first member.
+- **PoE and UPS**: a switch, router or firewall with `poe_budget_w > 0` is a PSE; its `ethN` ports supply `port_config[ethN].poe` (`af`, `at` by default, `bt`, `off`; never on `target-0`). A `poe_powered` device has no power inputs and is fed through its first network cable to a PSE port; an access point's uplink, drawn wireless, counts as that cable. The PSE's load counts towards the UPS above it. `poe_load` and `power_load.runtime_min` (from `battery_wh`, else `capacity_va` × 0.144) are derived.
+- **Storage pools**: `details.storage_pools` (owner only) on component hosts, `details.pool` on a guest. A disk component counts `inventory_quantity` times; a host with pools counts as storage their usable size, the disks in no pool and `details.storage`.
+- **IPv6**: `settings.ipv6` `{enabled, prefix, subnets}`. hlbIPAM stays IPv4: the backend numbers the networks in the order of hlbIPAM's routers, gives each a /64 and mirrors the IPv4 host offset into the interface id. The planned address of a node is the derived `details.ipv6`; `ipv6_mode` and the override `ipv6_address` are owner only, and `iface_addresses` entries carry `ipv6` too. `AddressPlan` reports every network as its masked CIDR.
+
+**Resilience**
+- **Backups**: `settings.backups.jobs`; `BackupReportFor` (`GET /builds/:id/backups`) counts copies per holder of data; `ValidateNetwork` adds the backup errors and warnings only when `settings.backups` exists. A `pbs` job covers VMs and LXC containers only: those it names and those on a host it names.
+- **Blast radius** (`features/builder/lib/resilience/blast-radius.ts`, pure): `blastRadius` walks power (outlets, UPS on battery, PDUs, PoE feeds), then the network from the gateways with and without the failed device, then the Internet; `singlePointsOfFailure` ranks every candidate in one pass through the dominator tree of the walk (pitfall 56). `useBlastRadius` and the readiness report feed it `dnsServersFrom(trafficReport)`.
+- **Issue codes**: every validation issue carries a `code` (`address`, `address_conflict`, `power_*`, `poe_*`, `ups_short_runtime`, `vlan_mismatch`, `port_unused_cabled`, `pool_*`, `bond_*`, `backup_*`, the traffic codes). The readiness report (`lib/readiness.ts`) sorts issues into its sections by code; a message is never parsed.
+
+**Around the plan**
+- **Paste imports** (`importers`, `paste_import.go`): skip what matches a known address or MAC, leave addresses inside a DHCP pool to the plan (pitfall 38), at most `MaxTopologyOps` changes. An import proposal may set `port_config` (`ApplyOptions.OwnerOps`, true only for source `import`); an LLM operation may not.
+- **OpenTofu** (`provisioning.go`): guests of type `vm` and `lxc` on Proxmox hosts (the `proxmox_hosts` rule of the Ansible inventory). A guest with `proxmox_vmid` gets an `import` block and `lifecycle { prevent_destroy = true, ignore_changes = all }`, so it is adopted and never replaced or changed.
+- **Drift** (`RecordDrift`): after every reading, per build with a node whose `proxmox_node` names a host of the snapshot: matched guests that differ, missing VMs and LXC containers, running guests the plan lacks, paired hosts whose size differs. Stored in `integrations.drift`.
+- **Gallery** (`gallery_service.go`): a submitted build becomes a sanitised snapshot (pitfall 52); an admin approves it; a fork remaps every id (`remapSyncInput`) and saves through `SaveAndCalculateTx`. An instance without login has no admin (`GetOrCreateLocalAdmin` sets no `IsAdmin`), so nothing is approved there.
+- **Simple mode**: `preferences.interface_mode` (`simple` for accounts made from 1.6 on, set in `User.BeforeCreate`; absent means full). The builder store's `simpleMode` mirrors it for canvas components and is not saved; simple mode hides controls and power cables, never data.
+
+### Rules that exist in more than one place
+
+Change them together.
+
+| Rule | Backend | Frontend |
+|---|---|---|
+| Pool capacity: capacity strings (`"2x 2TB"`), quantities, layouts, minimum disks, usable size, tolerance, waste | `services/storage.go` | `features/builder/lib/storage.ts` |
+| PoE: what a PSE is, port classes, which port feeds a device (an access point's wireless uplink included), PoE draw counted towards the UPS | `wiring/poe.go` (`PoEFeeds`, `PoELoads`), `wiring/checks.go` | `lib/power-ports.ts` (no power input when `poe_powered`), `lib/resilience/blast-radius.ts` and `lib/readiness.ts` (the feeding PSE) |
+| Link speeds of the path finder: cable `speed` text to Mbps, Wi-Fi standards at typical throughput, the line's upload or download, a VPN at the slower of two lines | - | `lib/path.ts`; the cable speeds are the keys of `SPEED_COLORS` (`lib/link-speeds.ts`), shared by the cable and the table view |
+| The address of a container: on its host's address and published ports, unless macvlan (`container_network: "macvlan"`, an address, mode auto or static) | `deployment.go` (`isMacvlanGuest`), `network_names.go`, `service_ports.go`, `service_endpoints.go`, `traffic.go`, `monitoring.go`, `backup_files.go`, `ipv6.go` | `setup-guide/lib/setup-plan.ts` (`reachableAt`), `address-plan/components/devices-table.tsx`, `address-plan/lib/plan-writes.ts` |
+| IPv6: the default mode from the IPv4 mode (none on a non-macvlan container), the /64 of an address | `ipv6.go` (`defaultIPv6Mode`, `net64`, `mirrorAddress`) | `lib/ipv6.ts` (`defaultIPv6Mode`, `net64Of`); the mirrored address comes from the server only |
+| Sites | `sites.go` (`sitesOf`) | `lib/sites.ts` (`computeSites`) |
+| WAN lines: which devices connect to the provider | `wan.go` (`wanLines`) | `lib/wan.ts` (`wanDevices`) |
+| Host interfaces: which types, handles, NIC count | `host_interfaces.go` (`multiNICNodeTypes`), `topology_ports.go` (`ValidHandles`) | `lib/host-interfaces.ts` (`MULTI_NIC_TYPES`, `secondaryHandles`), `hardware-node.tsx`, `lib/layout/units.ts` |
+| The Internet node's connections | `internet_node.go` (`internetLinkIssue`), `build_service.go`, `topology_ops_connections.go` | `lib/connection-rules.ts` |
+| Which guests hold data: the registry's `Stateful` services and their aliases | `stacks/data.go`, `backups.go` | `features/backups/lib/holds-data.ts` (`STATEFUL_SERVICE_NAMES`); `holds-data.test.ts` reads `data.go` and fails when they differ |
 
 ## Testing Infrastructure
 
@@ -1026,6 +1129,28 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/lib/site.test.ts`, `features/auth/pages/welcome-page.test.tsx` | - | Which hosts get the landing page; the welcome screen of an own instance and what it reports |
 | `frontend/src/features/landing/pages/landing-page.test.tsx` | - | Heading, answers, tables, sign-in; the copy in index.html is released; the prerender entry |
 | `frontend/src/lib/version.test.ts` | - | `package.json` and `backend/internal/version` carry the same version |
+| `internal/stacks/registry_test.go`, `internal/services/stacks_catalog_test.go` | `stacks`, `services` | Every image (and companion) pinned to an exact version; one web port; templates known; `Lookup` and `ByImage`; every non-game catalog seed has a registry entry |
+| `internal/services/deployment_test.go`, `compose_render_test.go` | `services` | One compose file per host; fixed ports held or dropped, others moved up; game ports taken; macvlan; unknown containers skipped; Ansible groups; time zone; `container_network` validation; the exact Jellyfin and Nextcloud file and `.env.example`; host networking; an unresolved template |
+| `internal/services/generator_safety_test.go` | `services` | Names with control characters refused and never starting a line in generated files; a second instance of a service owns its data; a host with nothing to start; VPN overlap on parsed prefixes; the Internet node is no loop and no rack member |
+| `internal/services/internet_node_test.go`, `wan_test.go`, `sites_test.go` | `services` | One Internet node, what may connect to it and in which direction; WAN lines and the gaming report on the primary line; sites, their names, zone prefixes and `vpn_subnet_overlap` |
+| `internal/services/host_interfaces_test.go` | `services` | A second NIC joins its own network; a bonded uplink sends no interface; a second cable through a NIC; every save message; disconnect with several cables; LACP split over two switches |
+| `internal/wiring/poe_test.go`, `internal/services/power_poe_test.go` | `wiring`, `services` | PoE budget, port off, class too low, no cable, no PoE on the uplink, an access point's wireless uplink, the load chained to the UPS, UPS runtime; `poe_load` stored and pruned; catalog PoE specs |
+| `internal/services/storage_test.go` | `services` | Capacity strings, pool math, every save message, `pool_full` and `pool_no_redundancy` |
+| `internal/services/backups_test.go` | `services` | Default holders, copies and off site, PBS coverage, a missing target, settings validation, restic and PBS files, issues only with `settings.backups` |
+| `internal/services/monitoring_test.go`, `provisioning_test.go` | `services` | Prometheus, Gatus and Homepage files, a copy in the stack folder, unique Gatus names; `main.tf` of a Proxmox host, adopted guests, disks and datastore; no Proxmox host, no files |
+| `internal/services/integration_drift_test.go` | `services` | What counts as a difference, missing machines only, auto-sync for API connections only, which integrations are due, a busy limiter |
+| `internal/services/ipv6_test.go` | `services` | The mirrored address, /64s and subnet ids, settings validation, the address plan with IPv6 on |
+| `internal/importers/importers_test.go`, `internal/services/paste_import_test.go`, `internal/handlers/paste_import_handler_test.go` | `importers`, `services`, `handlers` | nmap, Compose, OPNsense and pfSense parsing, a wrong root, hostile input; vendor guesses; imports as proposals, known items skipped; `port_config` only in an owner's import; random text is a 400 |
+| `internal/preview/preview_test.go`, `internal/services/share_preview_test.go`, `gallery_service_test.go`, `internal/handlers/gallery_handler_test.go` | `preview`, `services`, `handlers` | A 1200×630 PNG; meta tags of a shared build, ETag by revision, racks in the picture; a sanitised snapshot, moderation and listing, an entry deleted with its build, a fork with fresh ids; admin route refuses others |
+| `internal/services/interface_mode_test.go`, `internal/handlers/auth_preferences_test.go` | `services`, `handlers` | A new account starts in simple mode; `energy` and `interface_mode` validated |
+| `frontend/src/features/builder/lib/path.test.ts`, `sites.test.ts`, `wan.test.ts`, `network-loop.test.ts` | - | Path over the Internet with its slowest link, VPN and Wi-Fi speeds, a host's extra NIC; sites and anchors; WAN devices; no loop through the Internet or a VPN |
+| `frontend/src/features/builder/lib/host-interfaces.test.ts`, `lib/layout/units.test.ts`, `lib/storage.test.ts`, `lib/power-totals.test.ts` | - | Top handles, NIC count against cabled NICs, bond labels; a NIC cable anchored on the top edge; pool math and capacity; watts and BTU/h |
+| `frontend/src/features/builder/lib/resilience/blast-radius.test.ts`, `lib/readiness.test.ts` | - | What a failed router, switch, UPS, outlet or PoE switch takes down; DNS lost; single points of failure ranked exactly as one blast radius per device, 1000 devices in 300 ms; the power and resilience sections, errors first |
+| `frontend/src/features/builder/components/canvas-header-actions.test.tsx`, `path-bar.test.tsx`, `power-usage-panel.test.tsx` | - | Simple mode hides the header buttons and power cables and shows the notice; the path bar closes on Escape; the electricity rate is saved to the account |
+| `frontend/src/features/backups/**/*.test.ts(x)` | - | The backup panel on the real store, nothing writable during a review; the holds-data rule and the registry's stateful services (reads `stacks/data.go`) |
+| `frontend/src/features/table-view/**/*.test.ts(x)` | - | Rows (parallel cables, power handles), CSV round trip, renaming and a CSV import as one undo step on the real store |
+| `frontend/src/features/imports/**/*.test.tsx`, `features/gallery/gallery.test.tsx` | - | A paste becomes a proposal on the canvas, notes, an error; the gallery list, fork, a visitor, the publish dialog, admin route |
+| `frontend/e2e/*.spec.ts` | - | Browser tests on the whole stack (`make test-e2e`): a project saves and reloads, a proposal over MCP is applied, a version brings a deleted device back, the Config Generator writes the per-host compose file and downloads the bundle, an nmap scan is imported through a proposal, a shared link carries its preview image |
 
 ### Test Database
 
@@ -1084,7 +1209,7 @@ make test-frontend
 # the same, written out (node_modules stays in a named volume, off the host):
 docker run --rm -v "$PWD:/repo" -v hlb-frontend-node-modules:/repo/frontend/node_modules -w /repo/frontend \
   node:22-alpine sh -c "npm ci --legacy-peer-deps && npx tsc -b && npx vitest run"
-# lint (CI does not run it; keep it at zero problems):
+# lint (CI runs it too; keep it at zero problems):
 docker run --rm -v "$PWD:/repo" -v hlb-frontend-node-modules:/repo/frontend/node_modules -w /repo/frontend \
   node:22-alpine npx eslint .
 ```
@@ -1092,6 +1217,16 @@ docker run --rm -v "$PWD:/repo" -v hlb-frontend-node-modules:/repo/frontend/node
 The whole repository is mounted because one test checks that the source files the settings page links to exist.
 
 CI runs this suite on Node 20 (`.github/workflows/test.yml`), which is slower on it than Node 22. Use `node:20-alpine` in the command above before trusting a timing (pitfall 31).
+
+### Browser tests
+
+```bash
+make test-e2e
+```
+
+This builds the whole stack from the checkout (`docker-compose.yml` with `docker-compose.e2e.yml`) as the compose project `hlb-e2e`: containers `hlb-e2e-postgres`, `hlb-e2e-hlbipam`, `hlb-e2e-backend` and `hlb-e2e-frontend`, images tagged `e2e` so `latest` is left alone, the app on port 3300, without login (every request is the local admin). It waits for `/health`, then runs the specs of `frontend/e2e/` in the Playwright image of the version pinned in `frontend/package.json` (`mcr.microsoft.com/playwright:v<version>-noble`) on the stack's network, against `http://frontend`: `npm ci`, `npx tsc -p tsconfig.e2e.json`, `npx playwright test` (one worker, one retry under `CI`). The stack and its volumes are removed whatever the outcome; the Playwright container's `node_modules` stays in the volume `hlb-e2e-node-modules`. The trace of a failed test is kept in `frontend/test-results/` (and, outside `CI`, the HTML report in `frontend/playwright-report/`). CI runs the same target (job `test-e2e`). It builds the backend, hlbIPAM and frontend images and pulls Postgres and the Playwright image: check the free disk first.
+
+`helpers.ts` sets up through the API: `prime` switches the local admin to the full interface (new accounts start in simple mode) and marks the running release as seen, so the What's new dialog stays closed; `createBuild`, `saveTopology`, `createToken` and `proposeOverMcp` make what a spec needs. Vitest leaves `e2e/` out (`vite.config.ts`).
 
 ### Watching frontend tests
 
@@ -1213,11 +1348,11 @@ With login enabled and `GIN_MODE=release`, a missing `SECRETS_KEY` does not stop
 
 ### 15. `details.dhcp_pool`, `port_networks` and `power_load` are derived
 
-The pool on a gateway and the subnets of its ports are written by the IP calculation, like `wan_ip` and `interfaces`; the load of a power source by `writePowerLoads` after it. Each must stay in `reservedDetailKeys` (`topology_ops.go`), `derivedDetailKeys` (`topology_diff.go`) and `DERIVED_DETAIL_KEYS` (`builder-store.ts`). Leave one out and a proposal shows a change the user did not make, or a removed value lingers on the canvas.
+The pool on a gateway and the subnets of its ports are written by the IP calculation, like `wan_ip` and `interfaces`, and so are `iface_addresses` and `ipv6` (1.6); the load of a power source and `poe_load` by `writePowerLoads` after it. Each must stay in `reservedDetailKeys` (`topology_ops.go`), `derivedDetailKeys` (`topology_diff.go`) and `DERIVED_DETAIL_KEYS` (`builder-store.ts`). Leave one out and a proposal shows a change the user did not make, or a removed value lingers on the canvas.
 
 ### 16. The Wi-Fi association rule lives in three places
 
-`access_point` to `pc` / `minipc` / `sbc` / `console` is a Wi-Fi association: forced wireless, no hub needed, and it does not use the access point's port. The rule is keyed on the two device types, not on the connection type, because an access point's own uplink is also drawn as wireless. It is implemented in `build_service.go` (`validateEdgeEndpoints`), in the change-set engine (`topology_ops_connections.go`, `topology_ports.go`) and on the canvas (`connection-rules.ts`). Changed in one place only, the canvas draws links the server rejects, or the other way round.
+`access_point` to `pc` / `minipc` / `sbc` / `console` / `device` is a Wi-Fi association: forced wireless, no hub needed, and it does not use the access point's port. The rule is keyed on the two device types, not on the connection type, because an access point's own uplink is also drawn as wireless. It is implemented in `build_service.go` (`validateEdgeEndpoints`), in the change-set engine (`topology_ops_connections.go`, `topology_ports.go`) and on the canvas (`connection-rules.ts`). Changed in one place only, the canvas draws links the server rejects, or the other way round.
 
 ### 17. AutoMigrate is not a no-op, and test binaries share a database
 
@@ -1229,11 +1364,11 @@ The pool on a gateway and the subnets of its ports are written by the IP calcula
 
 ### 19. Share links and the gaming plan
 
-`gaming_plan.uplink.public_host` is the owner's home address on the internet. Everything returned to a share link, the read and the answer to a save, goes through `asSharedView` in `build_service.go`. A new endpoint that serves a shared build must use it too. A save through a share link never changes the kind or the plan.
+`gaming_plan.uplink.public_host` is the owner's home address on the internet. Everything returned to a share link, the read and the answer to a save, goes through `asSharedView` in `build_service.go`, which also blanks the owner's id. Nothing else is stripped there: an editable link saves the whole graph back, so a detail left out of the read would be wiped by the next save. The gallery is where a build is sanitised (pitfall 52). A new endpoint that serves a shared build must use it too. A save through a share link never changes the kind or the plan.
 
 ### 20. Game facts come from the registry, not from the database
 
-`Service.Game` is filled from `internal/gaming` in `AfterFind`; the `services` row only holds the name, category and requirements. Changing a port or an image is a code change in `profiles_data.go`, and the registry test checks slugs, service ids and port ranges (a port plus the largest offset must stay below 65536). Game servers get their own compose file per host (`gaming/compose.go`) because they publish ports on the host; the homelab compose file skips them.
+`Service.Game` is filled from `internal/gaming` in `AfterFind`; the `services` row only holds the name, category and requirements. Changing a port or an image is a code change in `profiles_data.go`, and the registry test checks slugs, service ids and port ranges (a port plus the largest offset must stay below 65536). Game servers get their own compose file per host (`gaming/compose.go`); the per-host compose files of `deployment/` skip them and keep their host ports free (`PlanDeployments`, pass 0). The other services work the same way since 1.6: their images, ports and companions are code in `internal/stacks/data.go`, and every catalog seed that is not a game must have an entry there (`stacks_catalog_test.go`).
 
 ### 21. A controlled React Flow node needs `measured`
 
@@ -1353,6 +1488,42 @@ React Flow's `useStoreApi()` hands each component a wrapper of its own around on
 
 GORM fills `created_at` once per INSERT statement. The topology is read back ordered by `created_at` (pitfall 18), so rows written in one statement would come back in id order and the addresses would move. `syncGraph` sets each row's time itself (`rowClock`, a microsecond apart, the resolution Postgres keeps). A save of 1000 devices was checked byte for byte against the row-by-row code: the same addresses, details and validation, twice in a row.
 
+### 48. A container answers on its host's address
+
+Since 1.6 a `container` guest is not a machine on the LAN: its host's compose file publishes its ports on the host, so it is reached at the host's IPv4 and the published host port (which may differ from the registry's port, `Remapped`). Its planned address is not used: its DNS record points at the host, it gets no DHCP reservation, and its IPv6 mode defaults to none. The exception is a macvlan container (`details.container_network: "macvlan"`, with an address in mode auto or static), which answers on its own address at its container ports. Code that reaches a guest (DNS, traffic, monitors, the reverse proxy, backups, the setup guide) must use this rule; the places are in the table under [Deployment, Hardware and Resilience](#rules-that-exist-in-more-than-one-place-3). `vm`, `lxc` and `other` guests keep their own address.
+
+### 49. `nic-N` and `bmc` are top handles that are not `target-0`
+
+A multi-NIC host has up to three more target handles on its top edge (`nic-1` … `nic-3`) and `bmc`. Code that took `target-0` as the only top handle (anchors in `lib/layout/units.ts`, `sideOfHandle`, the card's handles) must use `isSecondaryHandle` / `topHandleLeft`. Such a cable is a second link of the host, not a path through it: the loop checks of the change-set engine and the canvas ignore it, the path finder and the blast radius do not forward through the host from it, and hlbIPAM sees the interface as its own node (`<host>:<handle>`). The duplicate-pair key of a connection includes the secondary handle, so a host may run a second cable to a switch it already uses, through a NIC. With several cables between one pair, `disconnect` and `update_connection` need `source_handle` or `target_handle` ("several cables join … name source_handle or target_handle").
+
+### 50. The Internet node is not a router
+
+`internet` stands for the outside world. It has no address (`NonNetworkTypes` in hlbIPAM, `nonNetworkTypes` in the backend), no power input, and every walk of the IP calculation stops at it, so two sites behind it are never one network (pitfall 55). It is not a gateway: gateways are still routers, firewalls and NAT gateways (`isGatewayNode`, `lib/gateways.ts`). The loop checks never walk through it, so two lines meeting at the Internet are not a loop. A build has at most one: it cannot be duplicated, pasted or put in a rack. A frontend list of types without an address that names `lan_table` must name `internet` too.
+
+### 51. The line's speed lives on the WAN device
+
+`gaming_plan.uplink` holds only `cgnat` and `public_host`. The speed of a line is `uplink_down_mbps` / `uplink_up_mbps` (and `uplink_kind`) in the details of the device that connects to the provider (`wanLines` / `wanDevices`: cabled to the Internet node, else every modem, else every router). The gaming report reads `primaryLine`, the line with the highest upload; the planners write the speed into the router they draw; the game plan dialog edits the first WAN device. Never put a speed back into the plan.
+
+### 52. A gallery snapshot is sanitised, and a fork gets fresh ids
+
+`sanitizeForGallery` drops what names the owner or their things: inventory keys, `proxmox_node`, notes, `public_ip`, `wan_ip`, every MAC address, port and interface comments, `proxmox_vmid`, the public host of the gaming plan, every setting but `local_domain` and `tags`, and it replaces reservation labels. A new detail key that identifies the owner or their network must be added there. Public answers leave out the moderation note and the build id. A fork goes through `remapSyncInput`: every node, guest and component gets a new id, and `parent_id`, cable ends, `virtual_network` and `storage_pools[*].disks` are rewritten, so a fork never shares an id with the snapshot or another fork.
+
+### 53. `meta-shell.html` is served through SSI only for `/shared/` and `/gallery`
+
+Link previews need the tags in the HTML a crawler fetches. `scripts/prerender.mjs` writes `dist/meta-shell.html`: the app shell without its title, description, robots, Open Graph and Twitter tags, and with `<!--# include virtual="/api/share-meta" -->` before `</head>`. Only the nginx locations of `/shared/<uuid>` and `/gallery` (and `/gallery/<uuid>`) serve it, with `ssi on`; `/api/share-meta` is `internal` and gets the page's path as `X-Original-URI`. Anywhere else the include would reach the browser as a comment and the page would have no title. A regex location that holds `{36}` must be quoted, or nginx does not start.
+
+### 54. A name with a control character is refused
+
+Names reach generated files: YAML and shell comments, nginx, systemd units, OpenTofu. A line break in a name could start a line of its own there. `validateGraphNames` (`text_safety.go`) refuses a control character in the name of a build, device, guest or component on save, Rename and the change-set engine refuse it too, and backup job names must be one line. Generators still write names through `oneLine` (and values through `composeValue`, `gaming.YAMLQuote` or `shellWord`), so a stored name can never start a line.
+
+### 55. Two sites may share a subnet
+
+hlbIPAM numbers each connected part of the topology on its own (`connectedParts`): the address domain of a router is its part plus its subnet, and so is the duplicate-gateway check. Two sites behind one Internet node may both use `192.168.1.0/24` and both get `.1`; pitfall 5's shared offsets hold only inside one part. Code that keys networks by subnet alone mixes them up: key by router id or site. Across a VPN the same subnet cannot be routed, which is the warning `vpn_subnet_overlap` (it compares parsed prefixes).
+
+### 56. Single points of failure are ranked through a dominator tree
+
+One `blastRadius` per candidate is a full walk per device. `singlePointsOfFailure` builds the dominator tree of the network walk with nothing failed (`walkDominators`, two vertices per node: reached and forwarding) and reads what each node cuts off from it; only a node that feeds power, or a build where something is already unpowered, gets a full `blastRadius`. A change to what the walk follows (edge types, secondary handles, the Internet node, PoE) must be made in `buildGraph`, which both use. `blast-radius.test.ts` checks the ranking against one `blastRadius` per device and the 300 ms budget for 1000 devices.
+
 ## Fixed Bugs (Historical)
 
 These bugs were diagnosed and fixed; tests guard against regression.
@@ -1426,7 +1597,7 @@ These bugs were diagnosed and fixed; tests guard against regression.
 | `SECRETS_KEY` | - | Master key for stored provider keys and Proxmox token secrets: base64 of 32 bytes (`openssl rand -base64 32`). Required with login enabled in release mode |
 | `SECRETS_KEY_VERSION` | `1` | Version label stored with each ciphertext |
 | `ASSISTANT_ALLOW_PRIVATE_ENDPOINTS` | same as `AUTH_DISABLED` | Whether custom provider endpoints may be private addresses |
-| `PUBLIC_APP_URL` | derived from the request | Browser-facing origin used in proposal review links |
+| `PUBLIC_APP_URL` | derived from the request | Browser-facing origin used in proposal review links and in the link preview tags of shared builds and the gallery |
 | `INTEGRATIONS_ENABLED` | `true` | Makes integrations (Proxmox) available. The inventory itself is always there |
 | `INTEGRATIONS_ALLOW_PRIVATE_ENDPOINTS` | same as `ASSISTANT_ALLOW_PRIVATE_ENDPOINTS` | Whether the server may call a Proxmox host at a private address. Where it may not, pasted exports are read instead |
 

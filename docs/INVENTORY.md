@@ -10,6 +10,7 @@ the plan can be laid beside what is deployed.
 - [Connect Proxmox](#connect-proxmox)
 - [Hosts and your inventory](#hosts-and-your-inventory)
 - [Compare and import](#compare-and-import)
+- [Drift checks](#drift-checks)
 - [How the token is handled](#how-the-token-is-handled)
 - [Operating it](#operating-it)
 - [Known limits](#known-limits)
@@ -157,6 +158,29 @@ the network of one of its routers, not used by anything else, and outside the ra
 hands out by DHCP. Any other machine gets the address the project gives it, and you are told how
 many that were.
 
+## Drift checks
+
+A drift check counts how far each of your projects has moved away from the cluster. It changes
+nothing: it only tells you that *Compare and import* has something to show.
+
+- **When it runs.** After every reading of the cluster (saving a connection, *Read again*), and
+  after you paste a new export. For a connection over the API you can also tick *Read the
+  cluster again every 6 hours* under *Connection*; it is off until you tick it, and a pasted
+  export cannot be read again by itself. The server looks every 10 minutes for connections whose
+  last reading is more than 6 hours old, tries each at most once an hour, and skips one while the
+  limit on calls to your cluster is used up. A reading the server makes this way counts against
+  that limit like one you start.
+- **Which projects.** Every project of yours with a device that an earlier import tied to a host
+  of the cluster (its Proxmox node name).
+- **What counts as a difference.** The comparison of *Compare and import*, counted:
+  - a guest on both sides whose size differs;
+  - a planned virtual machine or LXC container the cluster does not run;
+  - a guest that runs on the cluster and is not in the plan (stopped ones do not count);
+  - a host paired with a planned device whose cores, memory or storage differ.
+- **Where it shows.** Beside the canvas, under the connection in the Integrations section:
+  "3 differences with this project" and *Compare*, which opens the comparison. On the inventory
+  page, the *Differences* column of the integrations lists each project with its count.
+
 ## How the token is handled
 
 - **Stored encrypted.** The secret is sealed with AES-256-GCM under the instance's master key
@@ -219,6 +243,8 @@ add it to the backend's `environment:` there.
   them next, or import into a new project, which has no such limit.
 - A host holds up to 100 guests on the canvas.
 - Proxmox VE only. Storage is compared by size; which disk is in which machine is not read.
+- A drift check reads the cluster at most every 6 hours; between readings the counts describe
+  the last one.
 
 ## Where the code is
 

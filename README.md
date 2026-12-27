@@ -23,6 +23,14 @@ The core of the application is a visual canvas powered by **ReactFlow**.
 - **Brand icons**: Select a device, open **Icon**, and search 79 bundled hardware, platform, network and service marks. VMs, containers and LXCs have their own icon choice in their add/edit form; save that form to apply it. **Use default icon** restores the generic type icon. Choices are saved with the project and shown on the canvas, shared builds and the host's virtual network.
 - **Address plan**: Open **Addresses** on the canvas to see every device and service with its network and address. Each one can be **Auto** (the planned slot, the default), **Static** (an address you type), **DHCP** (a lease from the pool) or **None** (an unmanaged switch, a modem in bridge mode). Per network you can set where each kind of device goes, how many addresses a host gets, your own DHCP range and reservations for things that are not on the canvas. Nothing changes until you change it.
 - **Services on a router**: Drop WireGuard, adblock or any other service onto a router to show the packages it runs (OpenWrt, for example). They answer on the router's address unless you give them one of their own.
+- **The Internet, lines and sites**: Draw the Internet as a device and give the modem or router cabled to it the speed of its line. Each network behind a line of its own is a site, outlined on the canvas. **Path to another device** shows every hop between two devices, the speed of each link and the slowest one.
+- **Any device**: A generic device (camera, doorbell, TV, speaker, phone, printer and more) shows the icon of its kind and takes an address like any other.
+- **More network ports, BMC and bonds**: A server, NAS, PC, mini PC or SBC can have up to 4 network ports and a management port (iDRAC, iLO, IPMI), each with its own cable and address in the network it is cabled to. Ports can be bonded (LACP, active-backup, adaptive); an LACP bond split over two switches is a warning.
+- **PoE, UPS runtime and heat**: A switch, router or firewall has a PoE budget and each port may power the device on it; over budget, a port with no PoE or too low a class is a warning. A UPS with its battery size says how long it lasts at the load it carries, and the power panel and racks give the heat in BTU/h.
+- **Storage pools**: Group a host's disks into pools, from a single disk to RAID-Z3 and RAID 10, see the usable space and what survives a failed disk, and put each guest on a pool.
+- **Table view**: **Table** in the canvas header lists devices, interfaces, cables and guests as rows to sort, search, edit and download as CSV; a CSV file adds devices in one step.
+- **Import from a scan or a config file**: Paste the output of `nmap -oX`, a Docker Compose file, or an OPNsense or pfSense `config.xml`. What is not on the canvas yet becomes a proposal you review.
+- **Simple mode**: New accounts start with the essentials; Settings switches to the full interface, and the canvas says when a project uses something Simple hides.
 
 ### 2. Automated IP Management (`hlbIPAM`)
 A sophisticated backend microservice manages network addressing:
@@ -30,11 +38,13 @@ A sophisticated backend microservice manages network addressing:
 - **Topology-Aware BFS**: Automatically assigns IP addresses by performing a Breadth-First Search from the gateway.
 - **Dynamic Pool Sizing**: Intelligently packs VM-hosting devices into separate pools without collisions.
 - **Conflict Prevention**: Handles custom IP assignments and avoids DHCP range overlaps.
+- **IPv6**: Turn it on in the address plan with your provider's prefix or a generated private one. Each network gets a /64 and each device an address that mirrors its IPv4 one (`prefix::150`), by SLAAC, DHCPv6 or a static address; the network files carry AAAA records and IPv6 firewall lines.
 
 ### 3. Service Catalog & Hardware Recommendations
 - **Comprehensive Catalog**: Browse popular homelab services with pre-defined resource requirements.
 - **3-Tier Suggestions**: Generates "Minimal", "Recommended", and "Optimal" hardware profiles.
-- **Live Resource Dashboard**: Calculates aggregate CPU, RAM, Storage, and Power needs to ensure hardware can handle the concurrent load.
+- **Live Resource Dashboard**: Calculates aggregate CPU, RAM, Storage, and Power needs to ensure hardware can handle the concurrent load. The electricity rate and currency you set are kept with your account.
+- **Shopping list**: The export's shopping list leaves out the hardware you already own, which gets a file of its own, and ends with a total per currency.
 
 ### 4. Design With an LLM
 - **MCP server**: Connect Claude Code, Cursor, VS Code or any MCP client to `/mcp` with a personal access token. The client can read your builds, search the catalogs and propose changes. See [docs/MCP.md](./docs/MCP.md).
@@ -56,6 +66,34 @@ An inventory of what is on your shelf, and a look at what really runs on it. See
 - **Your machines on the canvas**: Drag an owned device in and it is that machine: its role in the project has one name, the machine another. Spare memory in the drawer is offered to a host that is short of it.
 - **Proxmox import**: Connect Proxmox VE with a read-only API token (or paste an export) and see which machine of your inventory each host is.
 - **Plan against reality**: Lay a project beside the cluster: guests on both sides, guests only on Proxmox, guests only in the plan, and each host's capacity as planned and as it runs. You tick what to take over, review it on the canvas and apply it. Nothing is imported by itself.
+- **Drift checks**: A connection over the API can read the cluster again every 6 hours; each project then says how many differences it has with what runs.
+
+### 7. Deploy What You Planned
+The export is a set of files that run as they are. See [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
+- **One Compose stack per host**: Pinned image versions, the databases each app needs, host ports that do not clash, and an `.env` file that lists the secrets to fill in. A container answers on its host's address unless you give it its own on the LAN (macvlan).
+- **Ansible, nginx and Traefik**: An inventory and a playbook that installs Docker and starts each host's stack, an nginx reverse proxy and Traefik labels for every web service, named after the project's local domain.
+- **OpenTofu for Proxmox**: Files that create the planned virtual machines and LXC containers with the `bpg/proxmox` provider and adopt the ones that already exist.
+- **Monitoring and a dashboard**: A Gatus status page, a Prometheus configuration and a Homepage dashboard for everything in the plan.
+- **Backup plan**: Backups in the project menu says what is copied where and how often, checks three copies on two machines with one off site, and writes the restic and Proxmox Backup Server jobs.
+
+### 8. Know What Breaks
+- **What if this fails?**: Ask what goes down with a device: the canvas marks what loses power, what is cut off from the network or the Internet, which UPS runs on battery, and whether names stop resolving.
+- **Readiness report**: Scored on the real checks (addresses, power, ports, traffic, backups and single points of failure); it lists every single point of failure, and each finding takes you to its device.
+
+### 9. Share and Copy
+- **Link previews**: A shared link shows a picture of the build where it is posted.
+- **Gallery**: Publish a build to the gallery, where it appears once an admin has reviewed it, and copy any published build into your projects.
+
+---
+
+## 📚 Documentation
+
+- [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md): running the exported files: Compose stacks, Ansible, reverse proxy, OpenTofu, monitoring, backups, macvlan
+- [docs/GAMING.md](./docs/GAMING.md): LAN party and game server builds
+- [docs/INVENTORY.md](./docs/INVENTORY.md): the inventory, the Proxmox import and drift checks
+- [docs/VIRTUAL-NETWORKS.md](./docs/VIRTUAL-NETWORKS.md): a host's virtual network, containers with an address of their own, hosts with several network ports
+- [docs/MCP.md](./docs/MCP.md): connecting LLM clients over MCP
+- [docs/AI-ASSISTANT-SECURITY.md](./docs/AI-ASSISTANT-SECURITY.md): how provider keys and chat data are handled
 
 ---
 

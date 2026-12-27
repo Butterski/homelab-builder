@@ -4,7 +4,7 @@ description: Host a game server for friends: the game from the catalog, players,
 ---
 Use this when the user wants to host Minecraft, Valheim or another game for others.
 
-1. If the build is not a game server plan, set_plan with kind "game_server". Ask about the internet line if the user did not say it: upload speed and whether the provider uses carrier-grade NAT (cgnat yes, no or unknown); store it in plan.uplink.
+1. If the build is not a game server plan, set_plan with kind "game_server". Ask about the internet line if the user did not say it: upload speed and whether the provider uses carrier-grade NAT (cgnat yes, no or unknown). Store cgnat in plan.uplink, e.g. {"uplink":{"cgnat":"yes"}}. The line's speed goes on the modem (or the device cabled to the Internet node) with update_node, details uplink_up_mbps and uplink_down_mbps.
 2. Find the game in list_services (category gaming) and add it with add_vm and catalog_service_id on a host: a minipc, server_v2 or nas. Give players. Memory and cores are sized from players unless set.
 3. Exposure:
    - lan when only people at home play;

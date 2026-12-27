@@ -23,6 +23,114 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.6.0',
+    title: "What's new in 1.6",
+    lead: 'Files that deploy as they are, a plan that knows what breaks, and hardware as it really is.',
+    entries: [
+      {
+        id: 'deployment',
+        title: 'Deployment files that run',
+        body: "The Config Generator writes one Compose file per host with pinned image versions, the databases each app needs, free ports and an `.env` file that lists the secrets to fill in, and an Ansible playbook that copies and starts them. A container answers on its host's address unless you give it its own on the LAN (macvlan).",
+        show: { kind: 'route', to: '/generate' },
+      },
+      {
+        id: 'internet-sites',
+        title: 'The Internet, lines and sites',
+        body: "Draw the Internet as a device and give the modem or router cabled to it the speed of its line. Each network behind a line of its own is a site, outlined on the canvas. Path to another device, in a device's panel, shows every hop and the slowest link.",
+        show: { kind: 'canvas', types: ['internet'] },
+      },
+      {
+        id: 'interfaces',
+        title: 'More network ports, BMC and bonds',
+        body: 'A server, NAS or PC can have more network ports and a management port such as iDRAC, iLO or IPMI, each with its own cable and address. Ports can be bonded; a bond split over two switches is a warning.',
+        show: { kind: 'canvas', types: ['server', 'nas'] },
+      },
+      {
+        id: 'power',
+        title: 'PoE, UPS runtime and heat',
+        body: 'A switch has a PoE budget and each port may power the device on it. A UPS with its battery size says how long it lasts at the load it carries, and the power panel gives the heat in BTU/h.',
+        show: { kind: 'canvas', types: ['switch', 'ups'] },
+      },
+      {
+        id: 'storage',
+        title: 'Storage pools',
+        body: "Group a host's disks into pools, from a single disk to RAID-Z3, see the usable space, and put each guest on a pool. A full pool or one without redundancy is a warning.",
+        show: { kind: 'canvas', types: ['nas', 'server'] },
+      },
+      {
+        id: 'backups',
+        title: 'Backup plan',
+        body: 'Backups in the project menu says what is copied where and how often, checks three copies on two machines with one off site, and writes the restic and Proxmox Backup Server jobs.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'monitoring',
+        title: 'Monitoring and a dashboard',
+        body: 'The export carries a Gatus status page, a Prometheus configuration and a Homepage dashboard for everything in the plan.',
+        show: { kind: 'route', to: '/generate' },
+      },
+      {
+        id: 'blast-radius',
+        title: 'What if this fails?',
+        body: 'Ask what goes down with a device: the canvas marks what is cut off and what loses power. The readiness report lists every single point of failure.',
+        show: { kind: 'canvas', types: ['switch'] },
+      },
+      {
+        id: 'readiness',
+        title: 'A readiness report that checks',
+        body: 'The readiness report is scored on the real checks: addresses, power, ports, traffic, backups and single points of failure. Each finding takes you to the device it is about.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'imports',
+        title: 'Import from a scan or a config file',
+        body: 'Paste the output of nmap, a Compose file, or an OPNsense or pfSense configuration. What is not on the canvas yet becomes a proposal you review.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'opentofu',
+        title: 'OpenTofu for Proxmox',
+        body: 'The export writes OpenTofu files that create the planned virtual machines and containers on Proxmox and adopt the ones that already exist. A Proxmox connection can check every six hours whether the cluster still matches the plan.',
+        show: { kind: 'route', to: '/inventory' },
+      },
+      {
+        id: 'ipv6',
+        title: 'IPv6',
+        body: 'Turn IPv6 on in the address plan: each network gets a /64 and each device an address that mirrors its IPv4 one, by SLAAC, DHCPv6 or a static address. The network files carry the AAAA records and IPv6 firewall lines.',
+        show: { kind: 'canvas', types: ['router'] },
+      },
+      {
+        id: 'table',
+        title: 'Table view',
+        body: 'Table in the canvas header lists devices, interfaces, cables and guests in rows to sort, edit and export as CSV, and adds devices from a CSV file.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'device',
+        title: 'Any device',
+        body: 'A generic device with an icon of its choosing stands for whatever has no type of its own, such as a printer, a camera or a TV.',
+        show: { kind: 'canvas', types: ['device'] },
+      },
+      {
+        id: 'simple-mode',
+        title: 'Simple mode',
+        body: 'New accounts start with a simpler interface. Settings switches between Simple and Full, and the canvas says when a project uses something Simple hides.',
+        show: { kind: 'route', to: '/settings' },
+      },
+      {
+        id: 'gallery',
+        title: 'Gallery and link previews',
+        body: 'Publish a build to the gallery, where it appears once it is reviewed, and copy any published build into your projects. A shared link shows a picture of the build where it is posted.',
+        show: { kind: 'route', to: '/gallery' },
+      },
+      {
+        id: 'shopping-energy',
+        title: 'Shopping list and electricity rate',
+        body: 'The shopping list leaves out what you already own, which gets a file of its own, and the electricity rate you set is kept with your account.',
+      },
+    ],
+  },
+  {
     version: '1.5.0',
     title: "What's new in 1.5",
     lead: 'Addresses you decide, versions you can go back to, and configs for the router you have.',
