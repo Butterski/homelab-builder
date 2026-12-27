@@ -12,6 +12,7 @@ import { Edit2, Trash2 } from "lucide-react"
 import { useDeleteService } from "../api/use-admin"
 import { ServiceDialog } from "./service-dialog"
 import { LoadingScreen } from "../../../components/ui/loading-screen"
+import { categoryLabel } from "../../catalog/lib/service-catalog"
 
 interface ServicesTableProps {
   services: Service[] | undefined
@@ -22,7 +23,7 @@ export function ServicesTable({ services, isLoading }: ServicesTableProps) {
   const { mutate: deleteService } = useDeleteService()
 
   if (isLoading) {
-    return <LoadingScreen message="Loading Services..." /> // Or skeleton rows
+    return <LoadingScreen message="Loading services…" /> // Or skeleton rows
   }
 
   if (!services || services.length === 0) {
@@ -49,7 +50,7 @@ export function ServicesTable({ services, isLoading }: ServicesTableProps) {
                     <span className="text-xs text-muted-foreground truncate max-w-[200px]">{service.description}</span>
                 </div>
               </TableCell>
-              <TableCell className="capitalize">{service.category}</TableCell>
+              <TableCell>{categoryLabel(service.category)}</TableCell>
               <TableCell>
                 <div className={`flex items-center gap-2 ${service.is_active ? "text-green-500" : "text-muted-foreground"}`}>
                     <span className={`size-2 rounded-full ${service.is_active ? "bg-green-500" : "bg-muted-foreground"}`} />

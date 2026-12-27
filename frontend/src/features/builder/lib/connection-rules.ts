@@ -1,7 +1,7 @@
 import type { HardwareNode, HardwareType } from '../../../types';
 import { canNodeConnectToAny, isWifiAssociation } from '../../../lib/hardware-config';
 import { isPowerHandle, normalizePowerConnection } from './power-ports';
-import { isSecondaryHandle } from './host-interfaces';
+import { isSecondaryHandle } from './interface-handles';
 
 // The rules for drawing a link on the canvas. The backend applies the same
 // rules on save (build_service.go: validateEdgeEndpoints).

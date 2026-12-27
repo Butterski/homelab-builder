@@ -25,14 +25,13 @@ function rememberPolishStyle(style: LayoutStyle): void {
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** A layout in a few words, from the numbers the engine measured: "No crossings · 1650 × 500". */
-export function describeLayout(metrics: LayoutMetrics): string {
+/** A layout in a few words, from the numbers the engine measured: "No crossings", "3 crossings, 1 cable over a card". */
+function describeLayout(metrics: LayoutMetrics): string {
   const crossings = metrics.treeCrossings + metrics.otherCrossings;
   const hits = metrics.treeCableHits + metrics.otherCableHits;
   const parts = [crossings === 0 ? 'No crossings' : count(crossings, 'crossing', 'crossings')];
   if (hits > 0) parts.push(count(hits, 'cable over a card', 'cables over a card'));
-  parts.push(`${Math.round(metrics.bounds.width)} × ${Math.round(metrics.bounds.height)}`);
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 /**

@@ -1,9 +1,14 @@
 import { useRef } from 'react';
 import { expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { BELOW_HEADER_STYLE, HEADER_BOTTOM_VAR, useBarPlacement, useHeaderBottom } from './use-header-bottom';
+import { useBarPlacement, useHeaderBottom } from './use-header-bottom';
 
 const box = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) });
+
+function Bar() {
+  const { ref, style } = useBarPlacement();
+  return <div data-testid="bar" ref={ref} style={style} />;
+}
 
 function Canvas({ headerBottom }: { headerBottom: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -11,6 +16,7 @@ function Canvas({ headerBottom }: { headerBottom: number }) {
   return (
     <div
       data-testid="canvas"
+      className="builder-canvas"
       ref={element => {
         ref.current = element;
         if (!element) return;
@@ -20,7 +26,7 @@ function Canvas({ headerBottom }: { headerBottom: number }) {
       }}
     >
       <div className="builder-top-panel" />
-      <div data-testid="bar" style={BELOW_HEADER_STYLE} />
+      <Bar />
     </div>
   );
 }
@@ -28,8 +34,9 @@ function Canvas({ headerBottom }: { headerBottom: number }) {
 it('places the bars below the header, however many rows its buttons wrap onto', () => {
   // The header ends 92 px below the top of the canvas (two rows of buttons).
   const { getByTestId } = render(<Canvas headerBottom={192} />);
-  expect(getByTestId('canvas').style.getPropertyValue(HEADER_BOTTOM_VAR)).toBe('92px');
-  expect(getByTestId('bar').style.top).toBe(`calc(var(${HEADER_BOTTOM_VAR}, 4rem) + 0.5rem)`);
+  expect(getByTestId('bar').style.top).toBe('100px');
+  // Nothing is written on the canvas, which holds every card.
+  expect(getByTestId('canvas').getAttribute('style')).toBeNull();
 });
 
 const rect = (left: number, top: number, right: number, bottom: number) => () => ({

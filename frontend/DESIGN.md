@@ -81,7 +81,8 @@ Inter for the interface, JetBrains Mono for figures.
 - Sentence case for headings, labels and buttons. The names of the app's own places keep their
   capitals (Setup Guide, Config Generator, Service Library).
 - The monospace face is for what is compared character by character: addresses, ports, sizes,
-  prices, commands (`.app-figure`, `.is-figure`, `.app-code`). It is not used for labels.
+  prices, commands (`.app-figure`, `.is-figure`, `.app-code`). It is not used for labels. Its
+  ligatures are off (`index.css`, base layer), so `>=`, `~>` and `::` read as typed.
 - A number in front of a heading means the headings are steps in an order.
 
 ## Layout
@@ -99,6 +100,12 @@ Inter for the interface, JetBrains Mono for figures.
     left while its content scrolls by. Homelab Guide, and the landing page.
 - A grid of cards is for things that are objects with a picture of their own: projects (the
   miniature of the canvas) and catalog hardware.
+- Many files or parts that are read one at a time stand in a rail at the left, grouped by what
+  they are for, with the chosen one beside it (the Config Generator). On a narrow screen the
+  rail becomes a select.
+- A dialog is never wider than the screen (`max-w-[calc(100vw-2rem)]`) and scrolls its own body;
+  its buttons stay in view. A table wider than the screen scrolls inside its own box with the
+  first column kept in view.
 
 ## Elevation & Depth
 
@@ -114,6 +121,8 @@ what is round by nature: an avatar, the dot of a one-of-several choice.
 
 - `Page`, `PageHeader`, `PageRow` (`src/components/layout/page.tsx`): the frame of every page.
 - `.app-table`, `.app-table-scroll`: rows with hairlines; `.is-figure` and `.is-end` on cells.
+- `CellInput`, `CellSelect` (`src/features/table-view/components/cell-input.tsx`): a cell of an
+  editable table. It reads as text, shows a hairline on hover and a ring on focus.
 - `.app-filter`: a filter that is switched on and off (`aria-pressed`), with `.app-count`.
 - `.app-code`: a command or a file as typed. It follows the theme; it is not a black terminal.
 - `.app-link`: an underlined link in running text.

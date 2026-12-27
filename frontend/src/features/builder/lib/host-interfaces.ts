@@ -16,11 +16,6 @@ export const MULTI_NIC_TYPES: ReadonlySet<HardwareType> = new Set<HardwareType>(
 
 export const MAX_NICS = 4;
 
-/** Whether a handle is a host's extra NIC (`nic-N`) or its BMC port. */
-export function isSecondaryHandle(handle?: string | null): boolean {
-  return !!handle && (handle === 'bmc' || /^nic-\d+$/.test(handle));
-}
-
 const record = (details: unknown): Record<string, unknown> =>
   details && typeof details === 'object' ? (details as Record<string, unknown>) : {};
 
@@ -42,14 +37,6 @@ export function secondaryHandles(type: HardwareType, details: unknown): string[]
   for (let n = 1; n < nicCount(details); n++) handles.push(`nic-${n}`);
   if (hasBmc(details)) handles.push('bmc');
   return handles;
-}
-
-/** Where a top handle sits, in percent of the card width. */
-export function topHandleLeft(handle: string): number {
-  if (handle === 'bmc') return 8;
-  const match = /^nic-(\d+)$/.exec(handle);
-  if (match) return 10 + 10 * Number(match[1]);
-  return 50;
 }
 
 /** The 1-based NIC number of `target-0` or `nic-N`; 0 for anything else. */

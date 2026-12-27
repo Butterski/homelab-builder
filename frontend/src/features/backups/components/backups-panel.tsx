@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import { CircleAlert, Info, Pencil, Trash2, TriangleAlert } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,10 +13,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { TickBox } from '@/components/ui/tick-box';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
+import { useWindowedRows, WINDOWED_ROW_ATTRIBUTE } from '@/features/table-view/hooks/use-windowed-rows';
+import { plural } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { HardwareNode } from '@/types';
 import {
   useBackupReport,
+  type BackupHolder,
   type BackupIssue,
   type BackupJob,
   type BackupSchedule,
@@ -43,7 +46,15 @@ const SCHEDULES: { value: BackupSchedule; label: string }[] = [
   { value: 'weekly', label: 'Weekly' },
   { value: 'monthly', label: 'Monthly' },
 ];
+const SCHEDULE_WORDS: Record<BackupSchedule, string> = {
+  hourly: 'every hour',
+  daily: 'every day',
+  weekly: 'every week',
+  monthly: 'every month',
+};
 const KEEP_LIMITS = { daily: 365, weekly: 104, monthly: 120 } as const;
+/** The height of a holder row in `.app-table`, before one is measured. */
+const HOLDER_ROW_PX = 41;
 const EXTERNAL = 'external';
 
 /** The Proxmox host rule of the generated files (services: proxmox_hosts). */
@@ -179,7 +190,7 @@ function JobForm({
         {sourceChoices.length === 0 ? (
           <p className="text-muted-foreground">Nothing on the canvas holds data yet.</p>
         ) : (
-          <ul className="grid gap-1 sm:grid-cols-2">
+          <ul className="grid max-h-60 gap-1 overflow-y-auto sm:grid-cols-2">
             {sourceChoices.map(choice => (
               <li key={choice.id}>
                 <label className="flex items-center gap-2">
@@ -346,10 +357,10 @@ function JobForm({
   );
 }
 
-const ISSUE_ICONS = {
-  error: { Icon: CircleAlert, className: 'text-destructive' },
-  warning: { Icon: TriangleAlert, className: 'text-status-warn' },
-  info: { Icon: Info, className: 'text-muted-foreground' },
+const ISSUE_LEVELS = {
+  error: { word: 'Error', dot: 'bg-destructive' },
+  warning: { word: 'Warning', dot: 'bg-status-warn' },
+  info: { word: 'Note', dot: 'bg-muted-foreground' },
 } as const;
 
 function IssueList({ issues }: { issues: readonly BackupIssue[] }) {
@@ -357,20 +368,81 @@ function IssueList({ issues }: { issues: readonly BackupIssue[] }) {
     return <p className="text-sm text-muted-foreground">No issue: every holder of data is covered.</p>;
   }
   return (
-    <ul className="space-y-1.5 text-sm">
+    <ul className="border-t text-sm">
       {issues.map((issue, index) => {
-        const { Icon, className } = ISSUE_ICONS[issue.level];
+        const { word, dot } = ISSUE_LEVELS[issue.level];
         return (
           <li
             key={`${index}-${issue.message}`}
-            className={cn('flex gap-2', issue.level === 'info' && 'text-muted-foreground')}
+            className={cn('border-b py-2', issue.level === 'info' && 'text-muted-foreground')}
           >
-            <Icon className={cn('mt-0.5 size-4 shrink-0', className)} aria-label={issue.level} />
-            <span>{issue.message}</span>
+            <span aria-hidden="true" className={cn('mr-2 inline-block size-1.5 -translate-y-0.5 rounded-full', dot)} />
+            <span className="sr-only">{word}: </span>
+            {issue.message}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * Every holder of data, in a scroller of its own: a large build has a thousand,
+ * so only the rows in view are drawn.
+ */
+function HoldersTable({ holders, names }: { holders: readonly BackupHolder[]; names: ReadonlyMap<string, string> }) {
+  const { ref, onScroll, start, end, padTop, padBottom } = useWindowedRows(holders.length, HOLDER_ROW_PX);
+  return (
+    <div
+      ref={ref}
+      onScroll={onScroll}
+      role="region"
+      aria-label="What holds data"
+      tabIndex={0}
+      className="max-h-80 overflow-auto"
+      style={{ overflowAnchor: 'none' }}
+    >
+      <table className="app-table app-table-sticky">
+        <thead>
+          <tr>
+            <th scope="col" className="left-0 z-10">
+              Name
+            </th>
+            <th scope="col">Machine</th>
+            <th scope="col" className="is-end">
+              Copies
+            </th>
+            <th scope="col">Other machine</th>
+            <th scope="col" className="pr-1">
+              Off site
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {padTop > 0 && (
+            <tr aria-hidden="true" style={{ height: padTop }}>
+              <td colSpan={5} />
+            </tr>
+          )}
+          {holders.slice(start, end).map(holder => (
+            <tr key={holder.id} {...{ [WINDOWED_ROW_ATTRIBUTE]: '' }}>
+              <th scope="row" className="sticky left-0 bg-background">
+                {holder.name}
+              </th>
+              <td>{names.get(holder.machine_id) ?? '—'}</td>
+              <td className="is-figure is-end">{holder.copies}</td>
+              <td>{holder.other_machine ? 'Yes' : 'No'}</td>
+              <td className="pr-1">{holder.offsite ? 'Yes' : 'No'}</td>
+            </tr>
+          ))}
+          {padBottom > 0 && (
+            <tr aria-hidden="true" style={{ height: padBottom }}>
+              <td colSpan={5} />
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -379,7 +451,7 @@ function BackupsBody() {
   const { data: report, isLoading, isError } = useBackupReport();
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   const reviewing = useBuilderStore(state => state.proposalPreview !== null);
-  const unsaved = useBuilderStore(state => state.hasUnsavedChanges());
+  const unsaved = useBuilderStore(state => state.saveState === 'unsaved' || state.saveState === 'saving');
   const settings = useBuilderStore(state => state.buildSettings.backups);
   const jobs = settings?.jobs ?? NO_JOBS;
   const enabled = settings !== undefined;
@@ -395,7 +467,7 @@ function BackupsBody() {
 
   return (
     <>
-      <DialogHeader className="border-b px-6 py-4">
+      <DialogHeader className="border-b py-4 pl-6 pr-12 text-left">
         <DialogTitle>Backup plan</DialogTitle>
         <DialogDescription>
           What is copied where and how often. Every holder of data should have three copies, on two
@@ -429,62 +501,32 @@ function BackupsBody() {
           </p>
         )}
 
-        {report && (
-          <section className="space-y-2">
-            <h3 className="text-sm font-semibold">What holds data</h3>
-            {report.holders.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing in the plan holds data yet.</p>
-            ) : (
-              <div className="app-table-scroll">
-                <table className="app-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Name</th>
-                      <th scope="col">Machine</th>
-                      <th scope="col" className="is-end">
-                        Copies
-                      </th>
-                      <th scope="col">Another machine</th>
-                      <th scope="col">Off site</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.holders.map(holder => (
-                      <tr key={holder.id}>
-                        <th scope="row">{holder.name}</th>
-                        <td>{names.get(holder.machine_id) ?? '—'}</td>
-                        <td className="is-figure is-end">{holder.copies}</td>
-                        <td>{holder.other_machine ? '✓' : '–'}</td>
-                        <td>{holder.offsite ? '✓' : '–'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
-
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Jobs</h3>
+          <h3 className="text-base font-semibold">Jobs</h3>
           {!enabled && !editing && (
-            <div className="space-y-2 text-sm">
-              <p className="text-muted-foreground">Backups are not checked yet</p>
+            <div className="app-empty-state space-y-3 p-4 text-sm">
+              <p>
+                Backups are not checked yet. A job copies the devices and guests you choose to another
+                machine or a service such as Backblaze B2, on a schedule. Add one, and the plan checks that
+                everything holding data has three copies, one of them off site.
+              </p>
               <Button size="sm" disabled={locked} onClick={() => setEditing(newJob())}>
                 Add a job
               </Button>
             </div>
           )}
           {enabled && (
-            <ul className="space-y-1.5 text-sm">
-              {jobs.length === 0 && <li className="text-muted-foreground">No job yet.</li>}
+            <ul className="border-t text-sm">
+              {jobs.length === 0 && <li className="border-b py-2 text-muted-foreground">No job yet.</li>}
               {jobs.map(job => (
-                <li key={job.id} className="flex items-center gap-3">
-                  <span className="font-medium">{job.name}</span>
-                  <span className="text-muted-foreground">
-                    {job.sources.length} sources to {targetName(job)}, {job.schedule}
+                <li key={job.id} className="flex items-center gap-3 border-b py-1.5">
+                  <span className="min-w-0">
+                    <span className="block font-medium">{job.name}</span>
+                    <span className="block text-muted-foreground">
+                      {plural(job.sources.length, 'source')} to {targetName(job)}, {SCHEDULE_WORDS[job.schedule]}
+                    </span>
                   </span>
-                  <span className="ml-auto flex gap-1">
+                  <span className="ml-auto flex shrink-0 gap-1">
                     <Button
                       variant="ghost"
                       size="sm"
@@ -525,8 +567,19 @@ function BackupsBody() {
 
         {report && enabled && (
           <section className="space-y-2">
-            <h3 className="text-sm font-semibold">Issues</h3>
+            <h3 className="text-base font-semibold">Issues</h3>
             <IssueList issues={report.issues} />
+          </section>
+        )}
+
+        {report && (
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold">What holds data</h3>
+            {report.holders.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nothing in the plan holds data yet.</p>
+            ) : (
+              <HoldersTable holders={report.holders} names={names} />
+            )}
           </section>
         )}
       </div>
@@ -551,12 +604,9 @@ export function BackupsPanel() {
   const open = useBackupsPanel(state => state.open);
   const setOpen = useBackupsPanel(state => state.setOpen);
 
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex max-h-[88vh] max-w-4xl flex-col gap-0 p-0">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[88vh]">
         {open && <BackupsBody />}
       </DialogContent>
     </Dialog>

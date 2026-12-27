@@ -48,10 +48,10 @@ it('saves a guest icon without losing guest metadata, cancels a draft, and reset
 });
 
 it('adds a guest with the chosen brand', () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add a guest' }));
   fireEvent.change(screen.getByPlaceholderText('e.g. nginx'), { target: { value: 'Media' } });
   chooseIcon('Jellyfin');
-  fireEvent.click(screen.getByRole('button', { name: 'Add Container' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add container' }));
   const added = useBuilderStore.getState().hardwareNodes[0].vms!.find(vm => vm.name === 'Media');
   expect(added).toMatchObject({ type: 'container', details: { icon: 'jellyfin' } });
 });

@@ -5,6 +5,7 @@ export const RACK_WIDTH_PX = 280;   // rack width in pixels
 export const RACK_HEADER_PX = 40;   // header height
 export const RACK_FOOTER_PX = 8;    // bottom padding
 export const RACK_RAIL_WIDTH = 28;  // left rail for U numbers
+export const RACK_DEVICE_GAP_PX = 6; // room between two devices mounted one above the other
 
 /** The height of a rack card with `rackSize` units (24 when unknown). */
 export const rackHeightPx = (rackSize: number | undefined) =>

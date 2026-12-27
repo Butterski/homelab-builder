@@ -13,7 +13,7 @@ export function HoldsDataField({ nodeId }: { nodeId: string }) {
   );
   if (!node) return null;
   return (
-    <label className="flex items-center gap-2 text-sm">
+    <label className="flex items-center gap-2 text-xs">
       <TickBox
         checked={nodeHoldsData(node.type, node.details)}
         disabled={locked}

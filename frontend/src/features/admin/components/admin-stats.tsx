@@ -14,7 +14,7 @@ export function AdminStats({ stats }: AdminStatsProps) {
     <div className="grid gap-4 md:grid-cols-3">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-sm font-medium">Total Users</CardTitle>
+          <CardTitle className="text-sm font-medium">Total users</CardTitle>
           <Users className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
@@ -23,7 +23,7 @@ export function AdminStats({ stats }: AdminStatsProps) {
       </Card>
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-sm font-medium">Total Services</CardTitle>
+          <CardTitle className="text-sm font-medium">Total services</CardTitle>
           <Server className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
@@ -32,7 +32,7 @@ export function AdminStats({ stats }: AdminStatsProps) {
       </Card>
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-sm font-medium">Active Builds</CardTitle>
+          <CardTitle className="text-sm font-medium">Active builds</CardTitle>
           <Activity className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>

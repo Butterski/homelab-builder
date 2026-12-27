@@ -9,6 +9,7 @@ import {
     Package, AlertCircle, Loader2, Plus, RefreshCw
 } from "lucide-react"
 import type { HardwareComponent } from "../../catalog/api/use-hardware"
+import { hardwareCategoryLabel } from "../../../lib/hardware-taxonomy"
 
 interface AdminHardwareResult {
     data: HardwareComponent[]
@@ -35,12 +36,12 @@ function ApproveButton({ id, approved }: { id: string; approved: boolean }) {
         onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-hardware"] }); qc.invalidateQueries({ queryKey: ["hardware"] }) },
     })
     return approved ? (
-        <Button size="sm" variant="outline" className="h-7 px-2 text-xs border-red-300/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs border-destructive/40 text-destructive hover:bg-destructive/10"
             onClick={() => mut.mutate(false)} disabled={mut.isPending}>
             {mut.isPending ? <Loader2 className="size-3 animate-spin" /> : <X className="size-3" />}
         </Button>
     ) : (
-        <Button size="sm" className="h-7 px-2 text-xs bg-green-600 hover:bg-green-700"
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs border-status-ok/50 text-status-ok hover:bg-status-ok/10 hover:text-status-ok"
             onClick={() => mut.mutate(true)} disabled={mut.isPending}>
             {mut.isPending ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
         </Button>
@@ -108,7 +109,7 @@ function BulkImportPanel() {
     return (
         <div className="rounded-xl border bg-card p-5 space-y-3">
             <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-sm">Bulk Import (JSON)</h3>
+                <h3 className="font-semibold text-sm">Bulk import (JSON)</h3>
                 <label className="cursor-pointer" aria-label="Load JSON file for bulk import">
                     <input type="file" accept=".json" className="hidden" onChange={handleFile} />
                     <Button variant="outline" size="sm" asChild>
@@ -126,7 +127,7 @@ function BulkImportPanel() {
             {result && (
                 result.error
                     ? <p className="text-xs text-destructive bg-destructive/10 rounded px-3 py-2">{result.error}</p>
-                    : <p className="text-xs text-green-600 bg-green-500/10 rounded px-3 py-2">✓ Imported {result.imported} components</p>
+                    : <p className="text-xs text-status-ok" role="status">Imported {result.imported} components</p>
             )}
             <Button size="sm" onClick={handleImport} disabled={!text.trim() || loading}>
                 {loading ? <Loader2 className="size-3.5 animate-spin mr-2" /> : <Plus className="size-3.5 mr-2" />}
@@ -145,11 +146,11 @@ function HardwareRow({ item }: { item: HardwareComponent }) {
         <>
             <tr className="border-b hover:bg-muted/30 transition-colors">
                 <td className="px-4 py-3">
-                    <Badge variant={item.approved ? "default" : "outline"} className={`text-[10px] ${item.approved ? "bg-green-500/10 text-green-600 border-green-300/50" : "text-amber-600 border-amber-300/50"}`}>
+                    <Badge variant={item.approved ? "default" : "outline"} className={`text-[10px] ${item.approved ? "bg-transparent text-status-ok border-status-ok/40" : "text-status-warn border-status-warn/40"}`}>
                         {item.approved ? "Approved" : "Pending"}
                     </Badge>
                 </td>
-                <td className="px-4 py-3 text-xs text-muted-foreground capitalize">{item.category}</td>
+                <td className="px-4 py-3 text-xs text-muted-foreground">{hardwareCategoryLabel(item.category)}</td>
                 <td className="px-4 py-3">
                     <p className="text-xs font-medium text-muted-foreground">{item.brand}</p>
                     <p className="text-sm font-semibold">{item.model}</p>
@@ -199,6 +200,8 @@ function HardwareRow({ item }: { item: HardwareComponent }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 type FilterTab = "all" | "pending" | "approved"
 
+const FILTER_LABELS: Record<FilterTab, string> = { all: "All", pending: "Waiting for review", approved: "Approved" }
+
 export function AdminHardwareManager() {
     const [tab, setTab] = useState<FilterTab>("all")
     const [search, setSearch] = useState("")
@@ -222,11 +225,11 @@ export function AdminHardwareManager() {
                             key={t}
                             type="button"
                             onClick={() => setTab(t)}
-                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors capitalize ${tab === t ? "bg-background" : "hover:bg-muted"}`}
+                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${tab === t ? "bg-background" : "hover:bg-muted"}`}
                         >
-                            {t}
+                            {FILTER_LABELS[t]}
                             {t === "pending" && pendingCount > 0 && (
-                                <span className="ml-1.5 bg-amber-500 text-white text-[10px] rounded-full px-1.5 py-0.5">{pendingCount}</span>
+                                <span className="app-figure ml-1.5 text-xs text-status-warn">{pendingCount}</span>
                             )}
                         </button>
                     ))}
@@ -247,7 +250,7 @@ export function AdminHardwareManager() {
                     </Button>
                     <Button size="sm" className="h-8" onClick={() => setShowImport(s => !s)}>
                         {showImport ? <ChevronUp className="size-3.5 mr-1.5" /> : <ChevronDown className="size-3.5 mr-1.5" />}
-                        Bulk Import
+                        Bulk import
                     </Button>
                 </div>
             </div>
@@ -257,11 +260,11 @@ export function AdminHardwareManager() {
 
             {/* Pending alert */}
             {tab === "all" && pendingCount > 0 && (
-                <div className="flex items-center gap-3 rounded-lg border border-amber-300/50 bg-amber-500/10 px-4 py-3 text-sm">
-                    <AlertCircle className="size-4 text-amber-500 shrink-0" />
+                <div className="flex items-center gap-3 rounded-lg border px-4 py-3 text-sm" role="status">
+                    <AlertCircle className="size-4 text-status-warn shrink-0" aria-hidden="true" />
                     <span><strong>{pendingCount}</strong> component{pendingCount > 1 ? "s" : ""} pending review</span>
-                    <button type="button" onClick={() => setTab("pending")} className="ml-auto text-xs text-amber-600 hover:underline font-medium">
-                        Review now →
+                    <button type="button" onClick={() => setTab("pending")} className="app-link ml-auto text-xs font-medium">
+                        Review them
                     </button>
                 </div>
             )}

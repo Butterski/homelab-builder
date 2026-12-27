@@ -65,7 +65,7 @@ function FigureCells({ figure, format }: { figure: Figure; format: (value: numbe
       <td
         className={cn(
           'text-xs',
-          figure.state === 'same' ? 'text-status-ok' : 'text-muted-foreground',
+          figure.state === 'differs' ? 'text-status-warn' : 'text-muted-foreground',
         )}
       >
         {figure.state === 'same' ? 'Same' : figure.state === 'differs' ? 'Differs' : ''}
@@ -296,7 +296,6 @@ function HostBlock({ host, plan, choice, overrides, onChoice, onToggle }: HostBl
                         <td
                           className={cn(
                             'whitespace-nowrap',
-                            row.state === 'matched' && !row.differs && 'text-status-ok',
                             row.state === 'missing' && 'text-status-warn',
                           )}
                         >

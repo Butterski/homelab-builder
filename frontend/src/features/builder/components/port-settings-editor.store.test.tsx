@@ -55,7 +55,8 @@ describe('PortSettingsEditor on the builder store', () => {
     expect(stored('r')?.details?.port_config).toEqual({
       eth1: { role: 'lan', address: '192.168.10.1/24' },
     });
-    expect(screen.getByText('eth1 · LAN · 192.168.10.1/24')).toBeInTheDocument();
+    const row = screen.getByText('eth1').closest('summary');
+    expect(row).toHaveTextContent('eth1 LAN, 192.168.10.1/24');
   });
 
   it('writes nothing for an address that is not a port address', () => {
@@ -73,7 +74,7 @@ describe('PortSettingsEditor on the builder store', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add port' }));
 
     expect(stored('r')?.details?.ports).toBe(5);
-    expect(screen.getByLabelText('Number of Ports')).toHaveValue(5);
+    expect(screen.getByLabelText('Number of ports')).toHaveValue(5);
     expect(screen.getByLabelText('Address of eth4')).toBeInTheDocument();
   });
 
@@ -147,7 +148,7 @@ describe('PortSettingsEditor on the builder store', () => {
       [{ ...router, details: { ports: 6 } }, pc],
       [{ id: 'e1', source: 'r', sourceHandle: 'eth5', target: 'pc', targetHandle: 'target-0' }],
     );
-    const ports = screen.getByLabelText('Number of Ports');
+    const ports = screen.getByLabelText('Number of ports');
     fireEvent.change(ports, { target: { value: '2' } });
     fireEvent.blur(ports);
 
@@ -158,7 +159,7 @@ describe('PortSettingsEditor on the builder store', () => {
 
   it('drops the settings of ports that are removed', () => {
     show([{ ...router, details: { ports: 4, port_config: { eth3: { comment: 'spare' } } } }]);
-    const ports = screen.getByLabelText('Number of Ports');
+    const ports = screen.getByLabelText('Number of ports');
     fireEvent.change(ports, { target: { value: '3' } });
     fireEvent.keyDown(ports, { key: 'Enter' });
 

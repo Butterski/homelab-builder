@@ -29,7 +29,6 @@ import {
   Earth,
 } from 'lucide-react';
 import { deviceCategoryOf } from '../lib/device-categories';
-import { isWanDevice } from '../lib/wan';
 import { Card } from '../../../components/ui/card';
 import { cn } from '../../../lib/utils';
 import type {
@@ -61,8 +60,12 @@ import {
   powerOutputLeft,
 } from '../lib/power-ports';
 import { defaultRole, readPortConfig, readVlans, type PortRole } from '../lib/port-config';
-import { interfaceName, secondaryHandles, topHandleLeft } from '../lib/host-interfaces';
+import { interfaceName, secondaryHandles } from '../lib/host-interfaces';
+import { topHandleLeft } from '../lib/interface-handles';
 import { BrandIcon } from '../../icons/components/brand-icon';
+import { plural } from '../../../lib/format';
+import { RACK_DEVICE_GAP_PX, RACK_U_HEIGHT_PX } from './rack-node-constants';
+import { rackUnitsOf } from '../lib/rack-slots';
 
 type HardwareNodeData = {
   onOpenVirtualNetwork?: () => void;
@@ -73,6 +76,10 @@ type HardwareNodeData = {
   internal_components?: HardwareComponent[];
   status?: 'online' | 'offline' | 'warning';
   details?: HardwareSpec;
+  /** Set by the canvas: simple mode draws no power handles. */
+  simpleMode?: boolean;
+  /** Set by the canvas: the device is cabled to the provider (wanDevices). */
+  isLine?: boolean;
 };
 
 // ─── Per-type icon + color ─────────────────────────────────────────────────────
@@ -261,14 +268,6 @@ function clampPercent(value: number) {
   return Math.max(0, Math.min(100, Math.round(value * 100)));
 }
 
-function humanizeNodeLabel(label: string) {
-  return label
-    .replace(/_/g, ' ')
-    .replace(/\b(minipc)\b/gi, 'Mini PC')
-    .replace(/\b(sbc|nas|ups|pdu|hba|gpu|cpu|pc|iot)\b/gi, match => match.toUpperCase())
-    .replace(/\b\w/g, char => char.toUpperCase());
-}
-
 // ─── VM chip ───────────────────────────────────────────────────────────────────
 const VM_TYPE_ICON: Record<string, React.ElementType> = {
   vm: Cpu,
@@ -276,34 +275,61 @@ const VM_TYPE_ICON: Record<string, React.ElementType> = {
   lxc: Box,
   other: Server,
 };
+/** The kind of a guest in its icon only: text stays in the theme's colours. */
 const VM_TYPE_COLOR: Record<string, string> = {
-  vm: 'bg-orange-500/10 text-orange-400 border-orange-500/30',
-  container: 'bg-blue-500/10 text-blue-400 border-blue-500/30',
-  lxc: 'bg-green-500/10 text-green-400 border-green-500/30',
-  other: 'bg-zinc-500/10 text-zinc-300 border-zinc-500/30',
+  vm: 'text-orange-500',
+  container: 'text-blue-500',
+  lxc: 'text-green-500',
+  other: 'text-muted-foreground',
 };
+
+/** Guests of a host counted by kind, in this order. */
+const GUEST_KINDS: ReadonlyArray<[VirtualMachine['type'], string, string]> = [
+  ['vm', 'VM', 'VMs'],
+  ['lxc', 'LXC container', 'LXC containers'],
+  ['container', 'container', 'containers'],
+  ['other', 'other guest', 'other guests'],
+];
+
+/** "1 VM, 1 LXC container", or "2 services" on a router. */
+function guestSummary(vms: readonly VirtualMachine[], type: HardwareType): string {
+  if (type === 'router') return plural(vms.length, 'service');
+  const counts = new Map<string, number>();
+  for (const vm of vms) {
+    const kind = VM_TYPE_ICON[vm.type] ? vm.type : 'other';
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  const parts: string[] = [];
+  for (const [kind, one, many] of GUEST_KINDS) {
+    const count = counts.get(kind);
+    if (count) parts.push(plural(count, one, many));
+  }
+  // Sentence case: the first word starts with a capital.
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function VmChip({ vm }: { vm: VirtualMachine }) {
   const Icon = VM_TYPE_ICON[vm.type] ?? Box;
-  const colorClass = VM_TYPE_COLOR[vm.type] ?? 'bg-gray-500/10 text-gray-400 border-gray-500/30';
+  const iconColor = VM_TYPE_COLOR[vm.type] ?? VM_TYPE_COLOR.other;
   const modeLabel = addressModeLabel(addressModeOf(vm.details));
 
   return (
-    <div
-      className={cn(
-        'node-vm-row flex items-center gap-2 rounded border px-2 py-1.5 text-[10px] font-mono',
-        colorClass,
-      )}
-    >
-      <div className="node-vm-icon">
+    <div className="node-vm-row flex items-center gap-2 rounded border px-2 py-1.5 text-[10px]">
+      <div className={cn('node-vm-icon', iconColor)}>
         <BrandIcon icon={vm.details?.icon} className="size-3 shrink-0" fallback={<Icon className="size-3 shrink-0" />} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold max-w-28" title={vm.name}>
+        <div className="truncate font-semibold max-w-28 text-foreground" title={vm.name}>
           {vm.name}
         </div>
-        <div className={cn('text-[9px]', vm.ip && !modeLabel ? 'opacity-90' : 'opacity-40 italic')}>
-          {modeLabel ?? (vm.ip || 'no IP')}
+        <div
+          className={cn(
+            'text-[9px] text-muted-foreground',
+            vm.ip && !modeLabel ? 'font-mono' : 'italic',
+          )}
+        >
+          {modeLabel ?? (vm.ip || 'No address')}
         </div>
       </div>
       <div
@@ -405,7 +431,7 @@ function drawnFar(state: ReactFlowState, id: string): boolean {
   );
 }
 
-export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
+export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) => {
   const far = useStore(useCallback((state: ReactFlowState) => drawnFar(state, id), [id]));
   // A far card keeps the size React Flow measured, so its handles, and the
   // cables on them, stay where they are.
@@ -420,7 +446,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const details = nodeData.details ?? {};
   const availableTags = useBuilderStore(state => state.tags ?? []);
   const nodeTags = availableTags.filter(tag => (details.tags ?? []).includes(tag.id));
-  const displayLabel = humanizeNodeLabel(nodeData.label);
+  // The name as it was typed.
+  const displayLabel = nodeData.label;
   const cfg = TYPE_CONFIG[nodeData.type] ?? FALLBACK_CONFIG;
   // A generic device shows the sign of its kind.
   const Icon = nodeData.type === 'device' ? deviceCategoryOf(details).icon : cfg.icon;
@@ -468,7 +495,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const powerInputs = powerInputCount(nodeData.type, nodeData.details);
   const powerOutputs = powerOutputCount(nodeData.type, nodeData.details);
   // Simple mode draws no power handles; the cables on them are hidden too.
-  const simpleMode = useBuilderStore(s => s.simpleMode);
+  const simpleMode = nodeData.simpleMode === true;
   const drawnPowerInputs = simpleMode ? 0 : powerInputs;
   const drawnPowerOutputs = simpleMode ? 0 : powerOutputs;
   const powerLoad = isSource ? details.power_load : undefined;
@@ -487,6 +514,11 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     nodeData.type === 'switch'
       ? new Map(readVlans(details).map(vlan => [vlan.id, vlan.color]))
       : undefined;
+  // The downlink ports that supply PoE: every one not set to off (a port without a setting supplies 802.3at).
+  let poePorts = 0;
+  if (poeBudget > 0) {
+    for (let port = 0; port < numPorts; port++) if (portConfig[`eth${port}`]?.poe !== 'off') poePorts++;
+  }
   const secondary = secondaryHandles(nodeData.type, details);
   const secondaryKey = secondary.join();
   const portStyle = (handle: string): React.CSSProperties | undefined => {
@@ -558,15 +590,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   // Count edges connected to this node so updateNodeInternals re-fires when
   // a new connection is made (otherwise new edges render at center-bottom).
   const connectedEdgeCount = useBuilderStore(s => connectionCount(s.proposalPreview?.edges ?? s.edges, id));
-  // The line row shows only while this node is the WAN device: a boolean, so
-  // the card re-renders only when that changes. Cards without speeds skip the walk.
-  const hasLine = Boolean(lineDown || lineUp);
-  const isLine = useStore(
-    useCallback(
-      (state: ReactFlowState) => hasLine && isWanDevice(id, state.nodeLookup, state.edges),
-      [id, hasLine],
-    ),
-  );
+  // The line row shows while this node is the WAN device and its line has a speed.
+  const isLine = nodeData.isLine === true && Boolean(lineDown || lineUp);
 
   // Double-rAF defers the call past ReactFlow's own internal render cycle.
   // useLayoutEffect fires before ReactFlow re-processes its node graph, so it
@@ -603,10 +628,14 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
         })()
       : null;
 
+  // A pool with no addresses in it has nothing to show.
   const dhcpPool = nodeData.details?.dhcp_pool;
-  const dhcpPoolLabel = dhcpPool
-    ? `.${dhcpPool.start.split('.').pop()}-.${dhcpPool.end.split('.').pop()}`
-    : '';
+  const dhcpPoolLabel =
+    dhcpPool?.start && dhcpPool.end
+      ? `.${dhcpPool.start.split('.').pop()}-.${dhcpPool.end.split('.').pop()}`
+      : '';
+  // In a rack a device takes the units it is mounted in, so it never covers the next one.
+  const rackUnits = parentId ? rackUnitsOf({ type: nodeData.type, details }) : 0;
 
   // Calculate dynamic width for high-port-count switches/routers/etc
   const dynamicMinWidth =
@@ -791,6 +820,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
             : maxResourceUsage >= 0.8 || hasIpWarning
               ? 'hardware-node-warning border-orange-500'
               : '',
+          rackUnits > 0 ? 'hardware-node-racked' : '',
           selected ? 'scale-[1.015]' : '',
           natEnabled ? 'hardware-node-nat' : '',
           firewallEnabled ? 'hardware-node-firewall' : '',
@@ -800,6 +830,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
           {
             '--node-accent': cfg.color,
             ...(dynamicMinWidth > 192 ? { minWidth: `${dynamicMinWidth}px` } : {}),
+            ...(rackUnits > 0 ? { maxHeight: rackUnits * RACK_U_HEIGHT_PX - RACK_DEVICE_GAP_PX } : {}),
           } as React.CSSProperties
         }
       >
@@ -822,12 +853,12 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
           </div>
           <div className="min-w-0 flex-1">
             <span
-              className="font-semibold text-sm truncate block leading-tight"
+              className="font-semibold text-sm line-clamp-2 break-words leading-tight"
               title={displayLabel}
             >
               {displayLabel}
             </span>
-            <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 pt-0.5">
               <span className="node-type-pill">{TYPE_LABEL[nodeData.type] ?? nodeData.type}</span>
               {isLegacyServer && <span className="node-legacy-pill">Legacy</span>}
               {details.inventory_item_id && (
@@ -937,7 +968,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                   <span
                     className={cn(
                       'node-telemetry-value font-mono',
-                      powerOverloaded ? 'text-red-300' : 'text-foreground',
+                      powerOverloaded ? 'text-destructive' : 'text-foreground',
                     )}
                   >
                     {powerLoad
@@ -964,10 +995,18 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                     <span
                       className={cn(
                         'node-telemetry-value font-mono',
-                        poeLoad && poeLoad.load_w > poeBudget ? 'text-red-300' : 'text-foreground',
+                        poeLoad && poeLoad.load_w > poeBudget ? 'text-destructive' : 'text-foreground',
                       )}
                     >
                       {`${poeLoad ? poeLoad.load_w : '—'}/${poeBudget} W`}
+                    </span>
+                  </div>
+                )}
+                {poeBudget > 0 && (
+                  <div className="node-telemetry-cell">
+                    <span className="node-telemetry-label">PoE ports:</span>
+                    <span className="node-telemetry-value font-mono text-foreground">
+                      {poePorts} of {numPorts}
                     </span>
                   </div>
                 )}
@@ -1020,9 +1059,9 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                 )}
 
                 {isNetworkNode(nodeData.type) && nodeData.details?.ipv6 && (
-                  <div className="node-telemetry-cell col-span-full">
+                  <div className="node-telemetry-cell">
                     <span className="node-telemetry-label">IPv6:</span>
-                    <span className="node-telemetry-value font-mono text-[10px] text-muted-foreground truncate">
+                    <span className="node-telemetry-value font-mono text-foreground" title={nodeData.details.ipv6}>
                       {nodeData.details.ipv6}
                     </span>
                   </div>
@@ -1031,7 +1070,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                 {isDualHomedGateway && (
                   <div className="node-telemetry-cell">
                     <span className="node-telemetry-label">LAN GW:</span>
-                    <span className="node-telemetry-value font-mono text-emerald-300 truncate">
+                    <span className="node-telemetry-value font-mono text-foreground truncate">
                       {lanGatewayIP}
                     </span>
                   </div>
@@ -1040,7 +1079,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                 {isDualHomedGateway && lanSubnet && (
                   <div className="node-telemetry-cell">
                     <span className="node-telemetry-label">LAN:</span>
-                    <span className="node-telemetry-value font-mono text-emerald-300 truncate">
+                    <span className="node-telemetry-value font-mono text-foreground truncate">
                       {lanSubnet}
                     </span>
                   </div>
@@ -1051,19 +1090,19 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                     <span className="node-telemetry-label flex items-center gap-1">
                       <Container className="size-2.5" /> Pool:
                     </span>
-                    <span className="node-telemetry-value font-mono text-sky-300 truncate">
+                    <span className="node-telemetry-value font-mono text-foreground truncate">
                       {containerRangeHint}
                     </span>
                   </div>
                 )}
 
-                {dhcpPool && (
+                {dhcpPoolLabel && dhcpPool && (
                   <div
                     className="node-telemetry-cell"
-                    title={`${dhcpPool.size} addresses, ${dhcpPool.clients} expected`}
+                    title={`${plural(dhcpPool.size, 'address', 'addresses')}, ${dhcpPool.clients} expected`}
                   >
                     <span className="node-telemetry-label">DHCP:</span>
-                    <span className="node-telemetry-value font-mono text-sky-300 truncate">
+                    <span className="node-telemetry-value font-mono text-foreground truncate">
                       {dhcpPoolLabel}
                     </span>
                   </div>
@@ -1086,7 +1125,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                     <span className="node-telemetry-label flex items-center gap-1">
                       <Cloud className="size-2.5" /> Cloud:
                     </span>
-                    <span className="node-telemetry-value font-mono text-sky-300 truncate">
+                    <span className="node-telemetry-value font-mono text-foreground truncate">
                       {details.public_ip ||
                         `${details.provider ?? 'cloud'} ${details.region ?? ''}`.trim()}
                     </span>
@@ -1142,7 +1181,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                   <div className="node-resource-row">
                     <div className="flex items-center justify-between">
                       <span>CPU</span>
-                      <span className={cpuWarning ? 'text-red-300' : ''}>
+                      <span className={cpuWarning ? 'text-destructive' : ''}>
                         {usedCpu}/{totalCpu} - {formatPercent(cpuUsageRatio)}
                       </span>
                     </div>
@@ -1158,7 +1197,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                   <div className="node-resource-row">
                     <div className="flex items-center justify-between">
                       <span>RAM</span>
-                      <span className={ramWarning ? 'text-red-300' : ''}>
+                      <span className={ramWarning ? 'text-destructive' : ''}>
                         {Math.round(usedRam / 1024)}GB/{Math.round(totalRamMB / 1024)}GB -{' '}
                         {formatPercent(ramUsageRatio)}
                       </span>
@@ -1175,7 +1214,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
                   <div className="node-resource-row">
                     <div className="flex items-center justify-between">
                       <span>Disk</span>
-                      <span className={storageWarning ? 'text-red-300' : ''}>
+                      <span className={storageWarning ? 'text-destructive' : ''}>
                         {usedStorageGb}/{totalStorageGb} GB - {formatPercent(storageUsageRatio)}
                       </span>
                     </div>
@@ -1213,18 +1252,12 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
               >
                 <Network className="h-4 w-4" />
                 <span>Virtual network</span>
-                <span className="ml-auto text-muted-foreground">{vms.length} VMs</span>
               </button>
             )}
-            {/* VMs / Containers */}
+            {/* The guests, counted by kind once */}
             {hasVMs && (
               <div className="node-section space-y-1.5 pt-2 border-t border-border/70">
-                <p className="node-section-title">
-                  {vms.length}{' '}
-                  {nodeData.type === 'router'
-                    ? `service${vms.length !== 1 ? 's' : ''}`
-                    : `container${vms.length !== 1 ? 's' : ''}`}
-                </p>
+                <p className="node-section-title">{guestSummary(vms, nodeData.type)}</p>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
                   {vms.map(vm => (
                     <VmChip key={vm.id} vm={vm} />
@@ -1235,8 +1268,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
 
             {/* Empty compute hint */}
             {isCompute && !hasVMs && !hasComponents && (
-              <p className="node-empty-hint text-[9px] text-muted-foreground/45 italic text-center py-1">
-                drop components here
+              <p className="node-empty-hint text-[9px] text-muted-foreground italic text-center py-1">
+                Drop components here
               </p>
             )}
           </div>

@@ -30,6 +30,22 @@
   h3 {
     text-wrap: balance;
   }
+  /* JetBrains Mono draws ligatures: ">=" as one sign, "~>" as an arrow. Files, commands
+     and addresses must read exactly as they are typed and copied. */
+  code,
+  kbd,
+  samp,
+  pre,
+  .font-mono,
+  .app-code,
+  .app-figure,
+  .app-count,
+  .is-figure,
+  .node-port-count,
+  .rack-node-figure,
+  .rack-node-u-label {
+    font-variant-ligatures: none;
+  }
 }
 
 @theme inline {
@@ -498,6 +514,13 @@
   }
 }
 
+/* The scroll lock of dialogs and menus sets this on body; inherited, it restyled every element of the canvas on each open and close. */
+@property --removed-body-scroll-bar-size {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* The canvas is narrower than the viewport by the sidebar and, when open, the
    assistant or review panel. These rules follow the canvas itself, so the
    toolbar stays inside it and clear of the resource dashboard. */
@@ -670,7 +693,11 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 28px);
+  /* Zoomed out, the label keeps its size on screen (--zone-zoom is the canvas
+     zoom, set by the canvas) and its width stays inside the zone. */
+  max-width: calc((100% - 28px) * min(1, var(--zone-zoom, 1)));
+  transform: scale(max(1, calc(1 / var(--zone-zoom, 1))));
+  transform-origin: top left;
   padding: 3px 7px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--network-zone-accent) 24%, transparent);
@@ -681,6 +708,15 @@
   text-transform: uppercase;
   letter-spacing: 0;
   opacity: 0.72;
+}
+
+/* A site is named as it was typed, in the text colour. */
+.network-zone-site .network-zone-node-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--foreground);
+  opacity: 1;
 }
 
 .network-zone-node-label span,
@@ -960,10 +996,9 @@
 .node-section-title {
   padding: 0 0.25rem;
   color: var(--muted-foreground);
-  font-size: 9px;
-  font-weight: 800;
+  font-size: 10px;
+  font-weight: 600;
   line-height: 1;
-  text-transform: uppercase;
 }
 
 .node-vm-row,
@@ -1117,30 +1152,31 @@
 
 /* ─── Rack Node ────────────────────────────────────────────────────────────── */
 
+/* A rack is drawn in the theme's colours, so it reads in light, dark and
+   coloured themes alike. */
 .rack-node-container {
   background: var(--card);
-  border: 2px solid #3f3f46;
+  border: 2px solid var(--border);
   border-radius: 8px;
   overflow: visible;
-  box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .rack-node-container:hover {
-  border-color: #52525b;
+  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
 }
 
 .rack-node-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  background: linear-gradient(180deg, #27272a 0%, #1e1e21 100%);
-  border-bottom: 1px solid #3f3f46;
+  gap: 8px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 8px 0 10px;
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
   border-radius: 6px 6px 0 0;
-  min-height: 36px;
 }
 
 .rack-node-header-title {
@@ -1157,30 +1193,36 @@
   flex-shrink: 0;
 }
 
-.rack-node-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: #fafafa;
+.rack-node-name,
+.rack-node-meta {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 160px;
+  /* Clear of the uplink cable, which comes down at half the width of a card. */
+  max-width: 100px;
 }
 
-.rack-node-capacity {
+.rack-node-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--foreground);
+}
+
+.rack-node-meta {
   font-size: 10px;
-  font-family: 'JetBrains Mono', monospace;
-  color: #a1a1aa;
-  background: rgba(0, 0, 0, 0.3);
-  padding: 2px 6px;
-  border-radius: 4px;
-  flex-shrink: 0;
-  transition: color 0.2s ease, background 0.2s ease;
+  line-height: 1.25;
+  color: var(--muted-foreground);
+}
+
+.rack-node-figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .rack-node-capacity-warn {
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.15);
+  color: var(--status-warn);
 }
 
 .rack-node-body {
@@ -1191,8 +1233,8 @@
 .rack-node-rail {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #27272a;
-  background: linear-gradient(90deg, #1a1a1d 0%, #18181b 100%);
+  border-right: 1px solid var(--border);
+  background: var(--muted);
   flex-shrink: 0;
   user-select: none;
 }
@@ -1202,9 +1244,9 @@
   align-items: center;
   justify-content: center;
   font-size: 8px;
-  font-family: 'JetBrains Mono', monospace;
-  color: #52525b;
-  border-bottom: 1px solid #1f1f23;
+  font-family: var(--font-mono);
+  color: var(--muted-foreground);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   box-sizing: border-box;
 }
 
@@ -1216,17 +1258,17 @@
 }
 
 .rack-node-slot {
-  border-bottom: 1px solid #1f1f23;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   box-sizing: border-box;
   transition: background-color 0.15s ease;
 }
 
 .rack-node-slot-even {
-  background: rgba(255, 255, 255, 0.01);
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
 }
 
 .rack-node-slot:hover {
-  background: rgba(139, 92, 246, 0.04);
+  background: color-mix(in srgb, #8b5cf6 6%, transparent);
 }
 
 /* Override React Flow group node styles for racks */
@@ -1245,9 +1287,10 @@
     0 4px 12px rgba(0, 0, 0, 0.2) !important;
 }
 
-/* Devices inside a rack get a compact horizontal layout */
-.react-flow__node-hardware[data-inrack="true"] {
-  width: calc(100% - 28px) !important;
+/* A device in a rack keeps to the units it is mounted in (its height is set
+   inline); what does not fit is in its panel. */
+.hardware-node-racked {
+  box-shadow: none;
 }
 
 /* ── Reviewing an LLM proposal ─────────────────────────────────────────────
@@ -1470,7 +1513,10 @@
   line-height: 1.55;
 }
 
-.assistant-markdown > * + * {
+/* Not `> * + *`: Chromium restyles the whole page for a universal sibling rule
+   whenever an element is added to <body>, a dialog's portal included.
+   `:where` keeps the specificity of `> * + *`, so the heading margins below win. */
+.assistant-markdown > :where(:not(:first-child)) {
   margin-top: 0.6rem;
 }
 
@@ -1515,7 +1561,7 @@
   padding: 0.1rem 0.3rem;
   border-radius: 4px;
   background: var(--muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 0.8em;
 }
 

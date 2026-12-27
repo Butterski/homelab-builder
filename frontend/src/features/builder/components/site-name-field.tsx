@@ -4,6 +4,7 @@ import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { useBuilderStore } from '../store/builder-store';
 import { computeSites } from '../lib/sites';
+import { FIELD_LABEL } from './panel-styles';
 
 /** The name of a site, set on its anchor; shown only when the build has two or more sites. */
 export const SiteNameField = memo(function SiteNameField({ nodeId }: { nodeId: string }) {
@@ -34,7 +35,9 @@ export const SiteNameField = memo(function SiteNameField({ nodeId }: { nodeId: s
 
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor="site-name">Site name</Label>
+      <Label htmlFor="site-name" className={FIELD_LABEL}>
+        Site name
+      </Label>
       <Input
         id="site-name"
         value={draft}

@@ -36,20 +36,11 @@ vi.mock('../lib/node-internals', () => ({
 }));
 
 // What a card reads from the builder store.
-const graph = vi.hoisted(() => ({
-  simpleMode: false,
-}));
-
-afterEach(() => {
-  graph.simpleMode = false;
-});
-
 vi.mock('../store/builder-store', () => ({
   useBuilderStore: (selector: (state: unknown) => unknown) =>
     selector({
       validationIssues: [],
       proposalPreview: null,
-      simpleMode: graph.simpleMode,
     }),
 }));
 
@@ -227,6 +218,30 @@ describe('HardwareNode address modes and router services', () => {
     expect(screen.queryByText('no IP')).not.toBeInTheDocument();
   });
 
+  it('counts the guests of a host by kind, once', () => {
+    render(
+      card({
+        label: 'Proxmox host',
+        type: 'server_v2',
+        ip: '192.168.1.150',
+        details: {},
+        vms: [
+          { id: 'a', name: 'web01', type: 'vm', status: 'running', ip: '192.168.1.151' },
+          { id: 'b', name: 'dns01', type: 'lxc', status: 'running', ip: '192.168.1.152' },
+        ],
+      }),
+    );
+
+    expect(screen.getByText('1 VM, 1 LXC container')).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ VMs/)).not.toBeInTheDocument();
+  });
+
+  it('leaves out the DHCP row of a pool with no addresses', () => {
+    render(card({ label: 'Router', type: 'router', ip: '192.168.1.1', details: { dhcp_pool: { start: '', end: '', size: 0, clients: 0 } } }));
+
+    expect(screen.queryByText('DHCP:')).not.toBeInTheDocument();
+  });
+
   it('lists the services of a router without the parts of a compute host', () => {
     render(
       card({
@@ -277,8 +292,8 @@ describe('HardwareNode handles', () => {
   });
 
   it('draws no power handle in simple mode', () => {
-    graph.simpleMode = true;
-    render(card({ label: 'Storage', type: 'pc', details: { psu_count: 2 } }));
+    // The canvas hands the mode to every card in its data.
+    render(card({ label: 'Storage', type: 'pc', details: { psu_count: 2 }, simpleMode: true }));
 
     expect(handleIds()).toEqual(['target-0', 'eth0']);
   });
@@ -314,7 +329,7 @@ describe('HardwareNode handles', () => {
       }),
     );
 
-    expect(screen.getByText('1150/900 W')).toHaveClass('text-red-300');
+    expect(screen.getByText('1150/900 W')).toHaveClass('text-destructive');
     expect(screen.getByText('6/6')).toBeInTheDocument();
   });
 
@@ -416,30 +431,33 @@ describe('HardwareNode power telemetry', () => {
 
   it('shows the PoE load of a switch and the PoE power of a camera', () => {
     const { unmount } = render(
-      card({ label: 'PoE switch', type: 'switch', details: { poe_budget_w: 64, poe_load: { load_w: 75, budget_w: 64, ports: 3 } } }),
+      card({
+        label: 'PoE switch',
+        type: 'switch',
+        details: {
+          ports: 8,
+          poe_budget_w: 64,
+          poe_load: { load_w: 75, budget_w: 64, ports: 3 },
+          port_config: { eth6: { poe: 'off' }, eth7: { poe: 'off' } },
+        },
+      }),
     );
     expect(screen.getByText('75/64 W')).toBeInTheDocument();
+    // A port without a setting supplies PoE; the two set to off do not.
+    expect(screen.getByText('6 of 8')).toBeInTheDocument();
     unmount();
     render(card({ label: 'Cam', type: 'device', details: { category: 'camera', poe_powered: true } }));
     expect(screen.getByText('PoE')).toBeInTheDocument();
   });
 
-  it('shows the line speed only while the node is the WAN device, from the graph React Flow draws', () => {
-    // The builder store stays empty, as on a shared or gallery page: the card reads React Flow's graph.
+  it('shows the line speed only while the canvas marks the node as the WAN device', () => {
     const details = { uplink_down_mbps: 300, uplink_up_mbps: 50 };
-    flow.state.nodeLookup = new Map<string, unknown>([
-      ['net', { id: 'net', data: { type: 'internet', label: 'Internet' } }],
-      ['node-1', { id: 'node-1', data: { type: 'router', label: 'Router', details } }],
-    ]);
-    flow.state.edges = [{ id: 'e', source: 'net', target: 'node-1', data: { connection_type: 'ethernet' } }];
-    const { unmount } = render(card({ label: 'Router', type: 'router', details }));
+    const { unmount } = render(card({ label: 'Router', type: 'router', details, isLine: true }));
     expect(screen.getByText('Line:')).toBeInTheDocument();
     unmount();
 
     // The cable to the Internet now ends on a modem: the router keeps stale speeds.
-    flow.state.nodeLookup.set('modem', { id: 'modem', data: { type: 'modem', label: 'Modem' } });
-    flow.state.edges = [{ id: 'e', source: 'net', target: 'modem', data: { connection_type: 'ethernet' } }];
-    render(card({ label: 'Router', type: 'router', details }));
+    render(card({ label: 'Router', type: 'router', details, isLine: false }));
     expect(screen.queryByText('Line:')).not.toBeInTheDocument();
   });
 });

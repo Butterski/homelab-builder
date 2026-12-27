@@ -5,6 +5,7 @@ import { ThemeSettingsCard } from '@/features/auth/components/theme-settings-car
 import { AiActivityCard } from '../components/ai-activity-card';
 import { AssistantSettingsCard } from '../components/assistant-settings-card';
 import { McpAccessCard } from '../components/mcp-access-card';
+import { InterfaceSettingsCard } from '../components/interface-settings-card';
 
 export default function SettingsPage() {
   const { hash } = useLocation();
@@ -19,12 +20,15 @@ export default function SettingsPage() {
     <Page width="narrow" className="pb-16">
       <PageHeader
         title="Settings"
-        lede="Appearance, the AI assistant, and how LLM clients may work with your builds."
+        lede="Appearance, the interface, the AI assistant, and how LLM clients may work with your builds."
       />
 
       <div className="space-y-6 pt-6">
         <section id="appearance" className="scroll-mt-6">
           <ThemeSettingsCard />
+        </section>
+        <section id="interface" className="scroll-mt-6">
+          <InterfaceSettingsCard />
         </section>
         <AssistantSettingsCard />
         <McpAccessCard />

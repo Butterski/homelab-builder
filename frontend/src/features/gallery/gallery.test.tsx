@@ -82,7 +82,7 @@ describe('gallery page', () => {
 
     const link = await screen.findByRole('link', { name: /Rack in the attic/ });
     expect(link).toHaveAttribute('href', `/gallery/${ENTRY.id}`);
-    expect(screen.getByText('5 devices, 2 copies')).toBeInTheDocument();
+    expect(screen.getByText('Homelab, 5 devices, 2 copies')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Rack in the attic/ })).toBeInTheDocument();
     expect(mocks.get).toHaveBeenCalledWith('/api/gallery?limit=24&offset=0');
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
@@ -122,7 +122,7 @@ describe('publish dialog', () => {
     await userEvent.clear(title);
     await userEvent.type(title, 'My first lab');
     await userEvent.type(screen.getByRole('textbox', { name: 'Description' }), 'A small one');
-    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Submit for review' }));
 
     expect(mocks.post).toHaveBeenCalledWith('/api/builds/b1/gallery', {
       title: 'My first lab',
@@ -135,8 +135,10 @@ describe('publish dialog', () => {
     mocks.get.mockResolvedValue({ entry: { ...ENTRY, status: 'rejected', moderation_note: 'Empty canvas' } });
     renderAt('/gallery', <PublishDialog buildId="b1" projectName="Basement Lab" onClose={vi.fn()} />);
 
-    expect(await screen.findByText('Not accepted: Empty canvas')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Submit again' })).toBeInTheDocument();
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Not accepted');
+    expect(status).toHaveTextContent('The reviewer wrote: Empty canvas');
+    expect(screen.getByRole('button', { name: 'Submit again for review' })).toBeInTheDocument();
   });
 });
 
@@ -149,7 +151,11 @@ describe('gallery moderation', () => {
     );
     renderAt('/gallery', <GalleryModerationManager />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Open the canvas' }));
+    const open = await screen.findByRole('button', { name: 'Open the canvas' });
+    // The status is said in words, in the filter and on the entry.
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveDisplayValue('Waiting for review');
+    expect(screen.getByText('Waiting for review', { selector: 'span' })).toBeInTheDocument();
+    await userEvent.click(open);
 
     expect(await screen.findByText('Canvas of Rack in the attic')).toBeInTheDocument();
     expect(mocks.get).toHaveBeenCalledWith(`/api/admin/gallery/${ENTRY.id}`);

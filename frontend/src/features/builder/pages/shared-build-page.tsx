@@ -147,19 +147,19 @@ export default function SharedBuildPage() {
         description="A shared HLBuilder homelab network layout."
         robots="noindex, nofollow"
       />
-      <header className="flex items-center justify-between px-4 py-2 border-b shrink-0">
-        <div className="flex items-center gap-2">
+      <header className="flex items-center justify-between gap-3 px-4 py-2 border-b shrink-0">
+        <div className="flex min-w-0 items-center gap-2">
           {editable ? (
-            <Pencil className="size-3.5 text-blue-500" />
+            <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <Eye className="size-3.5 text-muted-foreground" />
+            <Eye className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
-          <span className="text-xs text-muted-foreground uppercase tracking-widest">
+          <span className="hidden shrink-0 text-sm text-muted-foreground sm:inline">
             {editable ? 'Editable layout' : 'Shared layout'}
           </span>
-          <span className="font-semibold">{build?.name}</span>
+          <span className="truncate font-semibold">{build?.name}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {editable && (
             <Button size="sm" onClick={handleSave} disabled={saving}>
               <Save className="mr-1.5 size-3.5" />

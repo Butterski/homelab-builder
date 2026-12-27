@@ -16,8 +16,7 @@ import { Button } from '../../../components/ui/button';
 import { Cable, LockKeyhole, Radio, Settings2, Wifi, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
 import { Label } from '../../../components/ui/label';
-import { lineLabel } from '../lib/wan';
-import { bondLabel } from '../lib/host-interfaces';
+import { CABLE_BADGE_KEY, type CableBadge } from '../lib/cable-badges';
 import { Input } from '../../../components/ui/input';
 import {
   Select,
@@ -49,8 +48,6 @@ const WIRELESS_COLORS: Record<string, string> = {
 
 /** A cable's buttons stay this long after the pointer left it, so it can reach them. */
 const HOVER_LINGER_MS = 160;
-
-type LineEnd = Parameters<typeof lineLabel>[0];
 
 const NO_NODES: Node[] = [];
 const allNodes = (state: ReactFlowState) => state.nodes;
@@ -133,16 +130,13 @@ export function CustomEdge({
     state => !!(state.nodeLookup.get(source)?.selected || state.nodeLookup.get(target)?.selected),
   );
   const isHighlighted = selected || isNodeSelected;
-  // A cable to the Internet node is the provider's line: its badge names the line's speed.
-  const internetLine = useStore(state => {
-    const from = state.nodeLookup.get(source)?.data as LineEnd | undefined;
-    const to = state.nodeLookup.get(target)?.data as LineEnd | undefined;
-    return from?.type === 'internet' || to?.type === 'internet' ? lineLabel(from, to) : null;
-  });
-  // A cable that is a member of a host's bond names the bond.
-  const bond = useStore(state =>
-    bondLabel(state.nodeLookup.get(source)?.data, sourceHandleId, state.nodeLookup.get(target)?.data, targetHandleId),
-  );
+  // The provider's line on a cable to the Internet node, the bond on a member of a
+  // host's bond: worked out once per graph by the canvas, handed over in the data.
+  const badge = data?.[CABLE_BADGE_KEY] as CableBadge | undefined;
+  const internetLine = badge?.line;
+  // The members of a bond share one badge, on the first of them.
+  const bond = badge?.bondShown ? badge.bond : undefined;
+  const bondPartner = !!badge?.bond && !badge.bondShown;
 
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
@@ -256,9 +250,10 @@ export function CustomEdge({
   // The buttons of a cable exist while they can be used. Mounted for every
   // cable all the time, they were most of what the canvas had to lay out.
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
-  const showBadge = isPower
-    ? showControls
-    : showControls || !!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
+  const showBadge =
+    isPower || bondPartner
+      ? showControls
+      : showControls || !!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
   const edgeColor = isPower
     ? POWER_COLOR
     : isVpn
@@ -270,7 +265,10 @@ export function CustomEdge({
           : vlan.color || SPEED_COLORS[speed] || '#f97316';
 
   const updateEdgeData = (patch: Record<string, string>) => {
-    updateEdge(id, { data: { ...(data || {}), ...patch } });
+    // The badge is drawn from the graph, not stored with the cable.
+    const stored = { ...data };
+    delete stored[CABLE_BADGE_KEY];
+    updateEdge(id, { data: { ...stored, ...patch } });
   };
 
   const chooseWireless = (standard: string) => {

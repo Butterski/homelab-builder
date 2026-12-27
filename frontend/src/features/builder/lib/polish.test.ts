@@ -11,7 +11,7 @@ vi.mock('../store/builder-store', () => ({
 import { toast } from 'sonner';
 import { useBuilderStore } from '../store/builder-store';
 import type { LayoutMetrics } from './layout';
-import { describeLayout, lastPolishStyle, polishCanvas } from './polish';
+import { lastPolishStyle, polishCanvas } from './polish';
 
 const metrics = (extra: Partial<LayoutMetrics> = {}): LayoutMetrics => ({
   overlaps: 0,
@@ -28,16 +28,6 @@ const metrics = (extra: Partial<LayoutMetrics> = {}): LayoutMetrics => ({
 function storeWith(state: Record<string, unknown>) {
   vi.mocked(useBuilderStore.getState).mockReturnValue(state as never);
 }
-
-describe('describeLayout', () => {
-  it('says what a person would check first', () => {
-    expect(describeLayout(metrics())).toBe('No crossings · 1650 × 500');
-    expect(describeLayout(metrics({ otherCrossings: 1 }))).toBe('1 crossing · 1650 × 500');
-    expect(describeLayout(metrics({ treeCrossings: 1, otherCrossings: 2, otherCableHits: 1 }))).toBe(
-      '3 crossings · 1 cable over a card · 1650 × 500',
-    );
-  });
-});
 
 describe('polishCanvas', () => {
   beforeEach(() => {
@@ -62,7 +52,7 @@ describe('polishCanvas', () => {
     expect(lastPolishStyle()).toBe('compact');
     expect(toast.success).toHaveBeenCalledWith(
       'Layout polished: Compact',
-      expect.objectContaining({ description: 'No crossings · 1650 × 500' }),
+      expect.objectContaining({ description: 'No crossings' }),
     );
     const options = vi.mocked(toast.success).mock.calls[0][1] as unknown as {
       action: { onClick: () => void };
@@ -81,7 +71,7 @@ describe('polishCanvas', () => {
       polishLayout: () => ({ positions: [{ id: 'a', x: 0, y: 0 }], metrics: metrics(), usedEstimates: false, moved: 0 }),
     });
     polishCanvas('hierarchy');
-    expect(toast.success).toHaveBeenCalledWith('Already tidy (Hierarchy)', { description: 'No crossings · 1650 × 500' });
+    expect(toast.success).toHaveBeenCalledWith('Already tidy (Hierarchy)', { description: 'No crossings' });
   });
 
   it('explains why nothing happens on an empty canvas, during a review, or without a project', () => {

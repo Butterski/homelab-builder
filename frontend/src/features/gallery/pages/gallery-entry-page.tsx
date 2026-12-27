@@ -6,6 +6,7 @@ import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { plural } from '../../../lib/format';
 import { AFTER_LOGIN_KEY } from '../../../lib/prerender';
 import { useAuth } from '../../auth/hooks/use-auth';
+import { buildKindInfo } from '../../gaming/lib/kind';
 import { ReadOnlyCanvas } from '../../builder/components/read-only-canvas';
 import { useForkGalleryEntry, useGalleryEntry } from '../api/gallery';
 
@@ -67,8 +68,9 @@ export default function GalleryEntryPage() {
           <h1 className="truncate text-lg font-semibold">{entry.title}</h1>
           {entry.description && <p className="max-w-3xl text-sm text-muted-foreground">{entry.description}</p>}
           <p className="mt-1 text-xs text-muted-foreground">
-            {plural(entry.devices, 'device')}, {plural(entry.connections, 'connection')},{' '}
-            {plural(entry.guests, 'service')}, {plural(entry.forks, 'copy', 'copies')}
+            {buildKindInfo(entry.kind).label}, {plural(entry.devices, 'device')},{' '}
+            {plural(entry.connections, 'connection')}, {plural(entry.guests, 'service')}
+            {entry.forks > 0 && `, ${plural(entry.forks, 'copy', 'copies')}`}
           </p>
         </div>
         <Button onClick={copyBuild} disabled={fork.isPending} className="shrink-0">

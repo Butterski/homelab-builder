@@ -7,12 +7,13 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Textarea } from '../../../components/ui/textarea';
 import { Label } from '../../../components/ui/label';
-import { Badge } from '../../../components/ui/badge';
 import { Plus, Trash2, Cpu, Box, Container, Server, Wifi, Pencil, Check, X } from 'lucide-react';
 import { GameServerSettings } from '../../gaming/components/game-server-settings';
 import { guestHoldsData } from '../../backups/lib/holds-data';
 import { TickBox } from '../../../components/ui/tick-box';
 import { randomUUID } from '../../../lib/uuid';
+import { formatMemory } from '../../../lib/format';
+import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { IconPicker } from '../../icons/components/icon-picker';
 import {
@@ -30,11 +31,19 @@ const VM_TYPE_ICONS: Record<VMType, React.ElementType> = {
   other: Server,
 };
 
-const STATUS_COLORS = {
-  running: 'bg-green-500',
-  stopped: 'bg-red-500',
-  paused: 'bg-yellow-500',
+const VM_TYPE_LABELS: Record<VMType, string> = {
+  vm: 'VM',
+  container: 'Container',
+  lxc: 'LXC',
+  other: 'Other',
 };
+
+const STATUS: Record<VirtualMachine['status'], { dot: string; label: string; action: string }> = {
+  running: { dot: 'bg-status-ok', label: 'Running', action: 'click to stop' },
+  stopped: { dot: 'bg-muted-foreground', label: 'Stopped', action: 'click to start' },
+  paused: { dot: 'bg-status-warn', label: 'Paused', action: 'click to start' },
+};
+
 
 interface Props {
   nodeId: string;
@@ -139,7 +148,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
     <>
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label className="text-[10px]">Name</Label>
+          <Label className={FIELD_LABEL}>Name</Label>
           <Input
             className="h-7 text-xs"
             placeholder={namePlaceholder}
@@ -148,7 +157,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           />
         </div>
         <div>
-          <Label className="text-[10px]">Type</Label>
+          <Label className={FIELD_LABEL}>Type</Label>
           <select
             className="w-full h-7 text-xs rounded-md border bg-background px-2"
             aria-label="Type"
@@ -166,29 +175,27 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
         value={draft.icon}
         onChange={icon => setDraft(p => ({ ...p, icon }))}
       />
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <Label className="text-[10px]">OS / Image</Label>
-          <Input
-            className="h-7 text-xs"
-            placeholder="Ubuntu 22.04"
-            value={draft.os}
-            onChange={e => setDraft(p => ({ ...p, os: e.target.value }))}
-          />
-        </div>
-        <div>
-          <Label className="text-[10px]">MAC Address</Label>
-          <Input
-            className="h-7 text-xs"
-            placeholder="AA:BB:CC:DD:EE:FF"
-            value={draft.mac_address}
-            onChange={e => setDraft(p => ({ ...p, mac_address: e.target.value }))}
-          />
-        </div>
+      <div>
+        <Label className={FIELD_LABEL}>OS or image</Label>
+        <Input
+          className="h-7 text-xs"
+          placeholder="Ubuntu 24.04"
+          value={draft.os}
+          onChange={e => setDraft(p => ({ ...p, os: e.target.value }))}
+        />
+      </div>
+      <div>
+        <Label className={FIELD_LABEL}>MAC address</Label>
+        <Input
+          className="h-7 font-mono text-xs"
+          placeholder="aa:bb:cc:dd:ee:ff"
+          value={draft.mac_address}
+          onChange={e => setDraft(p => ({ ...p, mac_address: e.target.value }))}
+        />
       </div>
       {!simpleMode && hasNetworkChoice(draft) && (
         <div>
-          <Label htmlFor="vm-container-network" className="text-[10px]">
+          <Label htmlFor="vm-container-network" className={FIELD_LABEL}>
             Network
           </Label>
           <select
@@ -204,7 +211,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
       )}
       {!simpleMode && pools.length > 0 && (
         <div>
-          <Label htmlFor="vm-pool" className="text-[10px]">
+          <Label htmlFor="vm-pool" className={FIELD_LABEL}>
             Pool
           </Label>
           <select
@@ -223,7 +230,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
         </div>
       )}
       {!simpleMode && (
-      <label className="flex items-center gap-2 text-[10px]">
+      <label className="flex items-center gap-2 text-xs">
         <TickBox
           checked={
             draft.holds_data ??
@@ -243,7 +250,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
       {!simpleMode && (
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label className="text-[10px]">Address</Label>
+          <Label className={FIELD_LABEL}>Address</Label>
           <select
             aria-label="Address mode"
             className="w-full h-7 text-xs rounded-md border bg-background px-2"
@@ -265,12 +272,12 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           </select>
         </div>
         <div>
-          <Label className="text-[10px]">IP</Label>
+          <Label className={FIELD_LABEL}>IP</Label>
           <Input
             aria-label="IP address"
-            className={`h-7 text-xs ${mode === 'static' ? '' : 'text-muted-foreground'}`}
+            className={`h-7 font-mono text-xs ${mode === 'static' ? '' : 'text-muted-foreground'}`}
             placeholder={
-              mode === 'static' ? '192.168.1.50' : (addressModeLabel(mode) ?? 'auto')
+              mode === 'static' ? '192.168.1.50' : (addressModeLabel(mode) ?? 'From the plan')
             }
             readOnly={mode !== 'static'}
             value={draft.ip}
@@ -284,9 +291,9 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
         </p>
       </div>
       )}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-3 gap-2">
         <div>
-          <Label className="text-[10px]">CPU Cores</Label>
+          <Label className={FIELD_LABEL}>CPU cores</Label>
           <Input
             className="h-7 text-xs"
             type="number"
@@ -297,7 +304,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           />
         </div>
         <div>
-          <Label className="text-[10px]">RAM (MB)</Label>
+          <Label className={FIELD_LABEL}>RAM (MB)</Label>
           <Input
             className="h-7 text-xs"
             type="number"
@@ -307,30 +314,29 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
             onChange={e => setDraft(p => ({ ...p, ram_mb: Number(e.target.value) }))}
           />
         </div>
-      </div>
-      <div className="grid grid-cols-3 gap-2">
         <div>
-          <Label className="text-[10px]">Disk (GB)</Label>
+          <Label className={FIELD_LABEL}>Disk (GB)</Label>
           <Input
             className="h-7 text-xs"
             type="number"
             min={0}
-            placeholder="not set"
+            placeholder="—"
+            title="Leave empty when the size is not planned yet"
             value={draft.disk_gb ?? ''}
             onChange={e => setDraft(p => ({ ...p, disk_gb: e.target.value }))}
           />
         </div>
-        <div className="col-span-2">
-          <Label className="text-[10px]">Notes</Label>
-          <Textarea
-            className="min-h-0 text-xs"
-            rows={2}
-            maxLength={2000}
-            placeholder="What it is for, ports, backups"
-            value={draft.notes ?? ''}
-            onChange={e => setDraft(p => ({ ...p, notes: e.target.value }))}
-          />
-        </div>
+      </div>
+      <div>
+        <Label className={FIELD_LABEL}>Notes</Label>
+        <Textarea
+          className="min-h-0 text-xs"
+          rows={2}
+          maxLength={2000}
+          placeholder="What it is for, ports, backups"
+          value={draft.notes ?? ''}
+          onChange={e => setDraft(p => ({ ...p, notes: e.target.value }))}
+        />
       </div>
     </>
   );
@@ -457,16 +463,15 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-          VMs & Containers ({vms.length})
-        </h4>
+        <h4 className={SECTION_HEADING}>Guests ({vms.length})</h4>
         <Button
           size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-xs"
+          variant="outline"
+          className="h-7 px-2 text-xs"
           onClick={() => setIsAdding(!isAdding)}
+          aria-expanded={isAdding}
         >
-          <Plus className="size-3 mr-1" /> Add
+          <Plus className="size-3.5" /> Add a guest
         </Button>
       </div>
 
@@ -481,14 +486,13 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
               onClick={handleAdd}
               disabled={!addressReady(newVM)}
             >
-              Add{' '}
               {newVM.type === 'vm'
-                ? 'VM'
+                ? 'Add VM'
                 : newVM.type === 'lxc'
-                  ? 'LXC'
+                  ? 'Add LXC container'
                   : newVM.type === 'other'
-                    ? 'Other'
-                    : 'Container'}
+                    ? 'Add guest'
+                    : 'Add container'}
             </Button>
             <Button
               size="sm"
@@ -504,8 +508,8 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
 
       {/* VM list */}
       {vms.length === 0 && !isAdding && (
-        <p className="text-xs text-muted-foreground text-center py-3 border border-dashed rounded-lg">
-          No VMs or containers yet. Click Add to create one.
+        <p className="text-xs text-muted-foreground">
+          No virtual machines or containers on this device yet.
         </p>
       )}
 
@@ -551,28 +555,20 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-semibold truncate">{vm.name}</span>
-                <Badge variant="outline" className="text-[9px] h-3.5 px-1 shrink-0">
-                  {vm.type.toUpperCase()}
-                </Badge>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{VM_TYPE_LABELS[vm.type] ?? vm.type}</span>
               </div>
-              {vm.os && <p className="text-[10px] text-muted-foreground">{vm.os}</p>}
-              <div className="flex items-center gap-2 mt-1">
+              {vm.os && <p className="text-[11px] text-muted-foreground">{vm.os}</p>}
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
                 {(modeLabel ?? vm.ip) && (
-                  <span className="flex items-center gap-0.5 text-[10px] text-primary font-mono">
-                    <Wifi className="size-2.5" />
+                  <span className={`flex items-center gap-0.5 whitespace-nowrap ${modeLabel ? '' : 'font-mono text-foreground'}`}>
+                    <Wifi className="size-2.5" aria-hidden="true" />
                     {modeLabel ?? vm.ip}
                   </span>
                 )}
-                {vm.cpu_cores && (
-                  <span className="text-[10px] text-muted-foreground">{vm.cpu_cores}vCPU</span>
-                )}
-                {vm.ram_mb && (
-                  <span className="text-[10px] text-muted-foreground">
-                    {vm.ram_mb >= 1024 ? `${vm.ram_mb / 1024}GB` : `${vm.ram_mb}MB`} RAM
-                  </span>
-                )}
+                {vm.cpu_cores && <span className="whitespace-nowrap">{vm.cpu_cores} vCPU</span>}
+                {vm.ram_mb && <span className="whitespace-nowrap">{formatMemory(vm.ram_mb)} RAM</span>}
                 {Number(vm.details?.disk_gb) > 0 && (
-                  <span className="text-[10px] text-muted-foreground">{Number(vm.details?.disk_gb)} GB disk</span>
+                  <span className="whitespace-nowrap">{Number(vm.details?.disk_gb)} GB disk</span>
                 )}
               </div>
               {typeof vm.details?.notes === 'string' && vm.details.notes && (
@@ -586,9 +582,12 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
               <button
                 type="button"
                 onClick={() => cycleStatus(vm)}
-                className={`size-4 rounded-full ${STATUS_COLORS[vm.status]} hover:opacity-80 transition-opacity`}
-                title={`Status: ${vm.status}. Click to toggle.`}
-              />
+                className="inline-flex size-6 items-center justify-center rounded-md hover:bg-muted"
+                title={`${STATUS[vm.status]?.label ?? vm.status}: ${STATUS[vm.status]?.action ?? 'click to start'}`}
+                aria-label={`${vm.name}: ${STATUS[vm.status]?.label ?? vm.status}, ${STATUS[vm.status]?.action ?? 'click to start'}`}
+              >
+                <span className={`size-2.5 rounded-full ${STATUS[vm.status]?.dot ?? 'bg-muted-foreground'}`} />
+              </button>
               <Button
                 size="icon"
                 variant="ghost"

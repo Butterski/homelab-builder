@@ -8,10 +8,13 @@ import { generateIpPlan } from '../lib/config-generator';
 import { Page, PageHeader } from '../../../components/layout/page';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
+import { cn } from '../../../lib/utils';
+import { plural } from '../../../lib/format';
 import { ChevronDown } from 'lucide-react';
 import { toast } from 'sonner';
 
-type Tab =
+/** A file the page can show. */
+type FileId =
   | 'docker-compose'
   | 'env'
   | 'ansible-inventory'
@@ -35,21 +38,20 @@ const MONITORING_TABS: { id: MonitoringTab; path: string }[] = [
   { id: 'mon-homepage', path: 'dashboard/services.yaml' },
 ];
 
-type TabMeta = { id: Tab; label: string; ext: string };
+type FileEntry = {
+  id: FileId;
+  label: string;
+  /** Where the file sits in the export bundle; a folder for what is several files. */
+  path: string;
+  /** The name a download gets, when it is not the last part of the path. */
+  download?: string;
+};
+
+/** Files that serve one purpose, under one heading of the rail. */
+type FileGroup = { label: string; files: FileEntry[] };
 
 /** The DNS domain the server uses when the build names none. */
 const DEFAULT_LOCAL_DOMAIN = 'home.arpa';
-
-const TABS: TabMeta[] = [
-  { id: 'docker-compose', label: 'Docker Compose', ext: 'docker-compose.yml' },
-  { id: 'env', label: '.env', ext: '.env' },
-  { id: 'ansible-inventory', label: 'Ansible Inventory', ext: 'inventory.ini' },
-  { id: 'ansible-playbook', label: 'Ansible Playbook', ext: 'playbook.yml' },
-  { id: 'nginx', label: 'Nginx Config', ext: 'nginx.conf' },
-  { id: 'traefik', label: 'Traefik Labels', ext: 'traefik-labels.yml' },
-  { id: 'ip-plan', label: 'IP Address Plan', ext: 'ip-plan.txt' },
-  { id: 'game-servers', label: 'Game Servers', ext: 'game-servers.yml' },
-];
 
 /**
  * After a refused settings save, puts back only the one key the user changed,
@@ -69,7 +71,7 @@ function restoreSetting(key: 'local_domain' | 'timezone', before: string | undef
 }
 
 // ─── Code Block ───────────────────────────────────────────────────────────────
-function CodeBlock({ content, filename }: { content: string; filename: string }) {
+function CodeBlock({ content, path, filename }: { content: string; path: string; filename: string }) {
   const [copied, setCopied] = useState(false);
 
   const copy = () => {
@@ -90,9 +92,9 @@ function CodeBlock({ content, filename }: { content: string; filename: string })
 
   return (
     <div className="overflow-hidden rounded-lg border">
-      <div className="flex items-center justify-between border-b px-4 py-1.5">
-        <span className="font-mono text-xs text-muted-foreground">{filename}</span>
-        <div className="flex gap-1">
+      <div className="flex items-center justify-between gap-3 border-b px-4 py-1.5">
+        <span className="min-w-0 break-all font-mono text-xs text-muted-foreground">{path}</span>
+        <div className="flex shrink-0 gap-1">
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={copy}>
             {copied ? 'Copied' : 'Copy'}
           </Button>
@@ -101,7 +103,7 @@ function CodeBlock({ content, filename }: { content: string; filename: string })
           </Button>
         </div>
       </div>
-      <pre className="max-h-125 overflow-auto bg-muted/50 p-4 font-mono text-xs leading-relaxed text-foreground">
+      <pre className="max-h-[70vh] overflow-auto bg-muted/50 p-4 font-mono text-xs leading-relaxed text-foreground">
         <code>{content}</code>
       </pre>
     </div>
@@ -188,7 +190,7 @@ function SettingsPanel({
                   htmlFor="lab-name"
                   className="text-xs font-medium text-muted-foreground mb-1.5 block "
                 >
-                  Lab Name
+                  Lab name
                 </label>
                 <Input
                   id="lab-name"
@@ -197,7 +199,7 @@ function SettingsPanel({
                   placeholder="my-homelab"
                   className="h-8 text-sm"
                 />
-                <p className="text-xs text-muted-foreground mt-1">Used for export filename</p>
+                <p className="text-xs text-muted-foreground mt-1">Used for the export's file name</p>
               </div>
               <div>
                 <label
@@ -270,7 +272,7 @@ function SettingsPanel({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 interface ConfigState {
-  activeTab: Tab;
+  activeTab: FileId;
   labName: string;
   showSettings: boolean;
   builds: { id: string; name: string }[];
@@ -459,22 +461,27 @@ export default function ConfigGeneratorPage() {
       .catch(err => console.error('Failed to list builds', err));
   }, []);
 
-  // The web services placed on the canvas. Game servers are not web apps:
-  // they have their own tab and no proxy labels. What runs on a router is a
-  // package of the router, not a container.
-  const allServices = useMemo(
+  // The machines and containers that run on the hardware: VMs, LXC and Docker
+  // containers. Game servers are counted with the game files; what runs on a
+  // router is a package of the router, not a guest.
+  const guestCount = useMemo(
     () =>
-      hardwareNodes.flatMap(node =>
-        node.type === 'router'
-          ? []
-          : (node.vms ?? []).filter(
-              vm => !vm.details?.game && (vm.type === 'container' || vm.type === 'vm'),
-            ),
+      hardwareNodes.reduce(
+        (count, node) =>
+          node.type === 'router'
+            ? count
+            : count +
+              (node.vms ?? []).filter(
+                vm =>
+                  !vm.details?.game &&
+                  (vm.type === 'container' || vm.type === 'vm' || vm.type === 'lxc'),
+              ).length,
+        0,
       ),
     [hardwareNodes],
   );
 
-  const hasContent = allServices.length > 0 || hardwareNodes.length > 0;
+  const hasContent = guestCount > 0 || hardwareNodes.length > 0;
 
   const networkFiles = configBundle?.network ?? [];
   const deployments = configBundle?.deployment ?? [];
@@ -488,77 +495,103 @@ export default function ConfigGeneratorPage() {
     return `${text.replace(/\n*$/, '\n')}\n${notes.map(note => `# ${note}`).join('\n')}\n`;
   }
 
-  function getContent(tab: Tab): string {
-    const fallbacks = {
-      'ansible-inventory': '# No hardware added.',
-      nginx: '# Nginx not required.',
-    };
-
+  function getContent(id: FileId): string {
     if (loadingCompose) return '# Generating from backend...';
 
-    switch (tab) {
+    switch (id) {
       case 'docker-compose':
         return deploymentContent(deployment?.compose ?? '');
       case 'env':
         return deploymentContent(deployment?.env ?? '');
       case 'ansible-inventory':
-        return configBundle?.ansible_inventory || fallbacks['ansible-inventory'];
+        return configBundle?.ansible_inventory || '# No hardware added.';
       case 'ansible-playbook':
         return configBundle?.ansible_playbook ?? '';
       case 'nginx':
-        return configBundle?.nginx || fallbacks['nginx'];
+        return configBundle?.nginx || '# Nginx not required.';
       case 'traefik':
         return configBundle?.traefik ?? '';
       case 'ip-plan':
         return generateIpPlan(hardwareNodes);
       case 'game-servers':
         return gameServersContent(configBundle?.game_compose ?? undefined);
-    }
-    if (tab === 'provisioning') {
-      return (
-        configBundle?.provisioning?.find(entry => entry.path === 'provisioning/proxmox/main.tf')
-          ?.content ??
-        '# No Proxmox host with virtual machines or containers is planned. Mark a host as a hypervisor or import it from Proxmox.'
-      );
-    }
-    if (tab === 'backups') {
-      const files = configBundle?.backups ?? [];
-      if (files.length === 0) {
-        return '# No backup job is planned yet: add one under Backups in the project menu.';
+      case 'provisioning':
+        return (
+          configBundle?.provisioning?.find(entry => entry.path === 'provisioning/proxmox/main.tf')
+            ?.content ??
+          '# No Proxmox host with virtual machines or containers is planned. Mark a host as a hypervisor or import it from Proxmox.'
+        );
+      case 'backups': {
+        const files = configBundle?.backups ?? [];
+        if (files.length === 0) {
+          return '# No backup job is planned yet: add one under Backups in the project menu.';
+        }
+        return files
+          .map(file => `# ==== ${file.path} ====\n${file.content.replace(/\n*$/, '\n')}`)
+          .join('\n');
       }
-      return files.map(file => `# ==== ${file.path} ====\n${file.content.replace(/\n*$/, '\n')}`).join('\n');
     }
-    const monitoring = monitoringTabs.find(entry => entry.id === tab);
+    const monitoring = monitoringFiles.find(entry => entry.id === id);
     if (monitoring) return monitoring.file.content;
-    const file = networkFiles.find(entry => `net-${entry.target}` === tab);
-    return file?.content ?? '';
+    return networkFiles.find(entry => `net-${entry.target}` === id)?.content ?? '';
   }
 
-  const monitoringFiles = configBundle?.monitoring ?? [];
-  const monitoringTabs = MONITORING_TABS.flatMap(tab => {
-    const file = monitoringFiles.find(entry => entry.path === tab.path);
+  const monitoringFiles = MONITORING_TABS.flatMap(tab => {
+    const file = configBundle?.monitoring?.find(entry => entry.path === tab.path);
     return file ? [{ id: tab.id, file }] : [];
   });
 
-  // The game server tab only appears for builds that have game servers.
-  const hasGameServers = (configBundle?.game_compose?.length ?? 0) > 0;
-  const tabs: TabMeta[] = [
-    ...TABS.filter(tab => tab.id !== 'game-servers' || hasGameServers),
-    ...networkFiles.map(file => ({
-      id: `net-${file.target}` as Tab,
-      label: file.title,
-      ext: file.path.split('/').pop() || file.path,
-    })),
-    ...monitoringTabs.map(({ id, file }) => ({
-      id,
-      label: file.title,
-      ext: file.path.split('/').pop() || file.path,
-    })),
-    { id: 'provisioning', label: 'OpenTofu', ext: 'main.tf' },
-    { id: 'backups', label: 'Backups', ext: 'backups.txt' },
+  // The files by what they are for. The game servers appear only for builds
+  // that have some.
+  const deployFolder = deployment ? `deployment/${deployment.folder}/` : '';
+  const groups: FileGroup[] = [
+    {
+      label: 'Deploy',
+      files: [
+        { id: 'docker-compose', label: 'Docker Compose', path: `${deployFolder}docker-compose.yml` },
+        { id: 'env', label: '.env', path: `${deployFolder}.env.example` },
+        { id: 'ansible-inventory', label: 'Ansible inventory', path: 'automation/ansible-inventory.ini' },
+        { id: 'ansible-playbook', label: 'Ansible playbook', path: 'automation/playbook.yml' },
+        { id: 'provisioning', label: 'OpenTofu', path: 'provisioning/proxmox/main.tf' },
+        ...((configBundle?.game_compose?.length ?? 0) > 0
+          ? [{ id: 'game-servers' as const, label: 'Game servers', path: 'gaming/', download: 'game-servers.yml' }]
+          : []),
+      ],
+    },
+    {
+      label: 'Network',
+      files: [
+        { id: 'ip-plan', label: 'IP address plan', path: 'ip-plan.txt' },
+        ...networkFiles.map(file => ({
+          id: `net-${file.target}` as const,
+          label: file.title,
+          path: file.path,
+        })),
+      ],
+    },
+    {
+      label: 'Web',
+      files: [
+        { id: 'nginx', label: 'nginx', path: 'proxy/nginx.conf' },
+        { id: 'traefik', label: 'Traefik labels', path: 'proxy/traefik-labels.yml' },
+      ],
+    },
+    ...(monitoringFiles.length > 0
+      ? [
+          {
+            label: 'Monitoring',
+            files: monitoringFiles.map(({ id, file }) => ({ id, label: file.title, path: file.path })),
+          },
+        ]
+      : []),
+    {
+      label: 'Backups',
+      files: [{ id: 'backups', label: 'Backup jobs', path: 'backup/', download: 'backups.txt' }],
+    },
   ];
-  const activeTabMeta = tabs.find(t => t.id === activeTab) ?? tabs[0];
-  const content = getContent(activeTabMeta.id);
+  const files = groups.flatMap(group => group.files);
+  const shown = files.find(file => file.id === activeTab) ?? files[0];
+  const showsHostFile = shown.id === 'docker-compose' || shown.id === 'env';
 
   return (
     <Page className="space-y-6">
@@ -570,12 +603,12 @@ export default function ConfigGeneratorPage() {
             {loadingBuild && <span className="text-sm text-muted-foreground">Loading&hellip;</span>}
             <select
               aria-label="Project"
-              className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-56 sm:flex-none"
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-56"
               value={selectedBuildId}
               onChange={e => handleSelectBuild(e.target.value)}
             >
               <option value="" disabled>
-                Select Project
+                Select a project
               </option>
               {builds.map(b => (
                 <option key={b.id} value={b.id}>
@@ -623,8 +656,7 @@ export default function ConfigGeneratorPage() {
 
       {hasContent && (
         <>
-          {/* Stats bar */}
-          <StatsBar servicesCount={allServices.length} hardwareNodesCount={hardwareNodes.length} />
+          <StatsBar servicesCount={guestCount} hardwareNodesCount={hardwareNodes.length} />
 
           <SettingsPanel
             showSettings={showSettings}
@@ -647,85 +679,87 @@ export default function ConfigGeneratorPage() {
             onTimezoneCommit={() => void commitTimezone()}
           />
 
-          {/* IP Zone Legend removed */}
-
-          {/* The files, one tab each */}
-          <div
-            className="flex gap-x-6 overflow-x-auto border-b text-sm"
-            role="tablist"
-            aria-label="Files"
-          >
-            {tabs.map(tab => {
-              const selected = activeTabMeta.id === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => dispatch({ activeTab: tab.id })}
-                  className={`-mb-px shrink-0 whitespace-nowrap border-b-2 pb-2.5 transition-colors hover:cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
-                    selected
-                      ? 'border-foreground font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {(activeTabMeta.id === 'docker-compose' || activeTabMeta.id === 'env') &&
-            deployments.length > 0 && (
-              <div className="flex items-center gap-2 text-sm">
-                <label htmlFor="deploy-host" className="text-muted-foreground">
-                  Host
-                </label>
-                <select
-                  id="deploy-host"
-                  className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  value={deployment?.host_id ?? ''}
-                  onChange={e => setDeployHostId(e.target.value)}
-                >
-                  {deployments.map(d => (
-                    <option key={d.host_id} value={d.host_id}>
-                      {d.host} ({d.services} containers)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-          {/* Code block */}
-          <CodeBlock content={content} filename={activeTabMeta.ext} />
-
-          {/* Download all */}
-          <div className="flex items-center justify-between border-t pt-4 flex-wrap gap-3">
-            <p className="text-sm text-muted-foreground">
-              Download all configs as individual files, or export the full lab design as JSON.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {tabs.map(tab => (
-                <Button
-                  key={tab.id}
-                  variant="ghost"
-                  size="sm"
-                  className="text-xs"
-                  onClick={() => {
-                    const c = getContent(tab.id);
-                    const blob = new Blob([c], { type: 'text/plain' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = tab.ext;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                >
-                  {tab.ext}
-                </Button>
+          <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
+            {/* The files: a rail on a wide screen, a select on a narrow one. */}
+            <nav aria-label="Files" className="hidden space-y-5 lg:sticky lg:top-6 lg:block lg:self-start">
+              {groups.map(group => (
+                <div key={group.label}>
+                  <h2 className="px-2.5 pb-1 text-xs text-muted-foreground">{group.label}</h2>
+                  <ul className="grid gap-0.5">
+                    {group.files.map(file => {
+                      const selected = file.id === shown.id;
+                      return (
+                        <li key={file.id}>
+                          <button
+                            type="button"
+                            aria-current={selected ? 'true' : undefined}
+                            onClick={() => dispatch({ activeTab: file.id })}
+                            className={cn(
+                              'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-colors hover:cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                              selected
+                                ? 'bg-muted font-medium text-foreground'
+                                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                            )}
+                          >
+                            {file.label}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               ))}
+            </nav>
+
+            <div className="min-w-0 space-y-3">
+              <div className="grid gap-3 text-sm sm:flex sm:flex-wrap sm:items-center sm:gap-x-6">
+                <div className="flex min-w-0 items-center gap-2 lg:hidden">
+                  <label htmlFor="config-file" className="w-9 text-muted-foreground sm:w-auto">
+                    File
+                  </label>
+                  <select
+                    id="config-file"
+                    className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:flex-none"
+                    value={shown.id}
+                    onChange={e => dispatch({ activeTab: e.target.value as FileId })}
+                  >
+                    {groups.map(group => (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.files.map(file => (
+                          <option key={file.id} value={file.id}>
+                            {file.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+                {showsHostFile && deployments.length > 0 && (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <label htmlFor="deploy-host" className="w-9 text-muted-foreground sm:w-auto">
+                      Host
+                    </label>
+                    <select
+                      id="deploy-host"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:flex-none"
+                      value={deployment?.host_id ?? ''}
+                      onChange={e => setDeployHostId(e.target.value)}
+                    >
+                      {deployments.map(d => (
+                        <option key={d.host_id} value={d.host_id}>
+                          {d.host} ({plural(d.services, 'container')})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <CodeBlock
+                content={getContent(shown.id)}
+                path={shown.path}
+                filename={shown.download ?? shown.path.split('/').pop() ?? shown.path}
+              />
             </div>
           </div>
         </>

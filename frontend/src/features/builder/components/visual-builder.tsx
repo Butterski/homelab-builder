@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import React, { lazy, Suspense, useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ReactFlow,
@@ -10,10 +10,11 @@ import {
   ReactFlowProvider,
   Panel,
   ConnectionMode,
+  useStoreApi,
 } from '@xyflow/react';
 import { toast } from 'sonner';
 import '@xyflow/react/dist/style.css';
-import { Joyride, type EventData, STATUS, type Step } from 'react-joyride';
+import type { EventData, Step } from 'react-joyride';
 import { useBuilderStore } from '../store/builder-store';
 import { useShallow } from 'zustand/react/shallow';
 import { startAutosave } from '../store/autosave';
@@ -30,13 +31,11 @@ import {
   RACK_RAIL_WIDTH,
   DEFAULT_DEVICE_U,
 } from './rack-node-constants';
-import { NodePropertiesPanel } from './node-properties-panel';
+import { CanvasSideColumn } from './canvas-side-column';
 import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
 import { withPowerCablesHidden } from '../lib/simple-mode';
 import { AdvancedHeaderButtons, HiddenSettingsNotice } from './canvas-header-actions';
-import { LiveResourceDashboard } from './live-resource-dashboard';
-import { Button } from '../../../components/ui/button';
-import { ChevronDown, Eye } from 'lucide-react';
+import { ViewMenu } from './view-menu';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
 import {
@@ -63,24 +62,11 @@ import type { InventoryDragData } from '../../inventory/lib/inventory';
 import { useUpgradeHints } from '../../inventory/hooks/use-upgrade-hints';
 import { upgradeHintText } from '../../inventory/lib/upgrade-hints';
 import { useAuth } from '../../auth/hooks/use-auth';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '../../../components/ui/dropdown-menu';
 
 import { CanvasGrid } from './canvas-grid';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
 import { CustomEdge } from './custom-edge';
-import { ReadinessReportDialog } from './readiness-report-dialog';
-import { GamingPlanDialog } from '../../gaming/components/gaming-plan-dialog';
 import { isGamingKind } from '../../gaming/lib/kind';
-import { VirtualNetworkEditor } from './virtual-network-editor';
 import { PolishMenu } from './polish-menu';
 import { ProposalBanner } from './proposal-banner';
 import { ProposalEdge } from './proposal-edge';
@@ -96,23 +82,58 @@ import type { DraftEvent } from '../../assistant/api/chat';
 import { saveCanvasForAssistant } from '../../assistant/lib/save-canvas';
 import { useAssistantSettings } from '../../settings/api/assistant-settings';
 import { randomUUID } from '../../../lib/uuid';
-import { AddressPlanPanel } from '../../address-plan/components/address-plan-panel';
-import { HistoryDialog } from '../../versions/components/history-dialog';
 import { VersionCompareBar } from '../../versions/components/version-compare-bar';
 import { VersionComparePanel } from '../../versions/components/version-compare-panel';
 import { useBatchedNodeInternals } from '../lib/node-internals';
-import { TrafficPanel } from '../../traffic/components/traffic-panel';
-import { BackupsPanel } from '../../backups/components/backups-panel';
-import { PasteImportDialog } from '../../imports/components/paste-import-dialog';
-import { computeSites } from '../lib/sites';
+import { useAddressPlanPanel } from '../../address-plan/store/address-plan-panel';
+import { useHistoryPanel } from '../../versions/store/history-panel';
+import { useTrafficPanel } from '../../traffic/store/traffic-panel';
+import { useTableViewPanel } from '../../table-view/store/table-view-panel';
+import { useBackupsPanel } from '../../backups/store/backups-panel';
+import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
+import { sitesToOutline } from '../lib/sites';
+import { freeRackSlot, rackFills, rackUnitsOf } from '../lib/rack-slots';
+import { cableBadges, withCableBadges } from '../lib/cable-badges';
+import { wanDevices } from '../lib/wan';
 import { PathBar } from './path-bar';
 import { BlastRadiusBar } from './blast-radius-bar';
 import { useBlastRadius } from '../hooks/use-blast-radius';
 import { usePathHopIds } from '../hooks/use-path-hops';
 import { useHeaderBottom } from '../hooks/use-header-bottom';
 import { useSimpleModeSync } from '../hooks/use-simple-mode-sync';
+import { useCloseDialogsOnLeave } from '../hooks/use-close-dialogs-on-leave';
 import { isCanvasKeyTarget } from '../lib/canvas-keys';
-import { TableViewPanel } from '../../table-view/components/table-view-panel';
+
+// What is open only now and then is loaded when it is first opened, and
+// mounted only while it is open: the canvas script stays small.
+const Joyride = lazy(() => import('react-joyride').then(module => ({ default: module.Joyride })));
+const VirtualNetworkEditor = lazy(() =>
+  import('./virtual-network-editor').then(module => ({ default: module.VirtualNetworkEditor })),
+);
+const ReadinessReportDialog = lazy(() =>
+  import('./readiness-report-dialog').then(module => ({ default: module.ReadinessReportDialog })),
+);
+const GamingPlanDialog = lazy(() =>
+  import('../../gaming/components/gaming-plan-dialog').then(module => ({ default: module.GamingPlanDialog })),
+);
+const AddressPlanPanel = lazy(() =>
+  import('../../address-plan/components/address-plan-panel').then(module => ({ default: module.AddressPlanPanel })),
+);
+const HistoryDialog = lazy(() =>
+  import('../../versions/components/history-dialog').then(module => ({ default: module.HistoryDialog })),
+);
+const TrafficPanel = lazy(() =>
+  import('../../traffic/components/traffic-panel').then(module => ({ default: module.TrafficPanel })),
+);
+const TableViewPanel = lazy(() =>
+  import('../../table-view/components/table-view-panel').then(module => ({ default: module.TableViewPanel })),
+);
+const BackupsPanel = lazy(() =>
+  import('../../backups/components/backups-panel').then(module => ({ default: module.BackupsPanel })),
+);
+const PasteImportDialog = lazy(() =>
+  import('../../imports/components/paste-import-dialog').then(module => ({ default: module.PasteImportDialog })),
+);
 
 function roundedZonePath(width: number, height: number, inset = 14) {
   const x = inset;
@@ -188,14 +209,6 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
   // The zones are worked out again whenever a card moves; most come out the same.
 }, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
 
-/** The zone overlays the View menu switches on and off. */
-const ZONE_TOGGLES = [
-  ['showNetworkZones', 'Show zone overlays'],
-  ['showNatZones', 'NAT / Firewall zones'],
-  ['showLanZones', 'Primary LAN outline'],
-  ['showSiteZones', 'Site outlines'],
-] as const;
-
 /** What the toolbox and the service list put on a drag. */
 type ToolDropData = Partial<Omit<HardwareNode, 'type'>> & {
   type: HardwareType;
@@ -212,14 +225,39 @@ const LAYOUT_GLIDE_MS = 450;
 
 const px = (value: number) => `${Math.round(value)}px` as const;
 
+/**
+ * The slot a device dropped `relY` below the top of a rack's slots goes to: the
+ * nearest one where it covers no other device.
+ */
+function rackSlotAt(rackId: string, movingId: string | null, relY: number, units: number): number {
+  const { hardwareNodes } = useBuilderStore.getState();
+  const rack = hardwareNodes.find(node => node.id === rackId);
+  const wanted = Math.max(0, Math.round(relY / RACK_U_HEIGHT_PX));
+  return rack ? freeRackSlot(hardwareNodes, rack, movingId, wanted, units) : wanted;
+}
+
+/** Cards snap to this grid; one array, so React Flow is not handed a new one on every render. */
+const SNAP_GRID: [number, number] = [20, 20];
+
 /** No `animated`: a cable that runs for ever is painted for ever (pitfall 41). */
 const DEFAULT_EDGE_OPTIONS = {
   type: 'custom',
   style: { stroke: '#3F3F46', strokeWidth: 2 },
 };
 
-const drawnNodes = new WeakMap<ReactFlowNode, { marks: string; node: ReactFlowNode }>();
-const drawnData = new WeakMap<object, ReactFlowNode['data']>();
+const drawnNodes = new WeakMap<ReactFlowNode, { marks: string; data: ReactFlowNode['data']; node: ReactFlowNode }>();
+/**
+ * What a card is drawn with beside its device: whether the interface is simple,
+ * whether the device is the one cabled to the provider, and for a rack the
+ * units and heat of what is mounted in it. Worked out once per graph by the
+ * canvas, so no card reads the whole graph or the builder store.
+ */
+type CardContext = { simpleMode: boolean; isLine: boolean; usedU: number; heatBtu: number };
+
+const drawnData = new WeakMap<object, { context: CardContext; data: ReactFlowNode['data'] }>();
+
+const sameContext = (a: CardContext, b: CardContext) =>
+  a.simpleMode === b.simpleMode && a.isLine === b.isLine && a.usedU === b.usedU && a.heatBtu === b.heatBtu;
 
 /**
  * What React Flow is given for a node of the store, with the classes that mark
@@ -227,18 +265,23 @@ const drawnData = new WeakMap<object, ReactFlowNode['data']>();
  * that only moved keeps its `data`: a drag moves one card, and the cards that
  * stay must not render (pitfall 42).
  */
-function drawnNode(node: ReactFlowNode, marks: string): ReactFlowNode {
-  const drawn = drawnNodes.get(node);
-  if (drawn && drawn.marks === marks) return drawn.node;
-
-  let data = drawnData.get(node.data);
-  if (!data) {
-    data = {
-      ...node.data,
-      onOpenVirtualNetwork: () => useBuilderStore.getState().openVirtualNetwork(node.id),
+function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): ReactFlowNode {
+  let entry = drawnData.get(node.data);
+  if (!entry || !sameContext(entry.context, context)) {
+    entry = {
+      context,
+      data: {
+        ...node.data,
+        ...context,
+        onOpenVirtualNetwork: () => useBuilderStore.getState().openVirtualNetwork(node.id),
+      },
     };
-    drawnData.set(node.data, data);
+    drawnData.set(node.data, entry);
   }
+  const data = entry.data;
+  const drawn = drawnNodes.get(node);
+  if (drawn && drawn.marks === marks && drawn.data === data) return drawn.node;
+
   // A device a proposal removes stays visible behind what takes its place.
   const removed = (node.data as { proposalDiff?: string }).proposalDiff === 'removed';
   const flowNode: ReactFlowNode = {
@@ -247,9 +290,25 @@ function drawnNode(node: ReactFlowNode, marks: string): ReactFlowNode {
     data,
     zIndex: node.type === 'rack' ? 10 : removed ? 15 : 20,
   };
-  drawnNodes.set(node, { marks, node: flowNode });
+  drawnNodes.set(node, { marks, data, node: flowNode });
   return flowNode;
 }
+
+/** The last list drawn for each array of nodes, so marks that changed nothing hand React Flow nothing new. */
+const drawnLists = new WeakMap<ReactFlowNode[], ReactFlowNode[]>();
+
+/** `drawn` itself, or the list drawn last for the same nodes when it holds the very same cards. */
+function sameListAsBefore(source: ReactFlowNode[], drawn: ReactFlowNode[]): ReactFlowNode[] {
+  const before = drawnLists.get(source);
+  if (before && before.length === drawn.length && before.every((node, index) => node === drawn[index])) {
+    return before;
+  }
+  drawnLists.set(source, drawn);
+  return drawn;
+}
+
+/** No list of hops or failure: the same empty set every time. */
+const NO_MARKED: ReadonlySet<string> = new Set();
 
 /** One empty list for every "nothing to mark", so memos see the same value. */
 const NO_IDS: string[] = [];
@@ -340,22 +399,14 @@ const ShortcutHints = React.memo(function ShortcutHints() {
   return (
     <div
       id="shortcut-hints"
-      className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 select-none items-center gap-3 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground sm:flex"
+      className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 select-none items-center gap-4 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground sm:flex"
     >
-      {shortcuts.map((sh: Shortcut, iter: number) =>
-        iter === shortcuts.length - 1 ? (
-          <span key={sh.combination} className="flex flex-col items-center">
-            <kbd className="font-mono bg-muted px-1 rounded">{sh.combination}</kbd> {sh.name}
-          </span>
-        ) : (
-          <div key={sh.combination} className="flex items-center gap-3">
-            <span className="flex flex-col items-center">
-              <kbd className="font-mono bg-muted px-1 rounded">{sh.combination}</kbd> {sh.name}
-            </span>
-            <span className="opacity-30">·</span>
-          </div>
-        ),
-      )}
+      {/* Spaced apart, no separators: each key over what it does. */}
+      {shortcuts.map((sh: Shortcut) => (
+        <span key={sh.combination} className="flex flex-col items-center">
+          <kbd className="font-mono bg-muted px-1 rounded text-foreground">{sh.combination}</kbd> {sh.name}
+        </span>
+      ))}
     </div>
   );
 });
@@ -366,6 +417,29 @@ const Flow = React.memo(function Flow() {
   const navigate = useNavigate();
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const canvasMoving = useCanvasMoving(reactFlowWrapper);
+  // Zone and site labels keep a readable size at any zoom: the layer carries the
+  // zoom in a CSS variable, written only when it changes, with no render.
+  const flowStore = useStoreApi();
+  const zoneLayer = useRef<HTMLDivElement | null>(null);
+  const zoneZoom = useRef(0);
+  const showZoneZoom = useCallback((zoom: number) => {
+    if (!zoneLayer.current || zoom === zoneZoom.current) return;
+    zoneZoom.current = zoom;
+    zoneLayer.current.style.setProperty('--zone-zoom', String(zoom));
+  }, []);
+  // Any change of the zoom, by hand or by fitView; other store updates compare one number.
+  useEffect(
+    () => flowStore.subscribe(state => showZoneZoom(state.transform[2])),
+    [flowStore, showZoneZoom],
+  );
+  const zoneLayerRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      zoneLayer.current = element;
+      zoneZoom.current = 0;
+      if (element) showZoneZoom(flowStore.getState().transform[2]);
+    },
+    [flowStore, showZoneZoom],
+  );
   const { updatePreferences } = useAuth();
   const projectName = useBuilderStore(state => state.projectName);
   // The account's mode reaches the canvas through the store, so cards never read the auth state.
@@ -434,7 +508,8 @@ const Flow = React.memo(function Flow() {
 
   const handleJoyrideCallback = (data: EventData) => {
     const { status } = data;
-    if (status === STATUS.FINISHED || status === STATUS.SKIPPED) {
+    // STATUS.FINISHED and STATUS.SKIPPED; react-joyride itself loads with the tour.
+    if (status === 'finished' || status === 'skipped') {
       setRunTour(false);
       localStorage.setItem('hlb_has_seen_tour', 'true');
     }
@@ -523,11 +598,20 @@ const Flow = React.memo(function Flow() {
   const comparingVersions = useBuilderStore(state => !!state.proposalPreview?.comparison);
   const canvasNodes = previewNodes ?? nodes;
   const canvasEdges = previewEdges ?? edges;
-  const drawnEdges = useMemo(
-    () => (simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges),
-    [canvasEdges, simpleMode],
-  );
   const canvasHardware = previewHardware ?? hardwareNodes;
+  // What cables and cards show of the graph around them, worked out once per
+  // graph here: a drag changes neither, and no cable or card scans the graph.
+  const badges = useMemo(() => cableBadges(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
+  const drawnEdges = useMemo(
+    () => withCableBadges(simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges, badges),
+    [canvasEdges, simpleMode, badges],
+  );
+  const racks = useMemo(() => rackFills(canvasHardware), [canvasHardware]);
+  const lineIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const device of wanDevices(canvasHardware, canvasEdges)) ids.add(device.id);
+    return ids.size > 0 ? ids : NO_MARKED;
+  }, [canvasHardware, canvasEdges]);
   // The game plan is offered wherever there is something for it to check.
   const showGamePlan = useBuilderStore(
     state =>
@@ -543,6 +627,14 @@ const Flow = React.memo(function Flow() {
   const assistantOpen = useAssistantStore(state => state.open);
   const setAssistantOpen = useAssistantStore(state => state.setOpen);
   const showAssistant = assistantEnabled && assistantOpen && !!id;
+  // Which dialog is open: each is mounted only then.
+  const addressPlanOpen = useAddressPlanPanel(state => state.open);
+  const historyOpen = useHistoryPanel(state => state.open);
+  const trafficOpen = useTrafficPanel(state => state.open);
+  const tableViewOpen = useTableViewPanel(state => state.open);
+  const backupsOpen = useBackupsPanel(state => state.open);
+  const pasteImportOpen = usePasteImportPanel(state => state.open);
+  useCloseDialogsOnLeave();
   const noteProposal = useAssistantStore(state => state.noteProposal);
   // Devices the assistant's last step was about get a ring while it works.
   const assistantFocus = useAssistantStore(state => (state.buildId === id ? state.focusIds : NO_IDS));
@@ -624,6 +716,13 @@ const Flow = React.memo(function Flow() {
     const timer = window.setTimeout(() => setSettledMotion(layoutMotion), LAYOUT_GLIDE_MS + 80);
     return () => window.clearTimeout(timer);
   }, [layoutMotion, settledMotion]);
+
+  // Sites follow the cables and the devices' kinds and names, not where the devices are.
+  const showSites = visualPreferences.showNetworkZones && visualPreferences.showSiteZones;
+  const sites = useMemo(
+    () => (showSites ? sitesToOutline(canvasHardware, canvasEdges) : []),
+    [showSites, canvasHardware, canvasEdges],
+  );
 
   const networkZones = useMemo<Array<ReactFlowNode<NetworkZoneData>>>(() => {
     if (!visualPreferences.showNetworkZones) return [];
@@ -804,7 +903,6 @@ const Flow = React.memo(function Flow() {
     });
 
     // Sites are outlined only when there is more than one; drawn first, so they sit under the rest.
-    const sites = visualPreferences.showSiteZones ? computeSites(canvasHardware, canvasEdges) : [];
     if (sites.length >= 2) {
       const siteZones = sites.flatMap(site => {
         const members = site.nodeIds
@@ -821,10 +919,10 @@ const Flow = React.memo(function Flow() {
     canvasNodes,
     canvasEdges,
     canvasHardware,
+    sites,
     visualPreferences.showNetworkZones,
     visualPreferences.showLanZones,
     visualPreferences.showNatZones,
-    visualPreferences.showSiteZones,
     visualPreferences.zoneOpacity,
   ]);
 
@@ -840,28 +938,35 @@ const Flow = React.memo(function Flow() {
     return () => window.clearTimeout(timer);
   }, [appliedGlow, glowSeen]);
 
-  const flowNodes = useMemo<ReactFlowNode[]>(
-    () =>
-      canvasNodes.map(node =>
-        drawnNode(
-          node,
-          [
-            node.className,
-            glowing.includes(node.id) && 'applied-glow',
-            assistantFocus.includes(node.id) && 'assistant-focus',
-            pathHops.has(node.id) && 'path-hop',
-            blast?.failedId === node.id && 'blast-failed',
-            blast && blast.failedId !== node.id && blast.down.has(node.id) && 'blast-down',
-            blast?.cutOff.has(node.id) && 'blast-cut',
-            blast?.onBattery.has(node.id) && 'blast-battery',
-            blast?.noInternet.has(node.id) && 'blast-no-internet',
-          ]
-            .filter(Boolean)
-            .join(' '),
-        ),
+  // Marks reach only the cards whose marks changed: every other card keeps
+  // its object, and a list with no change at all is the list drawn before.
+  const flowNodes = useMemo<ReactFlowNode[]>(() => {
+    const drawn = canvasNodes.map(node =>
+      drawnNode(
+        node,
+        [
+          node.className,
+          glowing.includes(node.id) && 'applied-glow',
+          assistantFocus.includes(node.id) && 'assistant-focus',
+          pathHops.has(node.id) && 'path-hop',
+          blast?.failedId === node.id && 'blast-failed',
+          blast && blast.failedId !== node.id && blast.down.has(node.id) && 'blast-down',
+          blast?.cutOff.has(node.id) && 'blast-cut',
+          blast?.onBattery.has(node.id) && 'blast-battery',
+          blast?.noInternet.has(node.id) && 'blast-no-internet',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        {
+          simpleMode,
+          isLine: lineIds.has(node.id),
+          usedU: racks.get(node.id)?.usedU ?? 0,
+          heatBtu: racks.get(node.id)?.heatBtu ?? 0,
+        },
       ),
-    [canvasNodes, glowing, assistantFocus, pathHops, blast],
-  );
+    );
+    return sameListAsBefore(canvasNodes, drawn);
+  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks]);
 
   // Always reload on open: the store may still hold an older revision of this
   // build (renamed or edited elsewhere), and saves from a stale revision are rejected.
@@ -1246,9 +1351,8 @@ const Flow = React.memo(function Flow() {
         const deviceType = data.type as HardwareType;
         const rack =
           rackTarget && deviceType !== 'rack' && !isFloorNode(deviceType) ? rackTarget : undefined;
-        const uSlot = rack
-          ? Math.max(0, Math.round((position.y - rack.position.y - RACK_HEADER_PX) / RACK_U_HEIGHT_PX))
-          : 0;
+        const units = data.details.rack_units || DEFAULT_DEVICE_U[data.type] || 1;
+        const uSlot = rack ? rackSlotAt(rack.id, null, position.y - rack.position.y - RACK_HEADER_PX, units) : 0;
         const result = rack
           ? placeDevice(
               data,
@@ -1257,7 +1361,7 @@ const Flow = React.memo(function Flow() {
                 parent_id: rack.id,
                 details: {
                   ...data.details,
-                  rack_units: data.details.rack_units || DEFAULT_DEVICE_U[data.type] || 1,
+                  rack_units: units,
                   rack_position: uSlot,
                 },
               },
@@ -1270,8 +1374,8 @@ const Flow = React.memo(function Flow() {
       if (rackTarget && data.type !== 'rack' && !isFloorNode(data.type) && !isServiceDrag) {
         // Calculate the U-slot position based on drop position within the rack
         const relY = position.y - rackTarget.position.y - RACK_HEADER_PX;
-        const uSlot = Math.max(0, Math.round(relY / RACK_U_HEIGHT_PX));
         const deviceU = data.details?.rack_units || DEFAULT_DEVICE_U[data.type] || 1;
+        const uSlot = rackSlotAt(rackTarget.id, null, relY, deviceU);
 
         const newNode: HardwareNode = {
           id: randomUUID(),
@@ -1393,7 +1497,7 @@ const Flow = React.memo(function Flow() {
           newRelY = node.position.y - rackTarget.position.y - RACK_HEADER_PX;
         }
 
-        const uSlot = Math.max(0, Math.round(newRelY / RACK_U_HEIGHT_PX));
+        const uSlot = rackSlotAt(rackTarget.id, node.id, newRelY, rackUnitsOf(hardwareNode));
 
         storeState.updateHardware(node.id, {
           parent_id: rackTarget.id,
@@ -1429,6 +1533,35 @@ const Flow = React.memo(function Flow() {
     [getIntersectingNodes],
   );
 
+  // React Flow takes every prop into its own store, and a new handler there runs
+  // the selectors of every card and cable: the handlers keep their identity
+  // across renders of this component (a poll of the server renders it).
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      const own = changes.filter(
+        change => !('id' in change) || !String(change.id).startsWith('network-zone-'),
+      );
+      // During a review only the sizes React Flow measures are kept.
+      if (reviewingProposal) applyPreviewNodeChanges(own);
+      else onNodesChange(own);
+    },
+    [reviewingProposal, applyPreviewNodeChanges, onNodesChange],
+  );
+  const handleEdgesChange = useCallback(
+    (changes: Parameters<typeof onEdgesChange>[0]) => {
+      if (!reviewingProposal) onEdgesChange(changes);
+    },
+    [reviewingProposal, onEdgesChange],
+  );
+  const handleNodeClick = useCallback(
+    (_: React.MouseEvent, node: ReactFlowNode) => {
+      if (reviewingProposal) return;
+      if (node.type === 'hardware' || node.type === 'rack') selectNode(node.id);
+    },
+    [reviewingProposal, selectNode],
+  );
+  const handlePaneClick = useCallback(() => selectNode(null), [selectNode]);
+
   const isValidConnection = useCallback(
     (connection: LinkEnd) => {
       // Always read live state so this never operates on stale closures.
@@ -1463,68 +1596,65 @@ const Flow = React.memo(function Flow() {
 
   return (
     <div className="builder-workbench flex h-full overflow-hidden relative">
-      {virtualHostId && <VirtualNetworkEditor hostId={virtualHostId} />}
+      {virtualHostId && (
+        <Suspense fallback={null}>
+          <VirtualNetworkEditor hostId={virtualHostId} />
+        </Suspense>
+      )}
       <div
         className="flex h-full w-full"
         inert={!!virtualHostId}
         style={{ visibility: virtualHostId ? 'hidden' : undefined }}
       >
         {runTour && (
-          <Joyride
-            steps={TOUR_STEPS}
-            run
-            onEvent={handleJoyrideCallback}
-            locale={{ last: 'Close' }}
-            continuous
-            options={{
-              primaryColor: 'var(--primary)',
-              zIndex: 10000,
-              showProgress: true,
-              buttons: ['back', 'close', 'primary', 'skip'],
-            }}
-          />
+          <Suspense fallback={null}>
+            <Joyride
+              steps={TOUR_STEPS}
+              run
+              onEvent={handleJoyrideCallback}
+              locale={{ last: 'Close' }}
+              continuous
+              options={{
+                primaryColor: 'var(--primary)',
+                zIndex: 10000,
+                showProgress: true,
+                buttons: ['back', 'close', 'primary', 'skip'],
+              }}
+            />
+          </Suspense>
         )}
 
         {/* The library adds to the build; a review only looks at it. */}
         <div className={reviewingProposal ? 'hidden' : 'contents'}>
           <HardwareToolbox buildId={id} onProposal={reviewImported} />
         </div>
-        <ReadinessReportDialog
-          open={readinessOpen}
-          onOpenChange={setReadinessOpen}
-          hardwareNodes={hardwareNodes}
-          edges={edges}
-          validationIssues={validationIssues}
-          onGenerateConfig={openConfigGenerator}
-          hints={upgradeHintTexts}
-        />
-        <GamingPlanDialog
-          open={gamePlanOpen}
-          onOpenChange={setGamePlanOpen}
-          onSelectNode={selectNode}
-        />
-        <AddressPlanPanel />
-        <HistoryDialog />
-        <TrafficPanel />
-        <TableViewPanel />
-        <BackupsPanel />
-        <PasteImportDialog onProposal={reviewImported} />
+        <Suspense fallback={null}>
+          {readinessOpen && (
+            <ReadinessReportDialog
+              open
+              onOpenChange={setReadinessOpen}
+              hardwareNodes={hardwareNodes}
+              edges={edges}
+              validationIssues={validationIssues}
+              onGenerateConfig={openConfigGenerator}
+              hints={upgradeHintTexts}
+            />
+          )}
+          {gamePlanOpen && <GamingPlanDialog open onOpenChange={setGamePlanOpen} onSelectNode={selectNode} />}
+          {addressPlanOpen && <AddressPlanPanel />}
+          {historyOpen && <HistoryDialog />}
+          {trafficOpen && <TrafficPanel />}
+          {tableViewOpen && <TableViewPanel />}
+          {backupsOpen && <BackupsPanel />}
+          {pasteImportOpen && <PasteImportDialog onProposal={reviewImported} />}
+        </Suspense>
 
         <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           <ReactFlow
             nodes={flowNodes}
             edges={drawnEdges}
-            onNodesChange={changes => {
-              const own = changes.filter(
-                change => !('id' in change) || !String(change.id).startsWith('network-zone-'),
-              );
-              // During a review only the sizes React Flow measures are kept.
-              if (reviewingProposal) applyPreviewNodeChanges(own);
-              else onNodesChange(own);
-            }}
-            onEdgesChange={changes => {
-              if (!reviewingProposal) onEdgesChange(changes);
-            }}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
             isValidConnection={isValidConnection}
             nodeTypes={nodeTypes}
@@ -1532,11 +1662,8 @@ const Flow = React.memo(function Flow() {
             onDragOver={onDragOver}
             onDrop={onDrop}
             onNodeDragStop={onNodeDragStop}
-            onNodeClick={(_, node) => {
-              if (reviewingProposal) return;
-              if (node.type === 'hardware' || node.type === 'rack') selectNode(node.id);
-            }}
-            onPaneClick={() => selectNode(null)}
+            onNodeClick={handleNodeClick}
+            onPaneClick={handlePaneClick}
             onMoveStart={canvasMoving.onMoveStart}
             onMoveEnd={canvasMoving.onMoveEnd}
             // A proposal is looked at, not edited: the canvas pans and zooms only.
@@ -1557,11 +1684,11 @@ const Flow = React.memo(function Flow() {
               .join(' ')}
             defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             snapToGrid={true}
-            snapGrid={[20, 20]}
+            snapGrid={SNAP_GRID}
           >
             <CanvasGrid gap={20} />
             <ViewportPortal>
-              <div className="network-zone-viewport-layer">
+              <div className="network-zone-viewport-layer" ref={zoneLayerRef}>
                 {networkZones.map(zone => (
                   <div
                     key={zone.id}
@@ -1602,152 +1729,19 @@ const Flow = React.memo(function Flow() {
 
               <PolishMenu />
 
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    title="How the canvas is drawn"
-                    className="builder-control-button h-10 px-3"
-                  >
-                    <Eye className="size-4 shrink-0" />
-                    <span className="builder-action-label ml-2">View</span>
-                    <ChevronDown className="ml-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuItem
-                    onClick={e => {
-                      e.preventDefault();
-                      void setInterfaceMode(simpleMode ? 'full' : 'simple');
-                    }}
-                    className="flex items-center justify-between cursor-pointer"
-                  >
-                    <span>Full interface</span>
-                    <input
-                      type="checkbox"
-                      checked={!simpleMode}
-                      readOnly
-                      className="pointer-events-none"
-                    />
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-xs text-muted-foreground uppercase">
-                    Network Zones
-                  </DropdownMenuLabel>
-                  {ZONE_TOGGLES.map(([key, label]) => (
-                    <DropdownMenuItem
-                      key={key}
-                      onClick={e => {
-                        e.preventDefault();
-                        handlePrefChange(key, !visualPreferences[key]);
-                      }}
-                      className="flex items-center justify-between cursor-pointer"
-                    >
-                      <span>{label}</span>
-                      <input
-                        type="checkbox"
-                        checked={visualPreferences[key]}
-                        readOnly
-                        className="pointer-events-none"
-                      />
-                    </DropdownMenuItem>
-                  ))}
-                  <div className="px-2 py-2 space-y-1">
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span>Zone opacity</span>
-                      <span>{Math.round(visualPreferences.zoneOpacity * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.2"
-                      max="1"
-                      step="0.05"
-                      value={visualPreferences.zoneOpacity}
-                      onChange={e => handlePrefChange('zoneOpacity', Number(e.target.value))}
-                      className="w-full accent-primary"
-                    />
-                  </div>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuLabel className="text-xs text-muted-foreground uppercase">
-                    Pathing AI
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={edgePreferences.routingEngine}
-                    onValueChange={v =>
-                      handlePrefChange('routingEngine', v as EdgePreferences['routingEngine'])
-                    }
-                  >
-                    <DropdownMenuRadioItem value="smart">
-                      Smart (Avoids Nodes)
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="direct">Direct (Flyover)</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuLabel className="text-xs text-muted-foreground uppercase">
-                    Connection Pins
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={edgePreferences.connectionStyle}
-                    onValueChange={v =>
-                      handlePrefChange('connectionStyle', v as EdgePreferences['connectionStyle'])
-                    }
-                  >
-                    <DropdownMenuRadioItem value="floating">
-                      Floating (Chassis)
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="strict">Strict (RJ45 Port)</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuLabel className="text-xs text-muted-foreground uppercase">
-                    Line Style
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={edgePreferences.lineStyle}
-                    onValueChange={v => handlePrefChange('lineStyle', v as EdgePreferences['lineStyle'])}
-                  >
-                    <DropdownMenuRadioItem value="bezier">Bezier (Curve)</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="step">Step (Orthogonal)</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="straight">
-                      Straight (Linear)
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuItem
-                    onClick={e => {
-                      e.preventDefault();
-                      handlePrefChange('ignoreNetworkLoops', !edgePreferences.ignoreNetworkLoops);
-                    }}
-                    className="flex items-center justify-between cursor-pointer"
-                  >
-                    <span>Ignore Network Loops</span>
-                    <input
-                      type="checkbox"
-                      checked={edgePreferences.ignoreNetworkLoops}
-                      readOnly
-                      className="pointer-events-none"
-                    />
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <ViewMenu
+                preferences={{ ...edgePreferences, ...visualPreferences }}
+                onChange={handlePrefChange}
+                fullInterface={!simpleMode}
+                onFullInterfaceChange={full => void setInterfaceMode(full ? 'full' : 'simple')}
+              />
 
               <HiddenSettingsNotice onShowAll={() => void setInterfaceMode('full')} />
             </Panel>
 
-            <Panel position="top-right" className="tour-properties">
-              {selectedNodeId && !reviewingProposal && <NodePropertiesPanel />}
-            </Panel>
+            {!reviewingProposal && <CanvasSideColumn />}
 
             {!reviewingProposal && <ShortcutHints />}
-            {!reviewingProposal && <LiveResourceDashboard />}
           </ReactFlow>
           {id && assistantEnabled && <AssistantActivityPill buildId={id} />}
           {id && assistantEnabled && !assistantOpen && !reviewingProposal && <AssistantLauncher />}

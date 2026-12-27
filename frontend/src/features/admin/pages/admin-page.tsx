@@ -16,6 +16,7 @@ import { useAuth } from "../../auth/hooks/use-auth"
 import { Navigate } from "react-router-dom"
 import { apiUrl } from "../../../lib/api-base"
 import { authHeaders } from "../../../lib/api"
+import { hardwareTypeName } from "../../../lib/hardware-taxonomy"
 
 function AnimatedCounter({ value, decimals = 0 }: { value: number; decimals?: number }) {
   const [displayed, setDisplayed] = useState(0)
@@ -81,13 +82,13 @@ const ADMIN_TABS = ["insights", "users", "services", "hardware", "blueprints", "
 type AdminTab = (typeof ADMIN_TABS)[number]
 
 const TAB_LABELS: Record<AdminTab, string> = {
-  insights: "Topology Insights",
-  users: "Active Homelabers",
-  services: "Service Catalog",
-  hardware: "Community Hardware",
-  blueprints: "Blueprint Review",
-  gallery: "Gallery Review",
-  "mass-planner": "Component Planner",
+  insights: "Topology insights",
+  users: "Active homelabers",
+  services: "Service catalog",
+  hardware: "Community hardware",
+  blueprints: "Blueprint review",
+  gallery: "Gallery review",
+  "mass-planner": "Component planner",
 }
 
 function TabSwitcher({ tab, onTabChange }: { tab: AdminTab; onTabChange: (t: AdminTab) => void }) {
@@ -98,7 +99,7 @@ function TabSwitcher({ tab, onTabChange }: { tab: AdminTab; onTabChange: (t: Adm
           key={t}
           type="button"
           onClick={() => onTabChange(t)}
-          className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors hover:cursor-pointer capitalize ${
+          className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors hover:cursor-pointer ${
             tab === t ? "bg-background shadow-sm" : "hover:bg-muted text-muted-foreground hover:text-foreground"
           }`}
         >
@@ -110,10 +111,9 @@ function TabSwitcher({ tab, onTabChange }: { tab: AdminTab; onTabChange: (t: Adm
 }
 
 /** Counts drawn as bars against the largest one. */
-function CountBars({ items, unit, labelClassName, emptyText }: {
+function CountBars({ items, unit, emptyText }: {
   items: Array<{ label: string; count: number }>;
   unit: string;
-  labelClassName?: string;
   emptyText: string;
 }) {
   if (items.length === 0) {
@@ -127,7 +127,7 @@ function CountBars({ items, unit, labelClassName, emptyText }: {
         return (
           <div key={item.label} className="space-y-1">
             <div className="flex items-center justify-between text-xs font-medium">
-              <span className={labelClassName}>{item.label}</span>
+              <span>{item.label}</span>
               <span className="text-muted-foreground">{item.count} {unit}</span>
             </div>
             <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
@@ -146,7 +146,7 @@ function InsightsTab({ stats }: { stats: AdminDashboardStats | undefined }) {
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Visual Designs</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Total visual designs</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold flex items-baseline gap-2">
@@ -158,7 +158,7 @@ function InsightsTab({ stats }: { stats: AdminDashboardStats | undefined }) {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Avg Nodes per Design</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Average devices per design</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold flex items-baseline gap-2">
@@ -170,7 +170,7 @@ function InsightsTab({ stats }: { stats: AdminDashboardStats | undefined }) {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Avg Virtualization Density</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Average virtualisation density</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold flex items-baseline gap-2">
@@ -184,21 +184,20 @@ function InsightsTab({ stats }: { stats: AdminDashboardStats | undefined }) {
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Hardware Brands Market Share</CardTitle>
+            <CardTitle>Hardware brands by share</CardTitle>
             <CardDescription>Most preferred manufacturers inside user network topologies</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <CountBars
               items={(stats?.brand_market_share ?? []).map(item => ({ label: item.brand, count: item.count }))}
               unit="nodes"
-              labelClassName="capitalize"
               emptyText="No brand metrics available yet."
             />
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Top Deployed Apps & Services</CardTitle>
+            <CardTitle>Top deployed apps and services</CardTitle>
             <CardDescription>Most frequently active services mapped inside user server/NAS nodes</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -211,18 +210,15 @@ function InsightsTab({ stats }: { stats: AdminDashboardStats | undefined }) {
         </Card>
         <Card className="md:col-span-2">
           <CardHeader>
-            <CardTitle>Topology Node Types Distribution</CardTitle>
+            <CardTitle>Device types placed</CardTitle>
             <CardDescription>Breakdown of standalone physical devices added to builds</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {stats?.node_distribution && stats.node_distribution.length > 0 ? (
               stats.node_distribution.map(item => (
                 <div key={`node-${item.type}`} className="flex items-center gap-3 p-3 border rounded-lg bg-card">
-                  <div className="size-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xs capitalize">
-                    {item.type.slice(0, 2)}
-                  </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium capitalize leading-none text-muted-foreground">{String(item.type).replace(/_/g, ' ')}</p>
+                    <p className="text-xs font-medium leading-none text-muted-foreground">{hardwareTypeName(item.type)}</p>
                     <p className="text-lg font-bold leading-tight mt-1">{item.count} <span className="text-xs font-normal text-muted-foreground">placed</span></p>
                   </div>
                 </div>
@@ -279,20 +275,20 @@ function UsersTab({ userSearch, onUserSearchChange, userMinBuilds, onUserMinBuil
           <div className="space-y-1">
             <CardTitle className="flex items-center gap-2">
               <Shield className="size-5 text-primary" />
-              Privacy-Safe Topology Export
+              Privacy-safe topology export
             </CardTitle>
             <CardDescription>
               Export anonymized visual builder diagrams to compile a local custom layout model or dashboard templates.
             </CardDescription>
           </div>
           <Button onClick={downloadAnonymousTopologies} size="sm" className="hover:cursor-pointer">
-            <Download className="mr-2 size-4" /> Download Topology JSON
+            <Download className="mr-2 size-4" /> Download topology JSON
           </Button>
         </CardHeader>
         <CardContent>
           <p className="text-xs text-muted-foreground leading-relaxed flex items-center gap-2">
             <Shield className="size-4 shrink-0 text-status-ok" />
-            <span><strong>Absolute Privacy Ensured:</strong> Absolutely no emails, names, user IDs, or specific passwords/IP/MAC addresses are included in this download. It only contains anonymous device groupings and topological connection graphs.</span>
+            <span><strong>Private by design:</strong> Absolutely no emails, names, user IDs, or specific passwords/IP/MAC addresses are included in this download. It only contains anonymous device groupings and topological connection graphs.</span>
           </p>
         </CardContent>
       </Card>
@@ -300,7 +296,7 @@ function UsersTab({ userSearch, onUserSearchChange, userMinBuilds, onUserMinBuil
         <CardHeader className="pb-3 border-b">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
-              <CardTitle>Active Homelabers</CardTitle>
+              <CardTitle>Active homelabers</CardTitle>
               <CardDescription>A list of anonymized active users designing homelab topologies</CardDescription>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 shrink-0">
@@ -319,10 +315,10 @@ function UsersTab({ userSearch, onUserSearchChange, userMinBuilds, onUserMinBuil
                 onChange={e => onUserMinBuildsChange(Number(e.target.value))}
                 className="h-9 px-3 py-1.5 rounded-md border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary hover:cursor-pointer"
               >
-                <option value={0}>All Builds Count</option>
-                <option value={1}>1+ Builds</option>
-                <option value={3}>3+ Builds</option>
-                <option value={5}>5+ Builds</option>
+                <option value={0}>Any number of builds</option>
+                <option value={1}>1 or more builds</option>
+                <option value={3}>3 or more builds</option>
+                <option value={5}>5 or more builds</option>
               </select>
             </div>
           </div>
@@ -342,11 +338,11 @@ function UsersTab({ userSearch, onUserSearchChange, userMinBuilds, onUserMinBuil
                 <thead className="select-none border-b text-xs text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3">Homelaber</th>
-                    <th className="px-4 py-3">Email Address</th>
-                    <th className="px-4 py-3 text-center">Visual Builds</th>
-                    <th className="px-4 py-3 text-center">Hardware Nodes</th>
+                    <th className="px-4 py-3">Email address</th>
+                    <th className="px-4 py-3 text-center">Builds</th>
+                    <th className="px-4 py-3 text-center">Hardware nodes</th>
                     <th className="px-4 py-3 text-center">Containers/VMs</th>
-                    <th className="px-4 py-3">Joined Date</th>
+                    <th className="px-4 py-3">Joined</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -408,10 +404,10 @@ function AdminPage() {
       {/* Tab switcher */}
       <TabSwitcher tab={tab} onTabChange={setTab} />
 
-      {/* Homelaber Insights Tab */}
+      {/* Topology insights tab */}
       {tab === "insights" && <InsightsTab stats={stats} />}
 
-      {/* Active Homelabers Tab */}
+      {/* Active homelabers tab */}
       {tab === "users" && (
         <UsersTab
           userSearch={userSearch}

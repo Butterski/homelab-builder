@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { HardwareNode, HardwareSpec, PoEClass, PortRole, PortSettings, VlanDef } from '../../../types';
 import { Button } from '../../../components/ui/button';
@@ -7,6 +7,7 @@ import { TickBox } from '../../../components/ui/tick-box';
 import { useBuilderStore } from '../store/builder-store';
 import { getNodePortCount } from '../lib/port-count';
 import { isPowerHandle } from '../lib/power-ports';
+import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 import {
   defaultRole,
   isIpv4Cidr,
@@ -18,17 +19,24 @@ import {
 
 const ROLES: PortRole[] = ['wan', 'lan', 'dmz', 'vpn', 'unused'];
 const MAX_VLANS = 64;
-const POE_OPTIONS: { value: PoEClass; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'af', label: '802.3af (15 W)' },
-  { value: 'at', label: '802.3at (30 W)' },
-  { value: 'bt', label: '802.3bt (90 W)' },
+const ROLE_LABELS: Record<PortRole, string> = {
+  wan: 'WAN',
+  lan: 'LAN',
+  dmz: 'DMZ',
+  vpn: 'VPN',
+  unused: 'Unused',
+};
+const POE_OPTIONS: { value: PoEClass; label: string; short: string }[] = [
+  { value: 'off', label: 'Off', short: 'no PoE' },
+  { value: 'af', label: '802.3af (15 W)', short: 'PoE 15 W' },
+  { value: 'at', label: '802.3at (30 W)', short: 'PoE 30 W' },
+  { value: 'bt', label: '802.3bt (90 W)', short: 'PoE 90 W' },
 ];
 const DEFAULT_VLAN_COLOR = '#3b82f6';
 
 const selectClass =
   'h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-const labelClass = 'text-[11px] text-muted-foreground';
+const labelClass = FIELD_LABEL;
 const hintClass = 'text-[10px] text-destructive';
 
 type PortConfig = Record<string, PortSettings>;
@@ -229,25 +237,51 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
       if (!vlan.subnet) delete vlan.subnet;
     });
 
+  // One row per port: its name, then what it does in words; only an address is set in mono.
   const summary = (handle: string) => {
     const settings = config[handle] ?? {};
     const label = handle === 'target-0' ? 'Uplink (top)' : handle;
+    const parts: ReactNode[] = [];
     if (isGateway) {
-      const role = (settings.role ?? defaultRole(handle)).toUpperCase();
-      return `${label} · ${role} · ${settings.address || 'no address'}`;
+      parts.push(ROLE_LABELS[settings.role ?? defaultRole(handle)] ?? settings.role);
+      parts.push(
+        settings.address ? (
+          <span key="address" className="font-mono text-foreground">
+            {settings.address}
+          </span>
+        ) : (
+          'no address'
+        ),
+      );
+    } else {
+      if (settings.untagged_vlan !== undefined) parts.push(`VLAN ${settings.untagged_vlan}`);
+      if (settings.tagged_vlans?.length) parts.push(`tagged ${settings.tagged_vlans.join(', ')}`);
+      if (parts.length === 0) parts.push('no VLAN');
     }
-    const parts = [label];
-    if (settings.untagged_vlan !== undefined) parts.push(`VLAN ${settings.untagged_vlan}`);
-    if (settings.tagged_vlans?.length) parts.push(`tagged ${settings.tagged_vlans.join(', ')}`);
-    if (parts.length === 1) parts.push('no VLAN');
-    return parts.join(' · ');
+    // A PSE powers its downlinks at 802.3at unless a port says otherwise.
+    if (pse && handle !== 'target-0') {
+      parts.push(POE_OPTIONS.find(option => option.value === (settings.poe ?? 'at'))?.short);
+    }
+    return (
+      <span className="truncate">
+        <span className="font-medium">{label}</span>{' '}
+        <span className="text-muted-foreground">
+          {parts.map((part, index) => (
+            <Fragment key={index}>
+              {index > 0 && ', '}
+              {part}
+            </Fragment>
+          ))}
+        </span>
+      </span>
+    );
   };
 
   return (
     <div className="space-y-3 border-t pt-3">
       {isSwitch && (
         <div className="space-y-2">
-          <div className="text-xs font-medium">VLANs</div>
+          <h4 className={SECTION_HEADING}>VLANs</h4>
           {vlans.length === 0 && (
             <p className="text-[11px] text-muted-foreground">No VLANs defined.</p>
           )}
@@ -323,7 +357,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
       )}
 
       <div className="space-y-1">
-        <div className="text-xs font-medium">Ports</div>
+        <h4 className={SECTION_HEADING}>Ports</h4>
         {handles.map(handle => {
           const settings = config[handle] ?? {};
           const role = settings.role ?? defaultRole(handle);
@@ -331,7 +365,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
           return (
             <details key={handle} className="rounded-md border px-2 py-1">
               <summary className="flex cursor-pointer items-center gap-1.5 text-xs">
-                <span className="truncate font-mono">{summary(handle)}</span>
+                {summary(handle)}
                 {cabled.has(handle) && (
                   <span
                     className="ml-auto size-1.5 shrink-0 rounded-full bg-foreground"
@@ -339,7 +373,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
                   />
                 )}
               </summary>
-              <div className="space-y-2 py-2">
+              <div className="ml-1 space-y-2 border-l py-2 pl-3">
                 {isGateway && (
                   <>
                     <div className="grid grid-cols-2 gap-2">
@@ -358,7 +392,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
                         >
                           {ROLES.map(item => (
                             <option key={item} value={item}>
-                              {item.toUpperCase()}
+                              {ROLE_LABELS[item]}
                             </option>
                           ))}
                         </select>
@@ -439,7 +473,7 @@ export function PortSettingsEditor({ node }: { node: HardwareNode }) {
                         <option value="">None</option>
                         {vlans.map(vlan => (
                           <option key={vlan.id} value={vlan.id}>
-                            {vlan.id} · {vlan.name}
+                            {vlan.id}, {vlan.name}
                           </option>
                         ))}
                       </select>

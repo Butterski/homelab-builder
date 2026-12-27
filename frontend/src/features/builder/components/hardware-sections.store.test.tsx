@@ -34,7 +34,7 @@ describe('host interfaces on the builder store', () => {
       [{ id: 'e', source: 'sw', target: 'srv', sourceHandle: 'eth1', targetHandle: 'bmc' }],
     );
     render(<Live id="srv" as={HostInterfacesSection} />);
-    fireEvent.click(screen.getByLabelText('Management port (BMC: IPMI, iDRAC, iLO)'));
+    fireEvent.click(screen.getByLabelText('Management port (BMC)'));
     expect(stored('srv').details?.bmc).toBe(true);
     expect(screen.getByText('The BMC has a cable')).toBeInTheDocument();
   });

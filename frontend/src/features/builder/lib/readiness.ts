@@ -19,7 +19,13 @@ export type ReportSection = {
   message: string;
 };
 
-export type ActionItem = { label: string; tone: 'critical' | 'warning' | 'info' | 'success'; nodeId?: string };
+export type ActionItem = {
+  label: string;
+  tone: 'critical' | 'warning' | 'info' | 'success';
+  nodeId?: string;
+  /** The action is about a single point of failure: "What if it fails?" shows it on the canvas. */
+  failure?: true;
+};
 
 export type ReportStats = {
   totalNodes: number;
@@ -395,13 +401,17 @@ export function computeReadinessReport({
   const actions: ActionItem[] = [];
   errors.slice(0, 3).forEach(issue => actions.push(withNode(issue, 'critical')));
   if (orphanNodes.length > 0) {
-    actions.push({ label: `Connect ${orphanNodes.length} orphaned devices to the network.`, tone: 'critical' });
+    actions.push({
+      label: `Connect ${orphanNodes.length} ${plural(orphanNodes.length, 'network device that reaches', 'network devices that reach')} no gateway.`,
+      tone: 'critical',
+    });
   }
   spofs.slice(0, 3).forEach(spof =>
     actions.push({
       label: `${spof.name} is a single point of failure: ${spof.impact} devices or guests depend on it.`,
       tone: 'warning',
       nodeId: spof.nodeId,
+      failure: true,
     }),
   );
   const warnings = validationIssues.filter(issue => issue.type !== 'error');
@@ -410,7 +420,10 @@ export function computeReadinessReport({
     warnings.filter(isPowerIssue).slice(0, 2).forEach(issue => actions.push(withNode(issue, 'warning')));
   }
   if (maxResourceUsage > 90) {
-    actions.push({ label: 'Reduce workload load or increase host resources.', tone: 'critical' });
+    actions.push({
+      label: 'The guests need more than 90% of the planned CPU, memory or storage: add resources or move guests.',
+      tone: 'critical',
+    });
   }
   if (!simple && power.protected === 0 && power.needs > 0) {
     actions.push({ label: 'Plug the core devices into a UPS.', tone: 'info' });

@@ -266,7 +266,7 @@ export const Sidebar = React.memo(function Sidebar({
         </div>
 
         {/* The work, then what is looked up while doing it */}
-        <div className="flex-1 overflow-y-auto py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto py-3">
           <nav className="grid gap-0.5 px-2" aria-label="Main navigation">
             {collapsed && (
               <button

@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import type { IPv6Settings } from '@/features/builder/api/builds';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { generatePrivatePrefix, ipv6PrefixError } from '@/lib/ipv6';
+import { CellInput } from '@/features/table-view/components/cell-input';
 import { withLiveSubnets } from '../lib/plan-writes';
 
 /** The IPv6 settings of the build: whether it is planned, and the prefix every network's /64 comes from. */
@@ -166,13 +167,13 @@ export function SubnetInput({
   };
 
   return (
-    <div className="space-y-1">
-      <Input
+    <>
+      <CellInput
         aria-label={`Subnet of ${name}`}
         aria-invalid={error !== null}
-        className="h-8 w-20 font-mono text-xs"
+        mono
         inputMode="numeric"
-        placeholder="auto"
+        placeholder="Auto"
         value={draft}
         disabled={locked}
         onChange={event => setDraft(event.target.value)}
@@ -186,6 +187,6 @@ export function SubnetInput({
         }}
       />
       {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
+    </>
   );
 }

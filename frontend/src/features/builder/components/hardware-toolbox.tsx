@@ -52,6 +52,7 @@ import { newTableDetails } from '../../gaming/lib/table';
 import { InventoryPanel } from '../../inventory/components/inventory-panel';
 import { IntegrationsPanel } from '../../integrations/components/integrations-panel';
 import { randomUUID } from '../../../lib/uuid';
+import { HEADER_BOTTOM_VAR, useHeaderBottomPx } from '../hooks/use-header-bottom';
 
 // ─── Basic component types ─────────────────────────────────────────────────────
 const HARDWARE_TOOLS: {
@@ -709,6 +710,10 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     })),
   );
   const simpleMode = useBuilderStore(state => state.simpleMode);
+  // A phone shows one panel at a time: the properties of the selected device win.
+  const propertiesOpen = useBuilderStore(state => state.selectedNodeId !== null);
+  // On a phone the library starts below the header; the variable is set on the library alone.
+  const headerBottom = useHeaderBottomPx();
   const hasInternet = hardwareNodes.some(node => node.type === 'internet');
   const { data: selectionsData } = useUserSelections();
   const { data: favoritesData } = useHardwareFavorites();
@@ -929,7 +934,9 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     <>
       <HardwareBlueprintCreator open={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <Card
-        className="builder-floating-panel absolute z-50 flex flex-col overflow-hidden max-md:!left-4 max-md:!top-4"
+        // On a phone the library starts below the canvas header, whose buttons wrap onto
+        // more rows there, and ends above the zoom buttons.
+        className={`builder-floating-panel absolute z-50 flex flex-col overflow-hidden max-md:!left-4 max-md:!top-[calc(var(--builder-header-bottom,4rem)+0.5rem)] max-md:!max-h-[calc(100%-var(--builder-header-bottom,4rem)-9rem)] ${propertiesOpen ? 'max-md:hidden' : ''}`}
         style={{
           left: position.x,
           top: position.y,
@@ -938,7 +945,8 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
           // on most screens: it ends above the zoom buttons of the canvas.
           maxHeight: isMinimized ? 'auto' : 'calc(100vh - 13.5rem)',
           cursor: isDragging ? 'grabbing' : 'auto',
-        }}
+          [HEADER_BOTTOM_VAR]: `${headerBottom}px`,
+        } as React.CSSProperties}
       >
         {/* Header / Drag Handle */}
         <div
@@ -947,9 +955,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
           role="presentation"
         >
           <div className="flex items-center gap-2">
-            <span className="font-bold text-xs uppercase tracking-wider text-foreground">
-              Library
-            </span>
+            <h2 className="text-xs font-semibold text-foreground">Library</h2>
           </div>
           <button
             type="button"
@@ -985,7 +991,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex flex-col items-center gap-1 rounded-t-md px-2 py-2 text-[10px] font-semibold uppercase tracking-wide transition-colors ${tab.id === 'services' ? 'tour-toolbox-services' : ''} ${
+                    className={`flex flex-col items-center gap-1 rounded-t-md px-1 py-2 text-[11px] font-medium transition-colors ${tab.id === 'services' ? 'tour-toolbox-services' : ''} ${
                       activeTab === tab.id
                         ? 'bg-primary/10 text-primary shadow-[inset_0_-2px_0_var(--primary)]'
                         : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -1047,11 +1053,11 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                 <div className="space-y-1">
                   <button
                     type="button"
-                    className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2.5 py-2 text-[10px] font-bold uppercase tracking-wide text-primary hover:bg-primary/15"
+                    className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-medium hover:bg-muted/60"
                     onClick={() => setCreatorOpen(true)}
                   >
                     <Plus className="size-3.5" />
-                    New Blueprint
+                    New blueprint
                   </button>
                   {dynamicPresets.map(cat => {
                     const isOpen = expandedCategories.has(cat.category);
@@ -1059,7 +1065,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                       <div key={cat.category} className="builder-surface overflow-hidden rounded-lg">
                         <button
                           type="button"
-                          className="flex w-full items-center justify-between bg-muted/35 px-2.5 py-2 text-[10px] font-bold uppercase tracking-wide transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          className="flex w-full items-center justify-between bg-muted/35 px-2.5 py-2 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                           onClick={() => toggleCategory(cat.category)}
                         >
                           {cat.category}
@@ -1145,7 +1151,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                         <div key={catName} className="builder-surface overflow-hidden rounded-lg">
                           <button
                             type="button"
-                            className="flex w-full items-center justify-between bg-muted/35 px-2.5 py-2 text-[10px] font-bold uppercase tracking-wide transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            className="flex w-full items-center justify-between bg-muted/35 px-2.5 py-2 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                             onClick={() => toggleServiceCat(catName)}
                           >
                             <span className="flex items-center gap-1.5 focus:outline-none">
@@ -1292,7 +1298,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
               {activeTab === 'tags' && (
                 <div className="space-y-3">
                   <p className="text-[11px] text-muted-foreground">
-                    Create reusable tags, then assign them to devices in Node Properties.
+                    Create reusable tags, then assign them to a device in its properties.
                   </p>
                   <form
                     className="space-y-2 rounded-md border p-3"
@@ -1343,9 +1349,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                     </button>
                   </form>
                   <div className="space-y-1">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Tag library
-                    </p>
+                    <p className="text-xs font-medium text-muted-foreground">Tag library</p>
                     {tags.length === 0 ? (
                       <p className="rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">
                         No tags yet.
@@ -1378,8 +1382,8 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
             <IntegrationsPanel buildId={buildId} onProposal={onProposal} />
 
             <div className="shrink-0 border-t bg-muted/20 px-4 py-2.5">
-              <p className="text-[10px] text-muted-foreground text-center">
-                Drag to canvas · Connect to router for auto-IP
+              <p className="text-[11px] text-muted-foreground">
+                Drag a device onto the canvas; cabled to a router, it gets an address.
               </p>
             </div>
           </>

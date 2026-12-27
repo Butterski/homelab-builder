@@ -12,14 +12,8 @@ import type {
 } from '../../../types';
 import { DEFAULT_DEVICE_U } from '../../builder/components/rack-node-constants';
 import { gamingSetupSteps } from '../../gaming/lib/setup-steps';
-import {
-  diskSizes,
-  formatCapacity,
-  poolLayoutLabel,
-  poolTolerance,
-  poolUsableGb,
-  storagePoolsOf,
-} from '../../builder/lib/storage';
+import { diskSizes, storagePoolsOf } from '../../builder/lib/storage';
+import { formatCapacity, poolLayoutLabel, poolTolerance, poolUsableGb } from '../../builder/lib/pool-layouts';
 import { BOND_MODES, interfaceName, nicNumber, secondaryHandles } from '../../builder/lib/host-interfaces';
 
 /**

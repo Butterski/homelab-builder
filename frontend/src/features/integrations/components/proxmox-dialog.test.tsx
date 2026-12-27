@@ -389,6 +389,9 @@ describe('an integration that was read', () => {
       'Memory16 GB31.2 GBDiffers',
     );
     expect(within(pve01).getByRole('row', { name: /Storage/ })).toHaveTextContent('Same');
+    // What differs is what needs a look; what is the same stays quiet.
+    expect(within(pve01).getByText('Differs')).toHaveClass('text-status-warn');
+    for (const same of within(pve01).getAllByText('Same')) expect(same).not.toHaveClass('text-status-warn');
     expect(within(pve01).getByLabelText('Write the real figures into the plan')).toBeChecked();
 
     const row = (name: RegExp) => within(pve01).getByRole('rowheader', { name }).closest('tr')!;

@@ -103,7 +103,7 @@ describe('NodePropertiesPanel on the builder store', () => {
 
   it('lets the address be typed in static mode only', () => {
     act(() => useBuilderStore.getState().selectNode('nas'));
-    const ip = screen.getByLabelText('IP Address');
+    const ip = screen.getByLabelText('IP address');
     expect(ip).toHaveAttribute('readonly');
 
     fireEvent.change(screen.getByLabelText('Address mode'), { target: { value: 'static' } });
@@ -143,7 +143,7 @@ describe('NodePropertiesPanel on the builder store', () => {
     act(() => useBuilderStore.getState().selectNode('router'));
 
     expect(screen.queryByLabelText('Address mode')).toBeNull();
-    expect(screen.getByLabelText('IP Address')).not.toHaveAttribute('readonly');
+    expect(screen.getByLabelText('IP address')).not.toHaveAttribute('readonly');
   });
 
   it('gives the Internet node no address and at most 16 ports', () => {
@@ -152,9 +152,9 @@ describe('NodePropertiesPanel on the builder store', () => {
       useBuilderStore.getState().selectNode('net');
     });
 
-    expect(screen.queryByLabelText('IP Address')).toBeNull();
-    expect(screen.queryByText('Advanced Network Settings')).toBeNull();
-    expect(screen.getByLabelText('Number of Ports')).toHaveAttribute('max', '16');
+    expect(screen.queryByLabelText('IP address')).toBeNull();
+    expect(screen.queryByText('Advanced network settings')).toBeNull();
+    expect(screen.getByLabelText('Number of ports')).toHaveAttribute('max', '16');
   });
 
   it('offers one failure view, which starts the blast radius of the device', () => {

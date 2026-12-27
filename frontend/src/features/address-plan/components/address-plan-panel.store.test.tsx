@@ -79,7 +79,7 @@ const plan: AddressPlan = {
   ],
   entries: [
     nodeEntry('router', 'Router', 'router', '192.168.1.1'),
-    nodeEntry('nas', 'Storage NAS', 'nas', '192.168.1.100'),
+    { ...nodeEntry('nas', 'Storage NAS', 'nas', '192.168.1.100'), ipv6: 'fd12:3456:789a::100' },
     nodeEntry('sw', 'Core switch', 'switch', '192.168.1.10'),
     {
       id: 'nas:nic-1',
@@ -250,6 +250,23 @@ describe('AddressPlanPanel on the builder store', () => {
     fireEvent.change(screen.getByLabelText('IPv6 mode of Storage NAS'), {
       target: { value: 'static' },
     });
+    expect(stored('nas')?.details).toEqual({ model: 'DS923+' });
+  });
+
+  it("shows a static device's mirrored IPv6 address and keeps only an address of the owner's own", async () => {
+    act(() =>
+      useBuilderStore.setState({
+        buildSettings: { ipv6: { enabled: true, prefix: 'fd12:3456:789a::/48' } },
+      }),
+    );
+    const input = await screen.findByLabelText('IPv6 address of Storage NAS');
+    expect(input).toHaveValue('fd12:3456:789a::100');
+    fireEvent.change(input, { target: { value: 'fd12:3456:789a::abc' } });
+    fireEvent.blur(input);
+    expect(stored('nas')?.details?.ipv6_address).toBe('fd12:3456:789a::abc');
+    const edited = screen.getByLabelText('IPv6 address of Storage NAS');
+    fireEvent.change(edited, { target: { value: 'fd12:3456:789a::100' } });
+    fireEvent.blur(edited);
     expect(stored('nas')?.details).toEqual({ model: 'DS923+' });
   });
 

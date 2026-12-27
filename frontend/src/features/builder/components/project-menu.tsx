@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type FormEvent } from 'react';
+import { lazy, memo, Suspense, useMemo, useState, type FormEvent } from 'react';
 import {
   ArchiveRestore,
   ChevronDown,
@@ -35,11 +35,14 @@ import { cn } from '../../../lib/utils';
 import { useHistoryPanel } from '../../versions/store/history-panel';
 import { useBackupsPanel } from '../../backups/store/backups-panel';
 import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
-import { PublishDialog } from '../../gallery/components/publish-dialog';
 import { useUpdateBuilds } from '../api/use-builds';
 import { saveErrorMessage } from '../lib/save-state';
 import { useBuilderStore } from '../store/builder-store';
 import { SaveStateChip } from './save-state-chip';
+
+const PublishDialog = lazy(() =>
+  import('../../gallery/components/publish-dialog').then(module => ({ default: module.PublishDialog })),
+);
 
 type ProjectMenuProps = {
   /** Whether the build has something for the game plan to check. */
@@ -119,7 +122,7 @@ export const ProjectMenu = memo(function ProjectMenu({
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
           <DropdownMenuItem onClick={() => setRenaming(true)}>
             <PencilLine className="mr-2 size-4" /> Rename
           </DropdownMenuItem>
@@ -138,7 +141,9 @@ export const ProjectMenu = memo(function ProjectMenu({
           )}
           <DropdownMenuItem onClick={onOpenReadiness}>
             <ClipboardCheck className="mr-2 size-4" /> Readiness report
-            {issues && <span className={cn('ml-auto text-xs', issues.className)}>{issues.text}</span>}
+            {issues && (
+              <span className={cn('ml-auto pl-3 text-xs whitespace-nowrap', issues.className)}>{issues.text}</span>
+            )}
           </DropdownMenuItem>
           {showGamePlan && (
             <DropdownMenuItem onClick={onOpenGamePlan}>
@@ -166,7 +171,7 @@ export const ProjectMenu = memo(function ProjectMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 px-2">
+      <div className="mt-1 flex min-w-0 items-center gap-2 px-2">
         <SaveStateChip state={saveState} error={saveError} reachable={serverReachable} onRetry={onSave} />
         {issues && (
           <button
@@ -178,13 +183,15 @@ export const ProjectMenu = memo(function ProjectMenu({
               issues.className,
             )}
           >
-            · {issues.text}
+            {issues.text}
           </button>
         )}
       </div>
 
       {publishing && buildId && (
-        <PublishDialog buildId={buildId} projectName={projectName} onClose={() => setPublishing(false)} />
+        <Suspense fallback={null}>
+          <PublishDialog buildId={buildId} projectName={projectName} onClose={() => setPublishing(false)} />
+        </Suspense>
       )}
 
       {renaming && (

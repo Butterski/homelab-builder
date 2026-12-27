@@ -1,11 +1,13 @@
 import type { Edge } from '@xyflow/react';
 import type { BuilderTag, HardwareNode, HardwareType } from '@/types';
 import type { AddressPlan, PlanEntry } from '@/features/address-plan/api/address-plan';
+import { ADDRESS_MODES } from '@/lib/address-mode';
 import { hardwareTypeName } from '@/lib/hardware-taxonomy';
 import { isNetworkNode, nodeHasDynamicPorts } from '@/lib/hardware-config';
 import { getNodePortCount } from '@/features/builder/lib/port-count';
 import { cableVlan, defaultRole, readPortConfig, vlanSet } from '@/features/builder/lib/port-config';
-import { interfaceName, isSecondaryHandle, secondaryHandles } from '@/features/builder/lib/host-interfaces';
+import { interfaceName, secondaryHandles } from '@/features/builder/lib/host-interfaces';
+import { isSecondaryHandle } from '@/features/builder/lib/interface-handles';
 import {
   POWER_IN_PREFIX,
   POWER_OUT_PREFIX,
@@ -74,6 +76,41 @@ export type GuestRow = {
 };
 
 const PORT_ROLE_TYPES: Partial<Record<HardwareType, true>> = { router: true, firewall: true, switch: true };
+
+/** What the tables show for the stored ids; an id without a label is shown as stored. */
+export const KIND_LABELS: Record<InterfaceRow['kind'], string> = {
+  uplink: 'Uplink',
+  port: 'Port',
+  nic: 'NIC',
+  bmc: 'BMC',
+  'power-in': 'Power in',
+  'power-out': 'Power out',
+};
+export const ROLE_LABELS: Record<string, string> = {
+  wan: 'WAN',
+  lan: 'LAN',
+  dmz: 'DMZ',
+  vpn: 'VPN',
+  unused: 'Unused',
+  data: 'Data',
+  storage: 'Storage',
+  mgmt: 'Management',
+};
+export const CABLE_TYPE_LABELS: Record<string, string> = {
+  ethernet: 'Ethernet',
+  wireless: 'Wi-Fi',
+  power: 'Power',
+  vpn: 'VPN',
+};
+export const GUEST_TYPE_LABELS: Record<string, string> = {
+  vm: 'Virtual machine',
+  lxc: 'LXC',
+  container: 'Container',
+  other: 'Other',
+};
+export const MODE_LABELS: Record<string, string> = Object.fromEntries(
+  ADDRESS_MODES.map(mode => [mode.value, mode.label]),
+);
 const POE_LABELS: Record<string, string> = { off: 'Off', af: '802.3af', at: '802.3at', bt: '802.3bt' };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -177,6 +214,13 @@ function nodeHandles(node: HardwareNode): Array<{ handle: string; kind: Interfac
     handles.push({ handle: `${POWER_OUT_PREFIX}${i}`, kind: 'power-out' });
   }
   return handles;
+}
+
+/** How many rows `interfaceRows` gives, without looking at a cable. */
+export function interfaceCount(nodes: readonly HardwareNode[]): number {
+  let count = 0;
+  for (const node of nodes) count += nodeHandles(node).length;
+  return count;
 }
 
 export function interfaceRows(nodes: HardwareNode[], edges: Edge[]): InterfaceRow[] {

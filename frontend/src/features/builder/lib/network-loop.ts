@@ -1,5 +1,5 @@
 import type { HardwareNode } from '../../../types';
-import { isSecondaryHandle } from './host-interfaces';
+import { isSecondaryHandle } from './interface-handles';
 
 type LoopEdge = {
   source: string;

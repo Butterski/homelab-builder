@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { ADDRESS_MODES, addressModeOf, isIPv4Address, type AddressMode } from '@/lib/address-mode';
 import { hardwareTypeName } from '@/lib/hardware-taxonomy';
 import { defaultIPv6Mode, IPV6_MODES, isIPv6Address } from '@/lib/ipv6';
 import type { HardwareNode, IPv6Mode } from '@/types';
+import { CellInput, CellSelect, Missing } from '@/features/table-view/components/cell-input';
+import { useWindowedRows, WINDOWED_ROW_ATTRIBUTE } from '@/features/table-view/hooks/use-windowed-rows';
 import type { AddressPlan, PlanEntry, PlanIssue } from '../api/address-plan';
 import {
   setGuestIPv6,
@@ -39,9 +41,6 @@ type ModeFilter = AddressMode | 'gateway';
 type NetworkFilter = string;
 
 const NO_NETWORK = '';
-
-const MODE_SELECT_CLASS =
-  'h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground';
 
 /** The handle (`nic-N` or `bmc`) of an interface entry, whose id is "<host>:<handle>". */
 const interfaceHandle = (entry: PlanEntry) => entry.id.slice(entry.id.lastIndexOf(':') + 1);
@@ -137,11 +136,11 @@ function StaticAddress({
   };
 
   return (
-    <div className="space-y-1">
-      <Input
+    <>
+      <CellInput
         aria-label={`Static address of ${name}`}
         aria-invalid={error !== null}
-        className="h-8 w-40 font-mono text-xs"
+        mono
         placeholder="192.168.1.40"
         value={draft}
         disabled={disabled}
@@ -156,13 +155,17 @@ function StaticAddress({
           }
         }}
       />
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
+      {error && <p className="font-sans text-xs text-destructive">{error}</p>}
+    </>
   );
 }
 
-/** The owner's own IPv6 address of a static device; empty mirrors its IPv4 address. */
-function IPv6Override({
+/**
+ * The IPv6 address of a static device, shown as the address it has: the
+ * owner's own, else the one mirrored from IPv4. Emptying it, or typing the
+ * mirrored address, goes back to the mirror.
+ */
+function IPv6Address({
   name,
   value,
   mirrored,
@@ -175,12 +178,15 @@ function IPv6Override({
   disabled: boolean;
   onCommit: (address: string) => void;
 }) {
-  const [draft, setDraft] = useState(value);
+  const shown = value || mirrored;
+  const [draft, setDraft] = useState(shown);
   const [error, setError] = useState<string | null>(null);
 
   const commit = () => {
-    const text = draft.trim().toLowerCase();
+    const typed = draft.trim().toLowerCase();
+    const text = typed === mirrored ? '' : typed;
     if (text === value) {
+      setDraft(shown);
       setError(null);
       return;
     }
@@ -193,12 +199,12 @@ function IPv6Override({
   };
 
   return (
-    <div className="space-y-1">
-      <Input
+    <>
+      <CellInput
         aria-label={`IPv6 address of ${name}`}
         aria-invalid={error !== null}
-        className="h-8 w-56 font-mono text-xs"
-        placeholder={mirrored || 'mirrors IPv4'}
+        mono
+        placeholder="mirrors IPv4"
         value={draft}
         disabled={disabled}
         onChange={event => setDraft(event.target.value)}
@@ -206,15 +212,26 @@ function IPv6Override({
         onKeyDown={event => {
           if (event.key === 'Enter') commit();
           if (event.key === 'Escape') {
-            setDraft(value);
+            setDraft(shown);
             setError(null);
           }
         }}
       />
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
+      {error && <p className="font-sans text-xs text-destructive">{error}</p>}
+    </>
   );
 }
+
+/**
+ * The height a row's warnings add under it, for the window: an `IssueList` line
+ * is 16 px with 2 px between lines, plus the cell's 6 px bottom padding and its
+ * border, less the border the row above gives up. A line that wraps on a narrow
+ * screen is taller; the window corrects itself as the rows are drawn.
+ */
+const issuesHeight = (count: number) => (count === 0 ? 0 : count * 18 + 4);
+
+/** What a router shows where others have a mode: its address is the gateway of its network. */
+const GATEWAY = <span className="font-sans text-muted-foreground">Gateway</span>;
 
 /** Every device and guest of the build: its network, how it gets its address, and the address. */
 export function DevicesTable({
@@ -243,21 +260,47 @@ export function DevicesTable({
   }, [hardwareNodes, plan]);
 
   const query = search.trim().toLowerCase();
-  const shown = rows.filter(row => {
-    if (networkFilter !== null && (row.entry.network_id ?? NO_NETWORK) !== networkFilter) {
-      return false;
+  const shown = useMemo(
+    () =>
+      rows.filter(row => {
+        if (networkFilter !== null && (row.entry.network_id ?? NO_NETWORK) !== networkFilter) {
+          return false;
+        }
+        if (modeFilter !== null && (row.mode ?? 'gateway') !== modeFilter) return false;
+        if (!query) return true;
+        const words = [
+          row.entry.name,
+          hardwareTypeName(row.entry.type),
+          row.ip,
+          row.networkName ?? '',
+          row.hostName ?? '',
+        ];
+        return words.join(' ').toLowerCase().includes(query);
+      }),
+    [rows, networkFilter, modeFilter, query],
+  );
+  // Rows with warnings carry them on a line of their own, so they are read whole.
+  const extras = useMemo(() => {
+    const sums = new Float64Array(shown.length + 1);
+    shown.forEach((row, index) => {
+      sums[index + 1] = sums[index] + issuesHeight(issues.get(row.entry.id)?.length ?? 0);
+    });
+    return sums;
+  }, [shown, issues]);
+  const { ref, onScroll, start, end, padTop, padBottom } = useWindowedRows(shown.length, 49, 10, extras);
+
+  // The filter counts, in one pass over the rows.
+  const counts = useMemo(() => {
+    const byNetwork = new Map<string, number>();
+    const byMode = new Map<ModeFilter, number>();
+    for (const row of rows) {
+      const network = row.entry.network_id ?? NO_NETWORK;
+      byNetwork.set(network, (byNetwork.get(network) ?? 0) + 1);
+      const mode = row.mode ?? 'gateway';
+      byMode.set(mode, (byMode.get(mode) ?? 0) + 1);
     }
-    if (modeFilter !== null && (row.mode ?? 'gateway') !== modeFilter) return false;
-    if (!query) return true;
-    const words = [
-      row.entry.name,
-      hardwareTypeName(row.entry.type),
-      row.ip,
-      row.networkName ?? '',
-      row.hostName ?? '',
-    ];
-    return words.join(' ').toLowerCase().includes(query);
-  });
+    return { byNetwork, byMode };
+  }, [rows]);
 
   const write = (entry: PlanEntry, mode: AddressMode, ip?: string) => {
     if (entry.kind === 'node') setNodeMode(entry.id, mode, ip);
@@ -289,9 +332,9 @@ export function DevicesTable({
     plan.networks.map(network => ({
       value: network.id,
       label: network.name,
-      count: rows.filter(row => row.entry.network_id === network.id).length,
+      count: counts.byNetwork.get(network.id) ?? 0,
     }));
-  const unreachable = rows.filter(row => !row.entry.network_id).length;
+  const unreachable = counts.byNetwork.get(NO_NETWORK) ?? 0;
   if (unreachable > 0) {
     networkFilters.push({ value: NO_NETWORK, label: 'No network', count: unreachable });
   }
@@ -300,13 +343,14 @@ export function DevicesTable({
     ...ADDRESS_MODES.map(mode => ({
       value: mode.value,
       label: mode.label,
-      count: rows.filter(row => row.mode === mode.value).length,
+      count: counts.byMode.get(mode.value) ?? 0,
     })),
-    { value: 'gateway', label: 'Gateway', count: rows.filter(row => row.mode === null).length },
+    { value: 'gateway', label: 'Gateway', count: counts.byMode.get('gateway') ?? 0 },
   ];
+  const columns = ipv6On ? 6 : 4;
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="space-y-2">
         <Input
           type="search"
@@ -353,128 +397,168 @@ export function DevicesTable({
             : 'No device matches. Clear the search or a filter.'}
         </p>
       ) : (
-        <div className="app-table-scroll">
-          <table className="app-table min-w-[44rem]">
+        <div
+          ref={ref}
+          onScroll={onScroll}
+          className="min-h-0 flex-1 overflow-auto overscroll-contain"
+          style={{ overflowAnchor: 'none' }}
+        >
+          {/* One line per field, so every row has the height the window assumes. */}
+          <table className="app-table app-table-sticky w-max min-w-full [&_:is(td,th)]:whitespace-nowrap [&_:is(td,th)]:py-1.5 [&_:is(td,th)]:align-middle [&_:is(td,th):first-child]:pl-2 [&_:is(td,th):last-child]:pr-2">
             <thead>
               <tr>
-                <th scope="col">Device</th>
+                <th scope="col" className="left-0 z-[2] pr-4">
+                  Device
+                </th>
                 <th scope="col">Network</th>
                 <th scope="col">Mode</th>
                 <th scope="col">Address</th>
-                {ipv6On && <th scope="col">IPv6</th>}
-                <th scope="col">Issues</th>
+                {ipv6On && <th scope="col">IPv6 mode</th>}
+                {ipv6On && <th scope="col">IPv6 address</th>}
               </tr>
             </thead>
             <tbody>
-              {shown.map(row => {
+              {padTop > 0 && (
+                <tr aria-hidden="true" style={{ height: padTop }}>
+                  <td colSpan={columns} />
+                </tr>
+              )}
+              {shown.slice(start, end).map(row => {
                 const pending = pendingStatic === row.key;
                 const mode = pending ? 'static' : row.mode;
+                const kind =
+                  row.entry.kind === 'interface'
+                    ? row.entry.type === 'bmc'
+                      ? 'Management port'
+                      : 'Network interface'
+                    : row.entry.kind === 'guest' && row.hostName
+                      ? `${hardwareTypeName(row.entry.type)} on ${row.hostName}`
+                      : hardwareTypeName(row.entry.type);
+                const rowIssues = issues.get(row.entry.id);
                 return (
-                  <tr key={row.key}>
-                    <th scope="row">
-                      <span className="block">{row.entry.name}</span>
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        {row.entry.kind === 'interface'
-                          ? row.entry.type === 'bmc'
-                            ? 'Management port'
-                            : 'Network interface'
-                          : row.entry.kind === 'guest' && row.hostName
-                          ? `${hardwareTypeName(row.entry.type)} on ${row.hostName}`
-                          : hardwareTypeName(row.entry.type)}
-                      </span>
-                    </th>
-                    <td>
-                      {row.networkName ?? (
-                        <span className="text-muted-foreground">Not reachable</span>
-                      )}
-                    </td>
-                    <td>
-                      {mode === null ? (
-                        <span className="text-muted-foreground">Gateway</span>
-                      ) : (
-                        <select
-                          aria-label={`Address mode of ${row.entry.name}`}
-                          className={MODE_SELECT_CLASS}
-                          value={mode}
-                          disabled={locked}
-                          onChange={event => changeMode(row, event.target.value as AddressMode)}
+                  <Fragment key={row.key}>
+                    <tr
+                      {...{ [WINDOWED_ROW_ATTRIBUTE]: '' }}
+                      className={rowIssues ? '[&>*]:border-b-0' : undefined}
+                    >
+                      <th scope="row" className="sticky left-0 z-[1] bg-background pr-4">
+                        <span className="block max-w-[9rem] truncate sm:max-w-[16rem]" title={row.entry.name}>
+                          {row.entry.name}
+                        </span>
+                        <span
+                          className="block max-w-[9rem] truncate text-xs font-normal text-muted-foreground sm:max-w-[16rem]"
+                          title={kind}
                         >
-                          {ADDRESS_MODES.map(option => (
-                            <option key={option.value} value={option.value} title={option.hint}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </td>
-                    <td className="is-figure">
-                      {mode === 'static' ? (
-                        <StaticAddress
-                          key={pending ? 'pending' : row.ip}
-                          name={row.entry.name}
-                          value={pending ? '' : row.ip}
-                          disabled={locked}
-                          autoFocus={pending}
-                          onCommit={ip => {
-                            setPendingStatic(null);
-                            write(row.entry, 'static', ip);
-                          }}
-                        />
-                      ) : mode === 'dhcp' ? (
-                        <span className="font-sans text-muted-foreground">DHCP lease</span>
-                      ) : mode === 'none' ? (
-                        <span className="font-sans text-muted-foreground">No address</span>
-                      ) : mode === 'auto' && !row.entry.ip ? (
-                        <span className="font-sans text-muted-foreground">Not assigned</span>
-                      ) : mode === 'auto' ? (
-                        row.entry.ip
-                      ) : (
-                        row.ip
-                      )}
-                    </td>
-                    {ipv6On && (
-                      <td className="is-figure">
-                        {row.ipv6Mode === null ? (
-                          row.entry.ipv6 || '-'
+                          {kind}
+                        </span>
+                      </th>
+                      <td>
+                        {row.networkName ? (
+                          <span className="block max-w-[16rem] truncate" title={row.networkName}>
+                            {row.networkName}
+                          </span>
                         ) : (
-                          <div className="space-y-1">
-                            <select
+                          <span className="text-muted-foreground">Not reachable</span>
+                        )}
+                      </td>
+                      <td>
+                        {mode === null ? (
+                          GATEWAY
+                        ) : (
+                          <CellSelect
+                            aria-label={`Address mode of ${row.entry.name}`}
+                            value={mode}
+                            disabled={locked}
+                            onChange={event => changeMode(row, event.target.value as AddressMode)}
+                          >
+                            {ADDRESS_MODES.map(option => (
+                              <option key={option.value} value={option.value} title={option.hint}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </CellSelect>
+                        )}
+                      </td>
+                      <td className="is-figure">
+                        {mode === 'static' ? (
+                          <StaticAddress
+                            key={pending ? 'pending' : row.ip}
+                            name={row.entry.name}
+                            value={pending ? '' : row.ip}
+                            disabled={locked}
+                            autoFocus={pending}
+                            onCommit={ip => {
+                              setPendingStatic(null);
+                              write(row.entry, 'static', ip);
+                            }}
+                          />
+                        ) : mode === 'dhcp' ? (
+                          <span className="font-sans text-muted-foreground">DHCP lease</span>
+                        ) : mode === 'none' ? (
+                          <span className="font-sans text-muted-foreground">No address</span>
+                        ) : mode === 'auto' && !row.entry.ip ? (
+                          <span className="font-sans text-muted-foreground">Not assigned</span>
+                        ) : mode === 'auto' ? (
+                          row.entry.ip
+                        ) : (
+                          row.ip || <Missing />
+                        )}
+                      </td>
+                      {ipv6On && (
+                        <td>
+                          {row.ipv6Mode === null ? (
+                            GATEWAY
+                          ) : (
+                            <CellSelect
                               aria-label={`IPv6 mode of ${row.entry.name}`}
-                              className={MODE_SELECT_CLASS}
                               value={row.ipv6Mode}
                               disabled={locked}
-                              onChange={event =>
-                                writeIPv6(row.entry, event.target.value as IPv6Mode)
-                              }
+                              onChange={event => writeIPv6(row.entry, event.target.value as IPv6Mode)}
                             >
                               {IPV6_MODES.map(option => (
                                 <option key={option.value} value={option.value}>
                                   {option.label}
                                 </option>
                               ))}
-                            </select>
-                            {row.ipv6Mode === 'static' ? (
-                              <IPv6Override
-                                key={row.ipv6Override}
-                                name={row.entry.name}
-                                value={row.ipv6Override}
-                                mirrored={row.entry.ipv6 ?? ''}
-                                disabled={locked}
-                                onCommit={address => writeIPv6(row.entry, 'static', address)}
-                              />
-                            ) : (
-                              row.entry.ipv6 && <span className="block">{row.entry.ipv6}</span>
-                            )}
+                            </CellSelect>
+                          )}
+                        </td>
+                      )}
+                      {ipv6On && (
+                        <td className="is-figure">
+                          {row.ipv6Mode === 'static' ? (
+                            <IPv6Address
+                              key={`${row.ipv6Override}|${row.entry.ipv6 ?? ''}`}
+                              name={row.entry.name}
+                              value={row.ipv6Override}
+                              mirrored={row.entry.ipv6 ?? ''}
+                              disabled={locked}
+                              onCommit={address => writeIPv6(row.entry, 'static', address)}
+                            />
+                          ) : (
+                            row.entry.ipv6 || <Missing />
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                    {rowIssues && (
+                      <tr>
+                        <td colSpan={columns} className="!pt-0">
+                          {/* Kept in view and wrapped when the table scrolls sideways on a phone. */}
+                          <div className="sticky left-2 max-w-[calc(100vw-5rem)] whitespace-normal">
+                            <IssueList issues={rowIssues} />
                           </div>
-                        )}
-                      </td>
+                        </td>
+                      </tr>
                     )}
-                    <td>
-                      <IssueList issues={issues.get(row.entry.id)} />
-                    </td>
-                  </tr>
+                  </Fragment>
                 );
               })}
+              {padBottom > 0 && (
+                <tr aria-hidden="true" style={{ height: padBottom }}>
+                  <td colSpan={columns} />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

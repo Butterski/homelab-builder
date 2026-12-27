@@ -1,4 +1,4 @@
-import { isSecondaryHandle } from './host-interfaces';
+import { isSecondaryHandle } from './interface-handles';
 
 type WalkEdge = { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null };
 

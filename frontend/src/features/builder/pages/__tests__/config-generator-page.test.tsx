@@ -59,7 +59,7 @@ async function openPage() {
       <ConfigGeneratorPage />
     </MemoryRouter>,
   );
-  await screen.findByRole('tab', { name: 'MikroTik RouterOS' });
+  await screen.findByRole('button', { name: 'MikroTik RouterOS' });
 }
 
 describe('ConfigGeneratorPage network files', () => {
@@ -72,10 +72,10 @@ describe('ConfigGeneratorPage network files', () => {
     vi.mocked(buildApi.generateConfig).mockResolvedValue(bundle);
   });
 
-  it('shows each network file from the server as a tab of its own', async () => {
+  it('shows each network file from the server as a file of its own', async () => {
     await openPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'MikroTik RouterOS' }));
-    expect(screen.getByText('mikrotik.rsc', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'MikroTik RouterOS' }));
+    expect(screen.getByText('network/mikrotik.rsc', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText(/add name=nas\.home\.arpa address=192\.168\.1\.100/)).toBeInTheDocument();
   });
 
@@ -116,12 +116,12 @@ describe('ConfigGeneratorPage network files', () => {
     expect(screen.getByRole('option', { name: 'NAS (2 containers)' })).toBeInTheDocument();
   });
 
-  it('shows a monitoring file in its own tab', async () => {
+  it('shows a monitoring file of its own', async () => {
     await openPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Gatus' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gatus' }));
     expect(screen.getByText(/- name: NAS/)).toBeInTheDocument();
-    expect(screen.getAllByText('gatus.yaml').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('tab', { name: 'Homepage' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('monitoring/gatus.yaml').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Homepage' })).not.toBeInTheDocument();
   });
 
   it('lists every backup file under its path', async () => {
@@ -133,7 +133,7 @@ describe('ConfigGeneratorPage network files', () => {
       ],
     });
     await openPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Backups' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Backup jobs' }));
     const block = screen.getByText(/==== backup\/nightly\/nas\/restic-nightly\.timer ====/);
     expect(block.textContent).toBe(
       '# ==== backup/nightly/nas/restic-nightly.timer ====\n[Timer]\nOnCalendar=*-*-* 03:00:00\n\n' +
@@ -143,15 +143,43 @@ describe('ConfigGeneratorPage network files', () => {
 
   it('says no backup job is planned when the bundle has no backup files', async () => {
     await openPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Backups' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Backup jobs' }));
     expect(
       screen.getByText('# No backup job is planned yet: add one under Backups in the project menu.'),
     ).toBeInTheDocument();
   });
 
+  it('counts every guest that runs on the hardware, LXC containers included', async () => {
+    const host = {
+      id: 'pve',
+      type: 'server',
+      name: 'pve',
+      ip: '192.168.1.10',
+      x: 0,
+      y: 0,
+      details: {},
+      virtual_machines: [
+        { id: 'g1', name: 'web01', type: 'vm' },
+        { id: 'g2', name: 'dns01', type: 'lxc' },
+        { id: 'g3', name: 'Jellyfin', type: 'container' },
+        { id: 'g4', name: 'Valheim', type: 'container', details: { game: { profile: 'valheim' } } },
+      ],
+    };
+    vi.mocked(buildApi.get).mockResolvedValue({ ...build, nodes: [...(build.nodes ?? []), host] } as Build);
+    await openPage();
+    expect(screen.getByText('Containers and VMs').nextElementSibling).toHaveTextContent('3');
+  });
+
+  it('switches the file from the select a narrow screen shows', async () => {
+    await openPage();
+    fireEvent.change(screen.getByRole('combobox', { name: 'File' }), { target: { value: 'net-mikrotik' } });
+    expect(screen.getByText(/add name=nas\.home\.arpa/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'MikroTik RouterOS' })).toHaveAttribute('aria-current', 'true');
+  });
+
   it('shows the Traefik labels of the bundle', async () => {
     await openPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Traefik Labels' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Traefik labels' }));
     expect(screen.getByText(/Labels for containers on the host that runs Traefik/)).toBeInTheDocument();
   });
 

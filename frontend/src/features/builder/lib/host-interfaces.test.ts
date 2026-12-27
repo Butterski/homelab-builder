@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HardwareNode } from '../../../types';
-import {
-  bondLabel,
-  isSecondaryHandle,
-  secondaryHandles,
-  topHandleLeft,
-  withNicCount,
-} from './host-interfaces';
+import { bondLabel, secondaryHandles, withNicCount } from './host-interfaces';
+import { isSecondaryHandle, topHandleLeft } from './interface-handles';
 
 const host = (details: HardwareNode['details']): HardwareNode => ({
   id: 'nas',

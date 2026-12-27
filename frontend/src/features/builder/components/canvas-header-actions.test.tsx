@@ -30,7 +30,8 @@ describe('simple mode on the canvas header', () => {
     const onShowAll = vi.fn();
     useBuilderStore.setState({ simpleMode: true, edges: [LAN, POWER] });
     render(<HiddenSettingsNotice onShowAll={onShowAll} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Some settings are hidden · Show all' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Some settings are hidden.');
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
     expect(onShowAll).toHaveBeenCalled();
   });
 

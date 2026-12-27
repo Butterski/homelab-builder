@@ -85,6 +85,8 @@ export function useTrafficReport(active = true) {
     queryFn: () => trafficApi.get(buildId!),
     enabled: active && ready && !!buildId,
     staleTime: Infinity,
+    // An inactive caller (the canvas) is not re-rendered when another one fetches the report.
+    notifyOnChangeProps: active ? undefined : [],
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === buildId ? previous : undefined,
   });

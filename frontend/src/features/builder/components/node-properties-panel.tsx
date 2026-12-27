@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useBuilderStore } from '../store/builder-store';
 import { useShallow } from 'zustand/react/shallow';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
@@ -39,6 +39,11 @@ import { useHardware } from '../../catalog/api/use-hardware';
 import { HardwareBlueprintCreator } from '../../catalog/components/hardware-blueprint-creator';
 import { Textarea } from '../../../components/ui/textarea';
 import { IconPicker } from '../../icons/components/icon-picker';
+import { TickBox } from '../../../components/ui/tick-box';
+import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
+import { formatMemory } from '../../../lib/format';
+import { FIELD_LABEL } from './panel-styles';
+import { deviceCategoryOf } from '../lib/device-categories';
 
 const IP_REGEX =
   /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
@@ -545,15 +550,15 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
         onClose={() => setBlueprintCreatorOpen(false)}
         initialNode={selectedNode}
       />
-      <Card className="builder-properties-panel absolute right-8 top-8 z-10 flex max-h-[calc(100vh-6rem)] w-80 flex-col border-l bg-card shadow-none animate-in slide-in-from-right-10 max-md:left-2 max-md:right-2 max-md:top-2 max-md:w-auto max-md:max-h-[calc(100vh-5rem)]">
+      {/* Placed by CanvasSideColumn below the resource usage card; it shrinks to the column's
+          height and scrolls inside. On a phone it takes the width of the screen. */}
+      <Card className="builder-properties-panel pointer-events-auto flex min-h-0 w-80 flex-col border-l bg-card shadow-none animate-in slide-in-from-right-10 max-md:w-[calc(100vw-2rem)]">
         <CardHeader className="flex flex-row items-center justify-between py-3 bg-muted/50 border-b shrink-0">
-          <CardTitle className="text-sm font-medium flex items-center gap-2">
-            Node Properties
-            <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full uppercase tracking-wider">
-              {selectedNode.type}
-            </span>
+          <CardTitle className="flex min-w-0 items-baseline gap-2 whitespace-nowrap text-sm font-semibold">
+            Properties
+            <span className="truncate font-normal text-muted-foreground">{hardwareTypeName(selectedNode.type)}</span>
           </CardTitle>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {isNetworkNode(selectedNode.type) && (
               <Button
                 variant="ghost"
@@ -583,7 +588,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
               size="icon"
               onClick={() => setBlueprintCreatorOpen(true)}
               className="size-6 rounded-full hover:bg-primary/10 hover:text-primary"
-              title="Save Blueprint"
+              title="Save as a blueprint"
+              aria-label="Save as a blueprint"
             >
               <Save className="size-4" />
             </Button>
@@ -592,7 +598,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
               size="icon"
               onClick={handleDelete}
               className="size-6 rounded-full hover:bg-destructive/10 hover:text-destructive"
-              title="Delete Node"
+              title="Delete this device"
+              aria-label="Delete this device"
             >
               <Trash2 className="size-4" />
             </Button>
@@ -602,6 +609,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
               onClick={() => selectNode(null)}
               className="size-6 rounded-full hover:bg-muted"
               title="Close"
+              aria-label="Close the properties"
             >
               <X className="size-4" />
             </Button>
@@ -611,12 +619,14 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
         <CardContent className="space-y-4 pt-4 overflow-y-auto flex-1">
           {/* Name */}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="name">Name</Label>
+            <Label htmlFor="name" className={FIELD_LABEL}>
+              Name
+            </Label>
             <Input
               id="name"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder={isRack ? 'e.g. Main Rack' : 'e.g. Main Router'}
+              placeholder={isRack ? 'e.g. Main rack' : 'e.g. Main router'}
             />
           </div>
 
@@ -626,6 +636,15 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           <IconPicker
             value={selectedNode.details?.icon}
+            // A generic device shows the icon of its kind until a brand icon is chosen.
+            fallback={
+              selectedNode.type === 'device'
+                ? {
+                    label: `${deviceCategoryOf(selectedNode.details).label} (from kind)`,
+                    icon: createElement(deviceCategoryOf(selectedNode.details).icon, { 'aria-hidden': true }),
+                  }
+                : undefined
+            }
             onChange={icon => {
               const current = useBuilderStore.getState().hardwareNodes.find(node => node.id === selectedNode.id);
               if (!current || current.details?.icon === icon) return;
@@ -637,11 +656,11 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           />
 
           {isLegacyServer && (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+            <div className="rounded-md border p-3 space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-amber-300">Legacy Server</p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs font-semibold text-status-warn">Legacy server</p>
+                  <p className="text-[11px] text-muted-foreground">
                     Keeps old builds stable. Upgrade to unlock server roles.
                   </p>
                 </div>
@@ -655,7 +674,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           <NodeAssetField node={selectedNode} />
 
           <div className="space-y-2 rounded-md border p-3">
-            <Label>Tags</Label>
+            <Label className={FIELD_LABEL}>Tags</Label>
             <div className="flex flex-wrap gap-1.5">
               {tags
                 .filter(tag => assignedTagIds.includes(tag.id))
@@ -693,12 +712,14 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                 .map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
             </select>
             {tags.length === 0 && (
-              <span className="text-[10px] text-muted-foreground">Create tags in the Toolbox → Tags tab.</span>
+              <span className="text-[11px] text-muted-foreground">Create tags in the Tags tab of the library.</span>
             )}
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="node-notes">Notes</Label>
+            <Label htmlFor="node-notes" className={FIELD_LABEL}>
+              Notes
+            </Label>
             <Textarea
               id="node-notes"
               value={notes}
@@ -706,7 +727,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                 notesDirty.current = true;
                 setNotes(event.target.value);
               }}
-              placeholder="Add notes about this node…"
+              placeholder="Add notes about this device…"
               rows={3}
               className="resize-y text-xs"
             />
@@ -732,8 +753,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {isRack && (
             <div className="space-y-3 border-t pt-3">
               <div className="space-y-2">
-                <Label htmlFor="rackSize" className="text-xs text-muted-foreground">
-                  Rack Size (U)
+                <Label htmlFor="rackSize" className={FIELD_LABEL}>
+                  Rack size
                 </Label>
                 <select
                   id="rackSize"
@@ -746,11 +767,11 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     });
                   }}
                 >
-                  <option value={4}>4U - Wall Mount</option>
-                  <option value={12}>12U - Small Cabinet</option>
-                  <option value={24}>24U - Standard Homelab</option>
-                  <option value={42}>42U - Full Height</option>
-                  <option value={48}>48U - Extended</option>
+                  <option value={4}>4U, wall mount</option>
+                  <option value={12}>12U, small cabinet</option>
+                  <option value={24}>24U, standard homelab</option>
+                  <option value={42}>42U, full height</option>
+                  <option value={48}>48U, extended</option>
                 </select>
               </div>
 
@@ -768,14 +789,14 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     <div className="flex justify-between items-center">
                       <span className="text-xs text-muted-foreground">Occupancy</span>
                       <span
-                        className={`text-xs font-mono ${isWarn ? 'text-yellow-500' : 'text-muted-foreground'}`}
+                        className={`text-xs font-mono ${isWarn ? 'text-status-warn' : 'text-muted-foreground'}`}
                       >
-                        {usedU}/{rackSize}U ({pct}%)
+                        {usedU} of {rackSize}U ({pct}%)
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-muted overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${isWarn ? 'bg-yellow-500' : 'bg-violet-500'}`}
+                        className={`h-full rounded-full ${isWarn ? 'bg-status-warn' : 'bg-primary'}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -793,7 +814,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                   );
                 return (
                   <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">Mounted Devices</span>
+                    <span className="text-xs text-muted-foreground">Mounted devices</span>
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {rackChildren.map(child => (
                         <button
@@ -817,23 +838,11 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           {/* ── In-rack device fields ── */}
           {isInRack && !isRack && (
-            <div className="space-y-3 border rounded-md p-3 bg-violet-500/5">
-              <span className="text-xs font-medium flex items-center gap-1.5">
-                <svg
-                  className="size-3 text-violet-400"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <rect x="2" y="2" width="20" height="20" rx="2" />
-                  <line x1="2" y1="8" x2="22" y2="8" />
-                </svg>
-                Rack Mounted
-              </span>
+            <div className="space-y-3 border-t pt-3">
+              <span className="text-xs font-medium">In a rack</span>
               <div className="space-y-1">
-                <Label htmlFor="rackUnits" className="text-xs text-muted-foreground">
-                  Device Height (U)
+                <Label htmlFor="rackUnits" className={FIELD_LABEL}>
+                  Height (U)
                 </Label>
                 <Input
                   id="rackUnits"
@@ -855,8 +864,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="rackPos" className="text-xs text-muted-foreground">
-                  U Position (from top)
+                <Label htmlFor="rackPos" className={FIELD_LABEL}>
+                  Position (U from the top)
                 </Label>
                 <Input
                   id="rackPos"
@@ -878,10 +887,13 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           )}
 
           {(isNewServer || selectedNode.type === 'firewall' || selectedNode.type === 'vps') && (
-            <div className="space-y-3 border rounded-md p-3 bg-muted/20">
+            <div className="space-y-3 border rounded-md p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium">Network Roles</span>
+                <span className="text-xs font-medium" id="network-roles">
+                  Network roles
+                </span>
                 <select
+                  aria-label="Network zone"
                   className="h-7 rounded-md border border-input bg-background px-2 text-xs"
                   value={networkZone}
                   onChange={e =>
@@ -894,58 +906,34 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                   <option value="cloud">Cloud</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2" role="group" aria-labelledby="network-roles">
                 {isNewServer && (
                   <>
-                    <label className="node-role-toggle">
-                      <input
-                        type="checkbox"
-                        checked={hypervisorEnabled}
-                        onChange={e => setHypervisorEnabled(e.target.checked)}
-                      />
+                    <label className="flex items-center gap-2 text-xs">
+                      <TickBox checked={hypervisorEnabled} onChange={e => setHypervisorEnabled(e.target.checked)} />
                       Hypervisor
                     </label>
-                    <label className="node-role-toggle">
-                      <input
-                        type="checkbox"
-                        checked={appHostEnabled}
-                        onChange={e => setAppHostEnabled(e.target.checked)}
-                      />
+                    <label className="flex items-center gap-2 text-xs">
+                      <TickBox checked={appHostEnabled} onChange={e => setAppHostEnabled(e.target.checked)} />
                       Apps
                     </label>
-                    <label className="node-role-toggle">
-                      <input
-                        type="checkbox"
-                        checked={storageEnabled}
-                        onChange={e => setStorageEnabled(e.target.checked)}
-                      />
+                    <label className="flex items-center gap-2 text-xs">
+                      <TickBox checked={storageEnabled} onChange={e => setStorageEnabled(e.target.checked)} />
                       Storage
                     </label>
                   </>
                 )}
-                <label className="node-role-toggle">
-                  <input
-                    type="checkbox"
-                    checked={routingEnabled}
-                    onChange={e => setRoutingEnabled(e.target.checked)}
-                  />
+                <label className="flex items-center gap-2 text-xs">
+                  <TickBox checked={routingEnabled} onChange={e => setRoutingEnabled(e.target.checked)} />
                   Routing
                 </label>
-                <label className="node-role-toggle">
-                  <input
-                    type="checkbox"
-                    checked={natEnabled}
-                    onChange={e => setNatEnabled(e.target.checked)}
-                  />
+                <label className="flex items-center gap-2 text-xs">
+                  <TickBox checked={natEnabled} onChange={e => setNatEnabled(e.target.checked)} />
                   NAT
                 </label>
                 {selectedNode.type !== 'vps' && (
-                  <label className="node-role-toggle">
-                    <input
-                      type="checkbox"
-                      checked={firewallEnabled}
-                      onChange={e => setFirewallEnabled(e.target.checked)}
-                    />
+                  <label className="flex items-center gap-2 text-xs">
+                    <TickBox checked={firewallEnabled} onChange={e => setFirewallEnabled(e.target.checked)} />
                     Firewall
                   </label>
                 )}
@@ -956,19 +944,22 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     className="h-8 text-xs"
                     value={publicIP}
                     onChange={e => setPublicIP(e.target.value)}
-                    placeholder="Public IP"
+                    aria-label="Public IP address"
+                    placeholder="Public IP address"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <Input
                       className="h-8 text-xs"
                       value={provider}
                       onChange={e => setProvider(e.target.value)}
+                      aria-label="Provider"
                       placeholder="Provider"
                     />
                     <Input
                       className="h-8 text-xs"
                       value={region}
                       onChange={e => setRegion(e.target.value)}
+                      aria-label="Region"
                       placeholder="Region"
                     />
                   </div>
@@ -980,13 +971,14 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {/* Advanced Network Config Collapsible */}
           {/* The Internet node has no address of its own. */}
           {isNetworked && selectedNode.type !== 'internet' && !simpleMode && (
-            <div className="border rounded-md px-3 pt-3 bg-muted/20">
+            <div className="border rounded-md px-3 pt-3">
               <button
                 type="button"
                 className="w-full flex items-center justify-between font-medium text-xs cursor-pointer pb-3"
                 onClick={() => setNetOpen(o => !o)}
+                aria-expanded={netOpen}
               >
-                <span>Advanced Network Settings</span>
+                <span>Advanced network settings</span>
                 <ChevronDown
                   className={`size-4 transition-transform duration-200 text-muted-foreground ${netOpen ? 'rotate-180' : ''}`}
                 />
@@ -1001,7 +993,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     <div className="space-y-2">
                       {hasAddressMode && (
                         <div className="space-y-1">
-                          <Label htmlFor="address-mode">Address mode</Label>
+                          <Label htmlFor="address-mode" className={FIELD_LABEL}>
+                            Address mode
+                          </Label>
                           <select
                             id="address-mode"
                             value={addressMode}
@@ -1014,13 +1008,15 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                               </option>
                             ))}
                           </select>
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className="text-[11px] text-muted-foreground">
                             {ADDRESS_MODES.find(mode => mode.value === addressMode)?.hint}
                           </p>
                         </div>
                       )}
                       <div className="flex justify-between items-center">
-                        <Label htmlFor="ip">IP Address</Label>
+                        <Label htmlFor="ip" className={FIELD_LABEL}>
+                          IP address
+                        </Label>
                         <div className="flex items-center gap-1">
                           {errors.ip && (
                             <span className="text-[10px] text-destructive flex items-center">
@@ -1048,10 +1044,10 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                         placeholder={ipPlaceholder}
                         className={
                           errors.ip
-                            ? 'border-destructive focus-visible:ring-destructive'
+                            ? 'font-mono border-destructive focus-visible:ring-destructive'
                             : ipEditable
-                              ? ''
-                              : 'text-muted-foreground'
+                              ? 'font-mono'
+                              : 'font-mono text-muted-foreground'
                         }
                       />
                     </div>
@@ -1059,7 +1055,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     {/* MAC Address */}
                     <div className="space-y-2">
                       <div className="flex justify-between items-center">
-                        <Label htmlFor="macAddress">MAC Address</Label>
+                        <Label htmlFor="macAddress" className={FIELD_LABEL}>
+                          MAC address
+                        </Label>
                         {errors.macAddress && (
                           <span className="text-[10px] text-destructive flex items-center">
                             <AlertCircle className="size-3 mr-0.5" />
@@ -1071,11 +1069,11 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                         id="macAddress"
                         value={macAddress}
                         onChange={e => setMacAddress(e.target.value)}
-                        placeholder="AA:BB:CC:DD:EE:FF"
+                        placeholder="aa:bb:cc:dd:ee:ff"
                         className={
                           errors.macAddress
-                            ? 'border-destructive focus-visible:ring-destructive'
-                            : ''
+                            ? 'font-mono border-destructive focus-visible:ring-destructive'
+                            : 'font-mono'
                         }
                       />
                     </div>
@@ -1085,7 +1083,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                       <>
                         <div className="space-y-2">
                           <div className="flex justify-between">
-                            <Label htmlFor="mask">Subnet Mask</Label>
+                            <Label htmlFor="mask" className={FIELD_LABEL}>
+                              Subnet mask
+                            </Label>
                             {errors.mask && (
                               <span className="text-[10px] text-destructive">{errors.mask}</span>
                             )}
@@ -1095,12 +1095,14 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                             value={mask}
                             onChange={e => setMask(e.target.value)}
                             placeholder="255.255.255.0"
-                            className={errors.mask ? 'border-destructive' : ''}
+                            className={errors.mask ? 'font-mono border-destructive' : 'font-mono'}
                           />
                         </div>
                         <div className="space-y-2">
                           <div className="flex justify-between">
-                            <Label htmlFor="gateway">Gateway</Label>
+                            <Label htmlFor="gateway" className={FIELD_LABEL}>
+                              Gateway
+                            </Label>
                             {errors.gateway && (
                               <span className="text-[10px] text-destructive">{errors.gateway}</span>
                             )}
@@ -1110,24 +1112,22 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                             value={gateway}
                             onChange={e => setGateway(e.target.value)}
                             placeholder="192.168.1.1"
-                            className={errors.gateway ? 'border-destructive' : ''}
+                            className={errors.gateway ? 'font-mono border-destructive' : 'font-mono'}
                           />
                         </div>
                         {canProvideDHCP && (
                           <>
                             <div className="flex items-center justify-between gap-2 mt-4 pt-4 border-t border-border/50">
-                              <Label htmlFor="dhcp_enabled" className="flex flex-col gap-1">
-                                <span>DHCP Server Enabled</span>
-                                <span className="font-normal text-[10px] text-muted-foreground w-48">
-                                  Automatically assign IPs for downstream LAN ports.
+                              <Label htmlFor="dhcp_enabled" className="flex flex-col gap-1 text-xs">
+                                <span>DHCP server</span>
+                                <span className="font-normal text-[11px] text-muted-foreground">
+                                  Hands out addresses on the LAN ports behind it.
                                 </span>
                               </Label>
-                              <input
-                                type="checkbox"
+                              <TickBox
                                 id="dhcp_enabled"
                                 checked={dhcpEnabled}
                                 onChange={e => setDhcpEnabled(e.target.checked)}
-                                className="size-4 rounded border-gray-300 text-primary focus:ring-primary"
                               />
                             </div>
                           </>
@@ -1144,8 +1144,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           <div className="space-y-3 pt-2 border-t">
             {nodeHasDynamicPorts(selectedNode.type) && (
               <div className="space-y-1">
-                <Label htmlFor="ports" className="text-xs text-muted-foreground">
-                  Number of Ports
+                <Label htmlFor="ports" className={FIELD_LABEL}>
+                  Number of ports
                 </Label>
                 <Input
                   id="ports"
@@ -1162,12 +1162,12 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                   placeholder="e.g. 4, 8, 16, 24"
                 />
                 {portsHint && (
-                  <p className="text-[10px] text-muted-foreground">{portsHint}</p>
+                  <p className="text-[11px] text-muted-foreground">{portsHint}</p>
                 )}
               </div>
             )}
             <div className="space-y-1 relative">
-              <Label htmlFor="model" className="text-xs text-muted-foreground">
+              <Label htmlFor="model" className={FIELD_LABEL}>
                 Model
               </Label>
               <Input
@@ -1250,8 +1250,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
             {nodeHasCPU(selectedNode.type) && (
               <div className="space-y-1">
-                <Label htmlFor="cpu" className="text-xs text-muted-foreground">
-                  CPU Cores
+                <Label htmlFor="cpu" className={FIELD_LABEL}>
+                  CPU cores
                 </Label>
                 <Input
                   id="cpu"
@@ -1268,7 +1268,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
             {nodeHasRAM(selectedNode.type) && (
               <div className="space-y-1">
-                <Label htmlFor="ram" className="text-xs text-muted-foreground">
+                <Label htmlFor="ram" className={FIELD_LABEL}>
                   {selectedNode.type === 'gpu' ? 'VRAM' : 'RAM'} capacity
                 </Label>
                 <div className="flex gap-1">
@@ -1296,7 +1296,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
             {nodeHasStorage(selectedNode.type) && (
               <div className="space-y-1">
-                <Label htmlFor="storage" className="text-xs text-muted-foreground">
+                <Label htmlFor="storage" className={FIELD_LABEL}>
                   Storage capacity
                 </Label>
                 <div className="flex gap-1">
@@ -1314,6 +1314,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                     size="sm"
                     className="h-8 px-2 w-10.5 font-mono text-xs cursor-pointer bg-muted/30 shrink-0"
                     onClick={() => setStorageUnit(prev => (prev === 'GB' ? 'TB' : 'GB'))}
+                    aria-label="Toggle storage unit between GB and TB"
                   >
                     {storageUnit}
                   </Button>
@@ -1336,18 +1337,17 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {supportsVMs && (
             <div className="border-t pt-4">
               {hasWarning && (
-                <div className="mb-4 p-2.5 bg-destructive/10 border border-destructive/20 rounded-md text-xs text-destructive flex items-start gap-2 animate-in fade-in">
-                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold mb-0.5">Resource Warning</p>
-                    <p className="opacity-90 leading-relaxed">
-                      This node is over-provisioned.
-                      {cpuWarning && ` Used CPU: ${usedCpu}/${totalCpu}.`}
-                      {ramWarning &&
-                        ` Used RAM: ${Math.round(usedRam / 1024)}GB/${Math.round(totalRamMB / 1024)}GB.`}
-                      {storageWarning && ` Used disk: ${usedStorageGb}/${totalStorageGb} GB.`}
-                    </p>
-                  </div>
+                <div className="mb-4 flex items-start gap-2 text-xs" role="status">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    <span className="font-semibold text-destructive">Over-provisioned.</span>{' '}
+                    <span className="text-muted-foreground">
+                      The guests ask for more than this device has:
+                      {cpuWarning && ` ${usedCpu} of ${totalCpu} CPU cores.`}
+                      {ramWarning && ` ${formatMemory(usedRam)} of ${formatMemory(totalRamMB)} memory.`}
+                      {storageWarning && ` ${usedStorageGb} of ${totalStorageGb} GB disk.`}
+                    </span>
+                  </p>
                 </div>
               )}
               <VMManager nodeId={selectedNode.id} />

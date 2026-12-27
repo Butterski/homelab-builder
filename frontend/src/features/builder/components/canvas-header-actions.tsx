@@ -69,14 +69,16 @@ export function HiddenSettingsNotice({ onShowAll }: { onShowAll: () => void }) {
   );
   if (!hidden) return null;
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={onShowAll}
-      title="Show every setting"
-      className="builder-control-button h-10 px-3 text-muted-foreground"
-    >
-      Some settings are hidden · Show all
-    </Button>
+    <p role="status" className="builder-control-button flex h-10 items-center gap-1.5 px-3 text-sm text-muted-foreground">
+      <span className="whitespace-nowrap">Some settings are hidden.</span>
+      <button
+        type="button"
+        onClick={onShowAll}
+        title="Switch to the full interface"
+        className="whitespace-nowrap rounded-sm font-medium text-foreground underline underline-offset-2 hover:cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Show all
+      </button>
+    </p>
   );
 }

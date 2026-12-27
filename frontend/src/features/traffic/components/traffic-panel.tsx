@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { CircleAlert, Info, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TickBox } from '@/components/ui/tick-box';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
+import { Missing } from '@/features/table-view/components/cell-input';
 import { cn } from '@/lib/utils';
 import {
   INTERNET,
@@ -199,7 +200,7 @@ function MatrixCell({
           disabled={locked}
           aria-label={`From ${from.name} to ${to.name}: ${text}`}
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed',
+            '-mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed',
             cell.allowed === 'ports' && 'font-mono text-[0.8125rem]',
             cell.source === 'default' ? 'text-muted-foreground' : 'font-medium',
           )}
@@ -253,10 +254,12 @@ function IssueList({ issues }: { issues: readonly TrafficIssue[] }) {
 function ZoneList({ zones }: { zones: readonly TrafficZone[] }) {
   return (
     <div className="app-table-scroll">
-      <table className="app-table">
+      <table className="app-table [&_:is(td,th)]:whitespace-nowrap">
         <thead>
           <tr>
-            <th scope="col">Network</th>
+            <th scope="col" className="sticky left-0 z-[1] bg-background pr-4">
+              Network
+            </th>
             <th scope="col">Subnet</th>
             <th scope="col" className="is-end">
               Devices
@@ -267,12 +270,14 @@ function ZoneList({ zones }: { zones: readonly TrafficZone[] }) {
         <tbody>
           {zones.map(zone => (
             <tr key={zone.id}>
-              <th scope="row">{zone.name}</th>
-              <td className="is-figure">{zone.subnet || '—'}</td>
-              <td className="is-figure is-end">{zone.id === INTERNET ? '—' : zone.members}</td>
+              <th scope="row" className="sticky left-0 z-[1] bg-background pr-4">
+                {zone.name}
+              </th>
+              <td className="is-figure">{zone.subnet || <Missing />}</td>
+              <td className="is-figure is-end">{zone.id === INTERNET ? <Missing /> : zone.members}</td>
               <td>
                 {zone.services.length === 0 ? (
-                  <span className="text-muted-foreground">—</span>
+                  <Missing />
                 ) : (
                   <ul className="space-y-0.5">
                     {zone.services.map(service => (
@@ -299,7 +304,8 @@ function TrafficBody() {
   const { data: report, isLoading, isError } = useTrafficReport();
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   const reviewing = useBuilderStore(state => state.proposalPreview !== null);
-  const unsaved = useBuilderStore(state => state.hasUnsavedChanges());
+  // The save state, not hasUnsavedChanges(): that one serialises the whole build on every store update.
+  const unsaved = useBuilderStore(state => state.saveState !== 'saved');
   const storedRules = useBuilderStore(state => state.buildSettings.traffic?.rules);
   const rules = storedRules ?? NO_RULES;
   // A review never touches the live build, and a build that is not loaded is not saved.
@@ -323,7 +329,7 @@ function TrafficBody() {
 
   return (
     <>
-      <DialogHeader className="border-b px-6 py-4">
+      <DialogHeader className="border-b px-4 py-4 sm:px-6">
         <DialogTitle>Traffic between networks</DialogTitle>
         <DialogDescription>
           Networks are separated unless a rule allows traffic; every network reaches the Internet
@@ -332,7 +338,7 @@ function TrafficBody() {
         </DialogDescription>
       </DialogHeader>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
         {reviewing && (
           <p className="text-sm text-muted-foreground">
             A proposal or a comparison of versions is on the canvas. Close it to change the
@@ -360,10 +366,14 @@ function TrafficBody() {
         {report && (
           <>
             <div className="app-table-scroll">
-              <table className="app-table">
+              <table className="app-table [&_:is(td,th)]:whitespace-nowrap">
                 <thead>
                   <tr>
-                    <th scope="col">From \ To</th>
+                    <th scope="col" className="sticky left-0 z-[1] bg-background pr-4">
+                      {/* Rows are where traffic comes from, columns where it goes. */}
+                      <span aria-hidden="true">From ↓ to →</span>
+                      <span className="sr-only">From, to</span>
+                    </th>
                     {report.zones.map(zone => (
                       <th key={zone.id} scope="col">
                         {zone.name}
@@ -374,7 +384,9 @@ function TrafficBody() {
                 <tbody>
                   {report.zones.map(from => (
                     <tr key={from.id}>
-                      <th scope="row">{from.name}</th>
+                      <th scope="row" className="sticky left-0 z-[1] bg-background pr-4">
+                        {from.name}
+                      </th>
                       {report.zones.map(to => {
                         const cell = cells.get(pairKey(from.id, to.id));
                         return (
@@ -388,7 +400,7 @@ function TrafficBody() {
                                 locked={locked}
                               />
                             ) : (
-                              <span className="px-1.5 text-muted-foreground" title="Same network">
+                              <span className="text-muted-foreground" title="Same network">
                                 —
                               </span>
                             )}
@@ -446,12 +458,9 @@ export function TrafficPanel() {
   const open = useTrafficPanel(state => state.open);
   const setOpen = useTrafficPanel(state => state.setOpen);
 
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex max-h-[88vh] max-w-5xl flex-col gap-0 p-0">
+      <DialogContent className="flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 p-0">
         <TrafficBody />
       </DialogContent>
     </Dialog>

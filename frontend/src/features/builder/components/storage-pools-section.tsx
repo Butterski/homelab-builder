@@ -4,23 +4,22 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
+import { TickBox } from '../../../components/ui/tick-box';
+import { formatStorage } from '../../../lib/format';
 import { randomUUID } from '../../../lib/uuid';
 import type { StoragePool, StoragePoolLayout } from '../../../types';
 import { useBuilderStore } from '../store/builder-store';
+import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
+import { capacityGb, componentQuantity, diskSizes, storagePoolsOf, withoutPools } from '../lib/storage';
 import {
   POOL_LAYOUTS,
-  componentQuantity,
-  diskSizes,
-  formatCapacity,
   poolLayoutLabel,
   poolProblem,
   poolTolerance,
   poolUsableGb,
   poolUsedGb,
   poolWastedGb,
-  storagePoolsOf,
-  withoutPools,
-} from '../lib/storage';
+} from '../lib/pool-layouts';
 
 /** Replaces the host's pools, unless the build is under review or not loaded. */
 function writePools(nodeId: string, pools: StoragePool[]): boolean {
@@ -45,6 +44,28 @@ function removePool(nodeId: string, poolId: string): boolean {
   state.updateHardware(nodeId, { details: next.details, vms: next.vms });
   return true;
 }
+
+const COUNT_WORDS = ['no', 'one', 'two', 'three'];
+
+/** "4 × 8 TB", or "2 × 4 TB, 1 × 8 TB" when the sizes differ: largest first. */
+function describeDisks(sizes: readonly number[]): string {
+  const counts = new Map<number, number>();
+  for (const size of sizes) counts.set(size, (counts.get(size) ?? 0) + 1);
+  return [...counts]
+    .sort(([a], [b]) => b - a)
+    .map(([size, count]) => `${count} × ${size > 0 ? formatStorage(size) : 'size not set'}`)
+    .join(', ');
+}
+
+/** "24 TB usable, survives one failed disk". */
+function describeRedundancy(usableGb: number, survives: number): string {
+  const tolerance =
+    survives > 0
+      ? `survives ${COUNT_WORDS[survives] ?? survives} failed disk${survives === 1 ? '' : 's'}`
+      : 'no redundancy';
+  return `${formatStorage(usableGb)} usable, ${tolerance}`;
+}
+
 
 /** The storage pools of a host with disks: what each holds, survives and has left. */
 export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
@@ -73,13 +94,19 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
   const takenElsewhere = new Set(
     pools.filter(pool => pool.id !== draft?.id).flatMap(pool => pool.disks),
   );
+  // Disks often share a name ("8 TB disk"): the form numbers them in the order of the component list.
+  const diskLabel = (index: number) => {
+    const disk = disks[index];
+    const size = capacityGb(disk.details?.storage);
+    const quantity = componentQuantity(disk.details);
+    const sizeText = size > 0 ? formatStorage(size) : 'size not set';
+    return `Disk ${index + 1}, ${quantity > 1 ? `${quantity} × ${sizeText}` : sizeText}`;
+  };
 
   return (
     <section className="space-y-3 pt-4 border-t" aria-label="Storage pools">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-          Storage pools ({pools.length})
-        </h4>
+        <h4 className={SECTION_HEADING}>Storage pools ({pools.length})</h4>
         {!draft && (
           <Button
             variant="outline"
@@ -100,10 +127,6 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
         const wasted = poolWastedGb(pool.layout, sizes);
         const survives = poolTolerance(pool.layout, sizes.length);
         const share = usable > 0 ? Math.min(100, (used / usable) * 100) : 0;
-        const members = pool.disks
-          .map(id => disks.find(disk => disk.id === id))
-          .filter(disk => disk !== undefined)
-          .map(disk => `${disk.name} × ${componentQuantity(disk.details)}`);
         return (
           <div key={pool.id} className="rounded-lg border bg-background/60 p-2.5 space-y-1.5">
             <div className="flex items-start justify-between gap-2">
@@ -134,11 +157,8 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
                 </Button>
               </div>
             </div>
-            <div className="text-xs text-muted-foreground">{members.join(', ') || 'No disks'}</div>
-            <div className="text-xs">
-              <span className="font-mono">{formatCapacity(usable)}</span> usable ·{' '}
-              {survives > 0 ? `Survives ${survives} failed disk${survives === 1 ? '' : 's'}` : 'No redundancy'}
-            </div>
+            <div className="text-xs text-muted-foreground">{describeDisks(sizes) || 'No disks'}</div>
+            <div className="text-xs">{describeRedundancy(usable, survives)}</div>
             <div
               className="h-1.5 rounded-full bg-muted overflow-hidden"
               role="meter"
@@ -153,12 +173,11 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
               />
             </div>
             <div className="text-xs text-muted-foreground">
-              <span className="font-mono">{Math.round(used)}</span> of{' '}
-              <span className="font-mono">{Math.round(usable)}</span> GB planned
+              {formatStorage(used)} of {formatStorage(usable)} planned
             </div>
             {wasted > 0 && (
               <div className="text-xs text-muted-foreground">
-                <span className="font-mono">{Math.round(wasted)}</span> GB unused because the disks differ in size
+                {formatStorage(wasted)} unused because the disks differ in size
               </div>
             )}
           </div>
@@ -169,7 +188,7 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <Label htmlFor="pool-name" className="text-[10px]">
+              <Label htmlFor="pool-name" className={FIELD_LABEL}>
                 Name
               </Label>
               <Input
@@ -182,7 +201,7 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
               />
             </div>
             <div>
-              <Label htmlFor="pool-layout" className="text-[10px]">
+              <Label htmlFor="pool-layout" className={FIELD_LABEL}>
                 Layout
               </Label>
               <select
@@ -200,13 +219,11 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
             </div>
           </div>
           <fieldset className="space-y-1">
-            <legend className="text-[10px] font-medium">Disks</legend>
-            {disks
-              .filter(disk => !takenElsewhere.has(disk.id))
-              .map(disk => (
+            <legend className={`${FIELD_LABEL} mb-1`}>Disks</legend>
+            {disks.map((disk, index) =>
+              takenElsewhere.has(disk.id) ? null : (
                 <label key={disk.id} className="flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
+                  <TickBox
                     checked={draft.disks.includes(disk.id)}
                     onChange={e =>
                       setDraft({
@@ -217,9 +234,10 @@ export function StoragePoolsSection({ nodeId }: { nodeId: string }) {
                       })
                     }
                   />
-                  {disk.name} × {componentQuantity(disk.details)}
+                  {diskLabel(index)}
                 </label>
-              ))}
+              ),
+            )}
           </fieldset>
           {problem && (
             <p className="text-xs text-destructive" role="alert">

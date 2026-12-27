@@ -2,7 +2,8 @@ import type { Edge } from '@xyflow/react';
 import type { HardwareNode } from '../../../types';
 import { computeSites, siteByNode } from './sites';
 import { wanDevices } from './wan';
-import { isSecondaryHandle, MULTI_NIC_TYPES } from './host-interfaces';
+import { MULTI_NIC_TYPES } from './host-interfaces';
+import { isSecondaryHandle } from './interface-handles';
 
 export type PathLink = { mbps: number | null; label: string; kind: 'cable' | 'wifi' | 'vpn' | 'line' };
 /** `link` is the link into this hop; the first hop has none. */

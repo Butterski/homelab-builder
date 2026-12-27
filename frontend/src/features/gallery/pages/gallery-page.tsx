@@ -5,14 +5,13 @@ import { SeoMeta } from '../../../components/seo/seo-meta';
 import { Button } from '../../../components/ui/button';
 import { plural } from '../../../lib/format';
 import type { BuildKind } from '../../../types';
+import { BUILD_KINDS, buildKindInfo } from '../../gaming/lib/kind';
 import { useGalleryList } from '../api/gallery';
 import { GalleryThumbnail } from '../components/gallery-thumbnail';
 
 const KINDS: Array<{ id: BuildKind | ''; label: string }> = [
   { id: '', label: 'All' },
-  { id: 'homelab', label: 'Homelab' },
-  { id: 'lan_party', label: 'LAN party' },
-  { id: 'game_server', label: 'Game server' },
+  ...BUILD_KINDS.map(entry => ({ id: entry.kind, label: entry.label })),
 ];
 
 export default function GalleryPage() {
@@ -67,16 +66,20 @@ export default function GalleryPage() {
               <li key={card.id}>
                 <Link
                   to={`/gallery/${card.id}`}
-                  className="app-card flex h-full flex-col gap-3 p-3 transition-colors hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="app-card flex h-full flex-col overflow-hidden transition-colors hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <GalleryThumbnail card={card} className="h-36 w-full rounded-md bg-muted/40" />
-                  <div className="min-w-0">
+                  <GalleryThumbnail
+                    card={card}
+                    className="aspect-[16/9] w-full border-b bg-muted/40 p-4"
+                  />
+                  <div className="flex min-w-0 flex-1 flex-col p-4">
                     <h2 className="truncate font-semibold">{card.title}</h2>
                     {card.description && (
                       <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{card.description}</p>
                     )}
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {plural(card.devices, 'device')}, {plural(card.forks, 'copy', 'copies')}
+                    <p className="mt-auto pt-3 text-sm text-muted-foreground">
+                      {buildKindInfo(card.kind).label}, {plural(card.devices, 'device')}
+                      {card.forks > 0 && `, ${plural(card.forks, 'copy', 'copies')}`}
                     </p>
                   </div>
                 </Link>

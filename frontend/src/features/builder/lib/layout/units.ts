@@ -1,6 +1,6 @@
 import type { HardwareType } from '../../../../types';
 import type { LayoutEdge, LayoutGraph, LayoutNode, Medium, Point, Rect, Side } from './types';
-import { isSecondaryHandle, topHandleLeft } from '../host-interfaces';
+import { isSecondaryHandle, topHandleLeft } from '../interface-handles';
 import {
   POWER_IN_PREFIX,
   POWER_OUT_PREFIX,

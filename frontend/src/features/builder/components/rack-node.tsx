@@ -1,9 +1,7 @@
 import { memo, useMemo } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import type { HardwareSpec } from '../../../types';
-import { useBuilderStore } from '../store/builder-store';
-import { RACK_U_HEIGHT_PX, RACK_WIDTH_PX, RACK_RAIL_WIDTH, DEFAULT_DEVICE_U, rackHeightPx } from './rack-node-constants';
-import { buildPowerWatts, heatBtuPerHour } from '../lib/power-totals';
+import { RACK_U_HEIGHT_PX, RACK_WIDTH_PX, RACK_RAIL_WIDTH, rackHeightPx } from './rack-node-constants';
 import { BrandIcon } from '../../icons/components/brand-icon';
 
 type RackNodeData = {
@@ -11,28 +9,18 @@ type RackNodeData = {
   type: 'rack';
   id: string;
   details?: HardwareSpec;
+  /** Set by the canvas from the devices mounted in the rack (rackFills). */
+  usedU?: number;
+  heatBtu?: number;
 };
 
 // ─── Main RackNode component ────────────────────────────────────────────────
 
-const RackNode = memo(({ data, selected, id }: NodeProps) => {
+const RackNode = memo(({ data, selected }: NodeProps) => {
   const nodeData = data as unknown as RackNodeData;
   const rackSize = nodeData.details?.rack_size || 24;
-  // A number, so the card renders again only when its own fill changes.
-  const usedU = useBuilderStore(state =>
-    (state.proposalPreview?.hardwareNodes ?? state.hardwareNodes)
-      .filter(n => n.parent_id === id)
-      .reduce((sum, n) => sum + (n.details?.rack_units || DEFAULT_DEVICE_U[n.type] || 1), 0),
-  );
-
-  // A number, so the card renders again only when the heat of its devices changes.
-  const heatBtu = useBuilderStore(state =>
-    heatBtuPerHour(
-      buildPowerWatts(
-        (state.proposalPreview?.hardwareNodes ?? state.hardwareNodes).filter(n => n.parent_id === id),
-      ),
-    ),
-  );
+  const usedU = nodeData.usedU ?? 0;
+  const heatBtu = nodeData.heatBtu ?? 0;
 
   const totalHeight = rackHeightPx(rackSize);
 
@@ -57,7 +45,9 @@ const RackNode = memo(({ data, selected, id }: NodeProps) => {
         borderColor: selected ? '#8b5cf6' : undefined,
       }}
     >
-      {/* Rack Header */}
+      {/* The header keeps to its left third: the cables into the devices below come
+          down through it at their ports (the uplink at half the width, power further
+          right) and would cross text there. */}
       <div className="rack-node-header">
         <div className="rack-node-header-title">
           <BrandIcon
@@ -74,16 +64,24 @@ const RackNode = memo(({ data, selected, id }: NodeProps) => {
               </svg>
             }
           />
-          <span className="rack-node-name" title={nodeData.label}>
-            {nodeData.label}
-          </span>
+          <div className="min-w-0">
+            <span className="rack-node-name" title={nodeData.label}>
+              {nodeData.label}
+            </span>
+            <span className="rack-node-meta">
+              <span
+                className={`rack-node-figure ${isNearFull ? 'rack-node-capacity-warn' : ''}`}
+                title={`${usedU} of ${rackSize} units in use`}
+              >
+                {usedU}/{rackSize}U
+              </span>
+              ,{' '}
+              <span className="rack-node-figure" title="Heat of the devices in this rack">
+                {heatBtu} BTU/h
+              </span>
+            </span>
+          </div>
         </div>
-        <span className={`rack-node-capacity ${isNearFull ? 'rack-node-capacity-warn' : ''}`}>
-          {usedU}/{rackSize}U
-        </span>
-        <span className="rack-node-capacity" title="Heat of the devices in this rack">
-          Heat: {heatBtu} BTU/h
-        </span>
       </div>
 
       {/* Rack Body with U-slot grid */}

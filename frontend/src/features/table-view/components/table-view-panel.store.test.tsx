@@ -107,6 +107,25 @@ describe('TableViewPanel on the builder store', () => {
     expect(useBuilderStore.getState().hardwareNodes[1].vms?.[0].ram_mb).toBe(1024);
   });
 
+  it('shows labels instead of the stored ids', () => {
+    act(() =>
+      useBuilderStore.getState().addHardware({
+        id: 'nas',
+        type: 'nas',
+        name: 'NAS',
+        x: 0,
+        y: 0,
+        details: {},
+        vms: [{ id: 'vm1', name: 'Web', type: 'lxc', status: 'running', details: { address_mode: 'dhcp' } }],
+      }),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Guests (1)' }));
+    const row = screen.getByRole('textbox', { name: 'Name of Web' }).closest('tr')!;
+    expect(row).toHaveTextContent('LXC');
+    expect(row).toHaveTextContent('DHCP');
+    expect(row).not.toHaveTextContent('lxc');
+  });
+
   it('cancels a cell edit on Escape and keeps the table open', () => {
     const input = screen.getByRole('textbox', { name: 'Name of Router' });
     fireEvent.change(input, { target: { value: 'Edge' } });

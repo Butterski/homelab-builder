@@ -29,38 +29,6 @@ export function wanDevices(nodes: readonly HardwareNode[], edges: readonly Edge[
   return [...lines].sort(byName);
 }
 
-/**
- * Whether a node is one of wanDevices, read from React Flow's graph (its
- * nodeLookup and edges), where a card's hardware type is data.type. The
- * builder, the shared page and the gallery all draw through React Flow, so
- * cards need no builder store (pitfall 42). One pass, no copies: it runs on
- * every change of that graph.
- */
-export function isWanDevice(
-  nodeId: string,
-  lookup: ReadonlyMap<string, { data: Record<string, unknown> }>,
-  edges: readonly Edge[],
-): boolean {
-  const typeOf = (id: string) => lookup.get(id)?.data.type;
-  const own = typeOf(nodeId);
-  if (own === undefined || own === 'internet') return false;
-  let hasInternet = false;
-  let hasModem = false;
-  for (const node of lookup.values()) {
-    if (node.data.type === 'internet') hasInternet = true;
-    else if (node.data.type === 'modem') hasModem = true;
-  }
-  if (hasInternet) {
-    return edges.some(
-      edge =>
-        edge.data?.connection_type !== 'power' &&
-        ((edge.source === nodeId && typeOf(edge.target) === 'internet') ||
-          (edge.target === nodeId && typeOf(edge.source) === 'internet')),
-    );
-  }
-  return hasModem ? own === 'modem' : own === 'router';
-}
-
 /** "<down>/<up> Mbps · <Kind>", "<down>/<up> Mbps" or "Internet line" for a cable to the Internet. */
 export function lineLabel(...ends: ({ type?: string; details?: HardwareNode['details'] } | undefined)[]): string {
   const device = ends.find(end => end && end.type !== 'internet');

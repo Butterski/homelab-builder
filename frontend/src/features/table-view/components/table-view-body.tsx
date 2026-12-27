@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,11 +7,18 @@ import { useBuilderStore } from '@/features/builder/store/builder-store';
 import { useAddressPlan } from '@/features/address-plan/api/address-plan';
 import { computeSites } from '@/features/builder/lib/sites';
 import { SPEED_COLORS } from '@/features/builder/lib/link-speeds';
+import { cn } from '@/lib/utils';
 import {
+  CABLE_TYPE_LABELS,
   cableRows,
   deviceRows,
+  GUEST_TYPE_LABELS,
   guestRows,
+  interfaceCount,
   interfaceRows,
+  KIND_LABELS,
+  MODE_LABELS,
+  ROLE_LABELS,
   type CableRow,
   type DeviceRow,
   type GuestRow,
@@ -31,6 +39,7 @@ import {
 } from '../lib/table-writes';
 import { useWindowedRows, WINDOWED_ROW_ATTRIBUTE } from '../hooks/use-windowed-rows';
 import { CELL_EDITOR_ATTRIBUTE } from '../store/table-view-panel';
+import { CellInput, CellSelect, Missing } from './cell-input';
 
 type Tab = 'devices' | 'interfaces' | 'cables' | 'guests';
 type Value = string | number | null;
@@ -38,7 +47,9 @@ type Value = string | number | null;
 type Column<Row> = {
   header: string;
   value: (row: Row) => Value;
+  /** A number: monospace, right-aligned in the header and the cells. */
   figure?: boolean;
+  /** Compared character by character (addresses): monospace, never cut. */
   mono?: boolean;
   /** A text cell that commits on blur or Enter; the reason when refused. */
   edit?: (row: Row, text: string) => Refusal;
@@ -50,6 +61,12 @@ type Column<Row> = {
 
 const SPEEDS = Object.keys(SPEED_COLORS);
 const numberOrNull = (text: string) => (text.trim() === '' ? null : Number(text));
+const labelOf = (labels: Record<string, string>, id: string) => labels[id] ?? id;
+
+/** Text cells are cut past this width, with the whole text in their title. */
+const TEXT_WIDTH = 'max-w-[16rem]';
+/** The first column stays in view when the table scrolls sideways; a phone keeps it narrow. */
+const FIRST_WIDTH = 'max-w-[9rem] sm:max-w-[16rem]';
 
 const DEVICE_COLUMNS: Column<DeviceRow>[] = [
   { header: 'Name', value: r => r.name, edit: (r, t) => renameDevice(r.id, t) },
@@ -57,7 +74,7 @@ const DEVICE_COLUMNS: Column<DeviceRow>[] = [
   { header: 'Model', value: r => r.model, edit: (r, t) => setDeviceModel(r.id, t) },
   { header: 'Site', value: r => r.site },
   { header: 'Network', value: r => r.network },
-  { header: 'Mode', value: r => r.mode },
+  { header: 'Mode', value: r => labelOf(MODE_LABELS, r.mode) },
   {
     header: 'IP',
     value: r => r.ip,
@@ -75,8 +92,8 @@ const DEVICE_COLUMNS: Column<DeviceRow>[] = [
 const INTERFACE_COLUMNS: Column<InterfaceRow>[] = [
   { header: 'Device', value: r => r.device },
   { header: 'Port', value: r => r.port },
-  { header: 'Kind', value: r => r.kind },
-  { header: 'Role', value: r => r.role },
+  { header: 'Kind', value: r => KIND_LABELS[r.kind] },
+  { header: 'Role', value: r => labelOf(ROLE_LABELS, r.role) },
   { header: 'Address', value: r => r.address, mono: true },
   { header: 'VLANs', value: r => r.vlans, mono: true },
   { header: 'PoE', value: r => r.poe },
@@ -89,7 +106,7 @@ const CABLE_COLUMNS: Column<CableRow>[] = [
   { header: 'From port', value: r => r.fromPort },
   { header: 'To', value: r => r.to },
   { header: 'To port', value: r => r.toPort },
-  { header: 'Type', value: r => r.type },
+  { header: 'Type', value: r => labelOf(CABLE_TYPE_LABELS, r.type) },
   {
     header: 'Speed',
     value: r => r.speed,
@@ -102,7 +119,7 @@ const CABLE_COLUMNS: Column<CableRow>[] = [
 const GUEST_COLUMNS: Column<GuestRow>[] = [
   { header: 'Name', value: r => r.name, edit: (r, t) => editGuest(r.hostId, r.id, { name: t }) },
   { header: 'Host', value: r => r.host },
-  { header: 'Type', value: r => r.type },
+  { header: 'Type', value: r => labelOf(GUEST_TYPE_LABELS, r.type) },
   { header: 'Service', value: r => r.service },
   {
     header: 'CPU',
@@ -122,7 +139,7 @@ const GUEST_COLUMNS: Column<GuestRow>[] = [
     figure: true,
     edit: (r, t) => invalidFigure(t) ?? editGuest(r.hostId, r.id, { diskGb: numberOrNull(t) }),
   },
-  { header: 'Mode', value: r => r.mode },
+  { header: 'Mode', value: r => labelOf(MODE_LABELS, r.mode) },
   { header: 'IP', value: r => r.ip, mono: true },
   { header: 'IPv6', value: r => r.ipv6, mono: true },
 ];
@@ -136,13 +153,16 @@ function invalidFigure(text: string): Refusal {
 const asText = (value: Value) => (value === null ? '' : String(value));
 
 /**
- * A cell edited in place: commits on blur or Enter, Escape puts the value back.
- * A refused value is put back too, with the reason under the cell.
+ * A cell edited in place: it reads like text, commits on blur or Enter, and
+ * Escape puts the value back. A refused value is put back too, with the reason
+ * under the cell.
  */
 function EditCell({
   label,
   value,
   mono,
+  end,
+  maxWidth,
   options,
   locked,
   onCommit,
@@ -150,6 +170,8 @@ function EditCell({
   label: string;
   value: string;
   mono?: boolean;
+  end?: boolean;
+  maxWidth?: string;
   options?: readonly string[];
   locked: boolean;
   onCommit: (text: string) => Refusal;
@@ -159,11 +181,10 @@ function EditCell({
   const errorId = useId();
   const described = error ? { 'aria-describedby': errorId, 'aria-invalid': true } : {};
   const field = options ? (
-    <select
+    <CellSelect
       aria-label={label}
       {...described}
       {...{ [CELL_EDITOR_ATTRIBUTE]: '' }}
-      className="h-8 rounded-md border bg-background px-2 text-sm"
       value={value}
       disabled={locked}
       onChange={event => setError(onCommit(event.target.value))}
@@ -174,15 +195,17 @@ function EditCell({
           {option}
         </option>
       ))}
-    </select>
+    </CellSelect>
   ) : (
-    <Input
+    <CellInput
       aria-label={label}
       {...described}
       {...{ [CELL_EDITOR_ATTRIBUTE]: '' }}
       value={draft ?? value}
+      mono={mono}
+      end={end}
+      maxWidth={maxWidth}
       disabled={locked}
-      className={mono ? 'h-8 font-mono' : 'h-8'}
       onChange={event => setDraft(event.target.value)}
       onBlur={() => {
         if (draft !== null && draft !== value) setError(onCommit(draft));
@@ -206,6 +229,17 @@ function EditCell({
         </p>
       )}
     </>
+  );
+}
+
+/** The text of a cell that is not edited: one line, cut with an ellipsis, whole in its title. */
+function TextCell({ text, cut }: { text: string; cut?: string }) {
+  if (text === '') return <Missing />;
+  if (!cut) return <>{text}</>;
+  return (
+    <span className={cn('block truncate', cut)} title={text}>
+      {text}
+    </span>
   );
 }
 
@@ -236,26 +270,39 @@ function DataTable<Row extends object>({
   const { ref, onScroll, start, end, padTop, padBottom } = useWindowedRows(sorted.length);
 
   return (
-    <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto" style={{ overflowAnchor: 'none' }}>
-      <table className="app-table app-table-sticky">
+    <div
+      ref={ref}
+      onScroll={onScroll}
+      className="min-h-0 flex-1 overflow-auto overscroll-contain"
+      style={{ overflowAnchor: 'none' }}
+    >
+      {/* Spreadsheet rows: one line each, cells as wide as their text. */}
+      <table className="app-table app-table-sticky w-max min-w-full [&_:is(td,th)]:whitespace-nowrap [&_:is(td,th)]:py-1 [&_:is(td,th)]:align-middle [&_:is(td,th):first-child]:pl-2 [&_:is(td,th):last-child]:pr-2 [&_thead_th]:py-2">
         <thead>
           <tr>
             {columns.map((column, index) => {
               const active = sort?.index === index;
+              const Arrow = active && sort.dir === -1 ? ArrowDown : ArrowUp;
               return (
                 <th
                   key={column.header}
                   scope="col"
-                  className={column.figure ? 'is-end' : undefined}
+                  className={cn(column.figure && 'is-end', index === 0 && 'left-0 z-[2] pr-4')}
                   aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
                 >
                   <button
                     type="button"
+                    className={cn(
+                      'inline-flex items-center gap-1 hover:text-foreground',
+                      column.figure && 'flex-row-reverse',
+                      active && 'text-foreground',
+                    )}
                     onClick={() =>
                       setSort(active && sort.dir === 1 ? { index, dir: -1 } : { index, dir: 1 })
                     }
                   >
                     {column.header}
+                    {active && <Arrow className="size-3" aria-hidden="true" />}
                   </button>
                 </th>
               );
@@ -270,26 +317,39 @@ function DataTable<Row extends object>({
           )}
           {sorted.slice(start, end).map(row => (
             <tr key={rowKey(row)} {...{ [WINDOWED_ROW_ATTRIBUTE]: '' }}>
-              {columns.map(column => {
-                const value = column.value(row);
+              {columns.map((column, index) => {
+                const text = asText(column.value(row));
                 const edit = column.editable?.(row) === false ? undefined : column.edit;
-                return (
-                  <td
+                const cut = column.mono || column.figure ? undefined : index === 0 ? FIRST_WIDTH : TEXT_WIDTH;
+                const content = edit ? (
+                  <EditCell
+                    label={`${column.header} of ${rowName(row)}`}
+                    value={text}
+                    mono={column.mono || column.figure}
+                    end={column.figure}
+                    maxWidth={cut}
+                    options={column.options}
+                    locked={locked}
+                    onCommit={value => edit(row, value)}
+                  />
+                ) : (
+                  <TextCell text={text} cut={cut} />
+                );
+                const className = cn(
+                  (column.mono || column.figure) && 'is-figure',
+                  column.figure && 'is-end',
+                );
+                return index === 0 ? (
+                  <th
                     key={column.header}
-                    className={column.figure ? 'is-figure is-end' : column.mono ? 'font-mono' : undefined}
+                    scope="row"
+                    className={cn(className, 'sticky left-0 z-[1] bg-background pr-4')}
                   >
-                    {edit ? (
-                      <EditCell
-                        label={`${column.header} of ${rowName(row)}`}
-                        value={asText(value)}
-                        mono={column.mono}
-                        options={column.options}
-                        locked={locked}
-                        onCommit={text => edit(row, text)}
-                      />
-                    ) : (
-                      asText(value)
-                    )}
+                    {content}
+                  </th>
+                ) : (
+                  <td key={column.header} className={className || undefined}>
+                    {content}
                   </td>
                 );
               })}
@@ -306,8 +366,10 @@ function DataTable<Row extends object>({
   );
 }
 
-function matches<Row>(columns: Column<Row>[], row: Row, query: string): boolean {
-  return columns.some(column => asText(column.value(row)).toLowerCase().includes(query));
+/** The rows in which any cell holds the search text; all of them without one. */
+function pick<Row>(columns: Column<Row>[], rows: Row[] | null, needle: string): Row[] | null {
+  if (!rows || !needle) return rows;
+  return rows.filter(row => columns.some(column => asText(column.value(row)).toLowerCase().includes(needle)));
 }
 
 function fileLabel(name: string): string {
@@ -332,36 +394,49 @@ export function TableViewBody({ locked }: { locked: boolean }) {
   const [imported, setImported] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const sites = useMemo(() => computeSites(hardwareNodes, edges), [hardwareNodes, edges]);
+  // Only the open tab's rows are built; the other tabs need their counts only.
   const devices = useMemo(
-    () => deviceRows(hardwareNodes, edges, plan, sites, tags),
-    [hardwareNodes, edges, plan, sites, tags],
+    () =>
+      tab === 'devices' ? deviceRows(hardwareNodes, edges, plan, computeSites(hardwareNodes, edges), tags) : null,
+    [tab, hardwareNodes, edges, plan, tags],
   );
-  const interfaces = useMemo(() => interfaceRows(hardwareNodes, edges), [hardwareNodes, edges]);
-  const cables = useMemo(() => cableRows(hardwareNodes, edges), [hardwareNodes, edges]);
-  const guests = useMemo(() => guestRows(hardwareNodes, plan), [hardwareNodes, plan]);
+  const interfaces = useMemo(
+    () => (tab === 'interfaces' ? interfaceRows(hardwareNodes, edges) : null),
+    [tab, hardwareNodes, edges],
+  );
+  const cables = useMemo(() => (tab === 'cables' ? cableRows(hardwareNodes, edges) : null), [tab, hardwareNodes, edges]);
+  const guests = useMemo(() => (tab === 'guests' ? guestRows(hardwareNodes, plan) : null), [tab, hardwareNodes, plan]);
+  const interfaceTotal = useMemo(
+    () => interfaces?.length ?? interfaceCount(hardwareNodes),
+    [interfaces, hardwareNodes],
+  );
+  const guestTotal = useMemo(
+    () => hardwareNodes.reduce((sum, node) => sum + (node.vms?.length ?? 0), 0),
+    [hardwareNodes],
+  );
 
   const needle = query.trim().toLowerCase();
-  const pick = <Row,>(columns: Column<Row>[], rows: Row[]) =>
-    needle ? rows.filter(row => matches(columns, row, needle)) : rows;
+  const shownDevices = useMemo(() => pick(DEVICE_COLUMNS, devices, needle), [devices, needle]);
+  const shownInterfaces = useMemo(() => pick(INTERFACE_COLUMNS, interfaces, needle), [interfaces, needle]);
+  const shownCables = useMemo(() => pick(CABLE_COLUMNS, cables, needle), [cables, needle]);
+  const shownGuests = useMemo(() => pick(GUEST_COLUMNS, guests, needle), [guests, needle]);
 
   const tabs: Array<{ id: Tab; label: string; count: number }> = [
-    { id: 'devices', label: 'Devices', count: devices.length },
-    { id: 'interfaces', label: 'Interfaces', count: interfaces.length },
-    { id: 'cables', label: 'Cables', count: cables.length },
-    { id: 'guests', label: 'Guests', count: guests.length },
+    { id: 'devices', label: 'Devices', count: hardwareNodes.length },
+    { id: 'interfaces', label: 'Interfaces', count: interfaceTotal },
+    { id: 'cables', label: 'Cables', count: edges.length },
+    { id: 'guests', label: 'Guests', count: guestTotal },
   ];
 
   const download = () => {
     const name = `${fileLabel(projectName)}-${tab}.csv`;
-    const csv =
-      tab === 'devices'
-        ? toCsv(DEVICE_COLUMNS, pick(DEVICE_COLUMNS, devices))
-        : tab === 'interfaces'
-          ? toCsv(INTERFACE_COLUMNS, pick(INTERFACE_COLUMNS, interfaces))
-          : tab === 'cables'
-            ? toCsv(CABLE_COLUMNS, pick(CABLE_COLUMNS, cables))
-            : toCsv(GUEST_COLUMNS, pick(GUEST_COLUMNS, guests));
+    const csv = shownDevices
+      ? toCsv(DEVICE_COLUMNS, shownDevices)
+      : shownInterfaces
+        ? toCsv(INTERFACE_COLUMNS, shownInterfaces)
+        : shownCables
+          ? toCsv(CABLE_COLUMNS, shownCables)
+          : toCsv(GUEST_COLUMNS, shownGuests ?? []);
     downloadText(name, csv, 'text/csv');
   };
 
@@ -382,7 +457,7 @@ export function TableViewBody({ locked }: { locked: boolean }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 sm:px-6">
       <div className="flex flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Tables" className="flex flex-wrap gap-2">
           {tabs.map(item => (
@@ -403,7 +478,7 @@ export function TableViewBody({ locked }: { locked: boolean }) {
           aria-label="Search"
           placeholder="Search"
           value={query}
-          className="ml-auto h-9 w-56"
+          className="h-9 w-full sm:ml-auto sm:w-56"
           onChange={event => setQuery(event.target.value)}
         />
         <Button variant="outline" size="sm" onClick={download}>
@@ -444,37 +519,37 @@ export function TableViewBody({ locked }: { locked: boolean }) {
           )}
         </div>
       )}
-      {tab === 'devices' && (
+      {shownDevices && (
         <DataTable
           columns={DEVICE_COLUMNS}
-          rows={pick(DEVICE_COLUMNS, devices)}
+          rows={shownDevices}
           rowKey={r => r.id}
           rowName={r => r.name}
           locked={locked}
         />
       )}
-      {tab === 'interfaces' && (
+      {shownInterfaces && (
         <DataTable
           columns={INTERFACE_COLUMNS}
-          rows={pick(INTERFACE_COLUMNS, interfaces)}
+          rows={shownInterfaces}
           rowKey={r => r.key}
           rowName={r => `${r.device} ${r.port}`}
           locked={locked}
         />
       )}
-      {tab === 'cables' && (
+      {shownCables && (
         <DataTable
           columns={CABLE_COLUMNS}
-          rows={pick(CABLE_COLUMNS, cables)}
+          rows={shownCables}
           rowKey={r => r.key}
           rowName={r => `${r.from} to ${r.to}`}
           locked={locked}
         />
       )}
-      {tab === 'guests' && (
+      {shownGuests && (
         <DataTable
           columns={GUEST_COLUMNS}
-          rows={pick(GUEST_COLUMNS, guests)}
+          rows={shownGuests}
           rowKey={r => r.id}
           rowName={r => r.name}
           locked={locked}

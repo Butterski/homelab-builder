@@ -1,5 +1,6 @@
 import type { HardwareComponent, HardwareSpec, VirtualMachine } from '../../../types';
-import { capacityGb, componentQuantity, diskSizes, poolUsableGb, storagePoolsOf } from './storage';
+import { capacityGb, componentQuantity, diskSizes, storagePoolsOf } from './storage';
+import { poolUsableGb } from './pool-layouts';
 
 type ResourceUsage = {
   cpu: number;

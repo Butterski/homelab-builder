@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge } from '@xyflow/react';
 import type { HardwareNode, HardwareSpec, HardwareType } from '../../../types';
-import { computeSites } from './sites';
+import { computeSites, sitesToOutline } from './sites';
 
 const node = (id: string, type: HardwareType, details?: HardwareSpec): HardwareNode => ({
   id,
@@ -63,5 +63,34 @@ describe('computeSites', () => {
     const nodes = [node('fw', 'firewall'), node('r2', 'router'), node('r1', 'router')];
     const sites = computeSites(nodes, [cable('fw', 'r2'), cable('r2', 'r1')]);
     expect(sites.map(site => site.anchorId)).toEqual(['r1']);
+  });
+});
+
+describe('sitesToOutline', () => {
+  const twoSites = [
+    node('internet', 'internet'),
+    node('router-a', 'router'),
+    node('router-b', 'router'),
+    node('switch-a', 'switch'),
+    node('switch-b', 'switch'),
+  ];
+
+  it('gives back the same sites while devices only move, and works them out again when one is renamed', () => {
+    const first = sitesToOutline(twoSites, edges);
+    expect(first.map(site => site.name)).toEqual(['Site 1', 'Site 2']);
+    // 120 frames of a drag: new arrays of devices at new places, the same cables.
+    for (let frame = 1; frame <= 120; frame++) {
+      const moved = twoSites.map(device => (device.id === 'switch-a' ? { ...device, x: frame, y: frame } : device));
+      expect(sitesToOutline(moved, edges)).toBe(first);
+    }
+    const renamed = twoSites.map(device =>
+      device.id === 'router-b' ? { ...device, details: { site_name: 'Cabin' } } : device,
+    );
+    expect(sitesToOutline(renamed, edges).map(site => site.name)).toEqual(['Site 1', 'Cabin']);
+  });
+
+  it('outlines nothing with one site', () => {
+    const oneSite = [node('router-a', 'router'), node('switch-a', 'switch')];
+    expect(sitesToOutline(oneSite, [cable('router-a', 'switch-a')])).toEqual([]);
   });
 });

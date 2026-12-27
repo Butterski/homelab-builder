@@ -31,7 +31,7 @@ export function BlueprintModerationManager() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Blueprint Moderation</h2>
+          <h2 className="text-lg font-semibold">Blueprint review</h2>
           <p className="text-sm text-muted-foreground">Review shared hardware blueprints before they enter community discovery.</p>
         </div>
         <select

@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HardwareComponent, HardwareNode, StoragePool } from '../../../types';
 import { hostStorageGb } from './resource-usage';
-import {
-  capacityGb,
-  diskSizes,
-  poolProblem,
-  poolTolerance,
-  poolUsableGb,
-  poolUsedGb,
-  poolWastedGb,
-  withPoolsOfComponents,
-} from './storage';
+import { capacityGb, diskSizes, withPoolsOfComponents } from './storage';
+import { poolProblem, poolTolerance, poolUsableGb, poolUsedGb, poolWastedGb } from './pool-layouts';
 
 const disk = (id: string, storage: unknown, quantity?: number): HardwareComponent => ({
   id,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -27,14 +27,15 @@ function AddressPlanBody() {
   const { data: plan, isLoading, isError } = useAddressPlan();
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   const reviewing = useBuilderStore(state => state.proposalPreview !== null);
-  const unsaved = useBuilderStore(state => state.hasUnsavedChanges());
+  // The save state, not hasUnsavedChanges(): that one serialises the whole build on every store update.
+  const unsaved = useBuilderStore(state => state.saveState !== 'saved');
   const issues = useMemo(() => issuesById(plan?.issues ?? []), [plan]);
   // A review never touches the live graph, and a build that is not loaded is not saved.
   const locked = reviewing || !ready;
 
   return (
     <>
-      <DialogHeader className="border-b px-6 py-4">
+      <DialogHeader className="border-b px-4 py-4 sm:px-6">
         <DialogTitle>Address plan</DialogTitle>
         <DialogDescription>
           How each device gets its address, and the settings of each network. Changes are saved
@@ -61,7 +62,14 @@ function AddressPlanBody() {
         </div>
       </DialogHeader>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5" role="tabpanel">
+      {/* The devices table scrolls in its own box, so its rows can be windowed; the networks scroll with the panel. */}
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-4 px-4 py-5 sm:px-6',
+          tab === 'devices' ? 'overflow-hidden' : 'overflow-y-auto',
+        )}
+        role="tabpanel"
+      >
         {reviewing && (
           <p className="text-sm text-muted-foreground">
             A proposal is being reviewed. Apply or reject it to change addresses.
@@ -103,12 +111,9 @@ export function AddressPlanPanel() {
   const open = useAddressPlanPanel(state => state.open);
   const setOpen = useAddressPlanPanel(state => state.setOpen);
 
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex max-h-[88vh] max-w-5xl flex-col gap-0 p-0">
+      <DialogContent className="flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-6xl flex-col gap-0 p-0">
         <AddressPlanBody />
       </DialogContent>
     </Dialog>

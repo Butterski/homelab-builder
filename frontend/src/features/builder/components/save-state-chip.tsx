@@ -55,9 +55,9 @@ export function SaveStateChip({
     <span
       className={cn(
         base,
-        state === 'saved' && reachable && 'text-emerald-500',
-        state === 'saved' && !reachable && 'text-amber-500',
-        state === 'saving' && 'text-amber-500',
+        state === 'saved' && reachable && 'text-status-ok',
+        state === 'saved' && !reachable && 'text-status-warn',
+        state === 'saving' && 'text-status-warn',
         state === 'unsaved' && 'text-muted-foreground',
       )}
       role="status"

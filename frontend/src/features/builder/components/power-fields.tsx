@@ -5,13 +5,14 @@ import { POWER_IN_PREFIX, isPowerSource, powerInputCount, powerOutputCount } fro
 import { useState } from 'react';
 import { isNetworkNode } from '../../../lib/hardware-config';
 import { TickBox } from '../../../components/ui/tick-box';
+import { FIELD_LABEL } from './panel-styles';
 
 /** Types that may supply PoE: a budget above 0 makes them a PSE. */
 const PSE_TYPES: ReadonlySet<string> = new Set(['switch', 'router', 'firewall']);
 
 const inputClass =
   'h-8 w-full rounded-md border border-input bg-background px-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-const labelClass = 'text-xs text-muted-foreground';
+const labelClass = FIELD_LABEL;
 
 type PowerKey =
   | 'psu_count'
@@ -130,7 +131,7 @@ export function PowerFields({ node }: { node: HardwareNode }) {
       {source && (
         <p className="text-xs text-muted-foreground">
           {load
-            ? `Load ${load.load_w} W of ${load.capacity_w !== null ? `${load.capacity_w} W` : 'capacity not set'} · ${load.sockets_used} of ${load.sockets} sockets`
+            ? `Load ${load.load_w} W of ${load.capacity_w !== null ? `${load.capacity_w} W` : 'a capacity not set'}, ${load.sockets_used} of ${load.sockets} sockets used`
             : 'Load appears after the next save.'}
         </p>
       )}

@@ -1,20 +1,6 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { Edge } from '@xyflow/react';
-import {
-  AlertTriangle,
-  Battery,
-  ClipboardCheck,
-  Cpu,
-  Download,
-  Gauge,
-  Network,
-  Plug,
-  Route,
-  Server,
-  ShieldAlert,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Dialog,
   DialogContent,
@@ -24,15 +10,13 @@ import {
   DialogTitle,
 } from '../../../components/ui/dialog';
 import { Button } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
-import { Progress } from '../../../components/ui/progress';
-import { formatMemory } from '../../../lib/format';
+import { formatMemory, plural } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import type { HardwareNode, HardwareNodeValidationIssue } from '../../../types';
-import { useTrafficReport } from '../../traffic/api/traffic';
+import { trafficApi } from '../../traffic/api/traffic';
 import { useBackupReport } from '../../backups/api/backups';
 import { useBuilderStore } from '../store/builder-store';
-import { dnsServersFrom, singlePointsOfFailure, type Spof } from '../lib/resilience/blast-radius';
+import { dnsServersFrom, singlePointsOfFailure, type DnsServer, type Spof } from '../lib/resilience/blast-radius';
 import {
   computeReadinessReport,
   issueSection,
@@ -52,52 +36,43 @@ type ReadinessReportDialogProps = {
   hints?: string[];
 };
 
-const SECTION_ICONS: Record<ReadinessSectionId, LucideIcon> = {
-  topology: Network,
-  addressing: Route,
-  capacity: Cpu,
-  power: Plug,
-  resilience: Battery,
-  deployment: Server,
+/** The status token of a score: fine, needs a look, failing. */
+function scoreTone(score: number) {
+  if (score >= 80) return 'bg-status-ok';
+  if (score >= 55) return 'bg-status-warn';
+  return 'bg-destructive';
+}
+
+const ACTION_DOT: Partial<Record<ActionItem['tone'], string>> = {
+  critical: 'bg-destructive',
+  warning: 'bg-status-warn',
 };
-
-function sectionTone(score: number) {
-  if (score >= 80) return 'text-emerald-500';
-  if (score >= 55) return 'text-amber-500';
-  return 'text-destructive';
-}
-
-function actionToneClass(tone: ActionItem['tone']) {
-  if (tone === 'critical') return 'border-destructive/30 bg-destructive/10 text-destructive';
-  if (tone === 'warning') return 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-  if (tone === 'success') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  return 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-}
 
 function formatStorage(gb: number) {
   if (gb >= 1000) return `${Math.round((gb / 1000) * 10) / 10} TB`;
   return `${Math.round(gb)} GB`;
 }
 
-function StatTile({
-  label,
-  value,
-  icon: Icon,
-}: {
-  label: string;
-  value: string;
-  icon: LucideIcon;
-}) {
-  return (
-    <div className="rounded-md border border-border/70 bg-muted/20 p-3">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Icon className="size-3.5" />
-        <span>{label}</span>
-      </div>
-      <div className="mt-1 text-lg font-semibold tracking-tight">{value}</div>
-    </div>
-  );
+/**
+ * The DNS servers of the build, for the failure checks. Kept under a query key
+ * of its own: the canvas observes the traffic report's key for the blast
+ * radius, and a result arriving there would render the whole canvas again.
+ */
+function useDnsServers(active: boolean) {
+  const buildId = useBuilderStore(state => state.currentBuildId);
+  const revision = useBuilderStore(state => state.currentRevision);
+  const ready = useBuilderStore(state => state.buildStatus === 'ready');
+  return useQuery({
+    queryKey: ['readiness-dns', buildId, revision],
+    queryFn: async () => dnsServersFrom(await trafficApi.get(buildId!)),
+    enabled: active && ready && !!buildId,
+    staleTime: Infinity,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === buildId ? previous : undefined,
+  }).data;
 }
+
+const NO_DNS: DnsServer[] = [];
 
 export const ReadinessReportDialog = memo(function ReadinessReportDialog({
   open,
@@ -111,17 +86,13 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
   // Nothing is fetched or computed while the dialog is closed.
   // A simple account plans no backups, so they are neither fetched nor scored.
   const simple = useBuilderStore(state => state.simpleMode);
-  const trafficReport = useTrafficReport(open).data;
+  const dnsServers = useDnsServers(open) ?? NO_DNS;
   const backupQuery = useBackupReport(open && !simple);
   const backupReport = backupQuery.isError ? 'failed' : (backupQuery.data ?? null);
 
   const computed = useMemo(() => {
     if (!open) return null;
-    const spofs = singlePointsOfFailure({
-      nodes: hardwareNodes,
-      edges,
-      dnsServers: dnsServersFrom(trafficReport),
-    });
+    const spofs = singlePointsOfFailure({ nodes: hardwareNodes, edges, dnsServers });
     const report = computeReadinessReport({
       hardwareNodes,
       edges,
@@ -131,7 +102,7 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
       simple,
     });
     return { report, spofs };
-  }, [open, hardwareNodes, edges, validationIssues, trafficReport, backupReport, simple]);
+  }, [open, hardwareNodes, edges, validationIssues, dnsServers, backupReport, simple]);
 
   const show = (nodeId: string) => {
     const store = useBuilderStore.getState();
@@ -147,7 +118,7 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-5xl overflow-y-auto p-0">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[88vh]">
         {computed && (
           <ReadinessBody
             report={computed.report}
@@ -163,6 +134,90 @@ export const ReadinessReportDialog = memo(function ReadinessReportDialog({
     </Dialog>
   );
 });
+
+function ScoreBar({ score, label }: { score: number; label: string }) {
+  return (
+    <div
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={score}
+      className="h-1 w-14 overflow-hidden rounded-full bg-muted"
+    >
+      {/* A sliver stays at 0, so a failing score still shows its colour. */}
+      <div className={cn('h-full', scoreTone(score))} style={{ width: `${Math.max(score, 4)}%` }} />
+    </div>
+  );
+}
+
+function SectionHeading({ id, children }: { id: string; children: string }) {
+  return (
+    <h3 id={id} className="mb-2 text-base font-semibold">
+      {children}
+    </h3>
+  );
+}
+
+function ActionButtons({
+  nodeId,
+  failure,
+  name,
+  onShow,
+  onWhatIf,
+}: {
+  nodeId: string;
+  failure?: boolean;
+  name?: string;
+  onShow: (nodeId: string) => void;
+  onWhatIf: (nodeId: string) => void;
+}) {
+  return (
+    <span className="flex shrink-0 flex-wrap justify-end gap-1.5">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 px-2.5 text-xs"
+        aria-label={name ? `Show ${name}` : undefined}
+        onClick={() => onShow(nodeId)}
+      >
+        Show
+      </Button>
+      {failure && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 px-2.5 text-xs"
+          aria-label={name ? `What if ${name} fails?` : undefined}
+          onClick={() => onWhatIf(nodeId)}
+        >
+          What if it fails?
+        </Button>
+      )}
+    </span>
+  );
+}
+
+/** One readiness section's issues; the list is rendered only while it is open. */
+function IssueGroup({ label, issues }: { label: string; issues: HardwareNodeValidationIssue[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="border-b py-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer">
+        {label} <span className="text-muted-foreground">({plural(issues.length, 'issue')})</span>
+      </summary>
+      {open && (
+        <ul className="mt-2 space-y-1 pl-4 text-muted-foreground">
+          {issues.map((issue, index) => (
+            <li key={`${index}:${issue.message}`} className="list-disc">
+              {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
 
 function ReadinessBody({
   report,
@@ -192,217 +247,188 @@ function ReadinessBody({
     return map;
   }, [validationIssues]);
 
-  const scoreColor =
-    report.tone === 'success'
-      ? 'text-emerald-500'
-      : report.tone === 'warning'
-        ? 'text-amber-500'
-        : 'text-destructive';
-
-  const scoreBar =
-    report.tone === 'success'
-      ? 'bg-emerald-500'
-      : report.tone === 'warning'
-        ? 'bg-amber-500'
-        : 'bg-destructive';
+  const { stats } = report;
+  const resources: [string, string][] = [
+    ['Devices', `${plural(stats.totalNodes, 'device')}, ${plural(stats.edgeCount, 'connection')}`],
+    ['Addresses', `${stats.networkNodes - stats.missingIPCount} / ${stats.networkNodes}`],
+    ['CPU', `${Math.round(stats.usedCpu * 10) / 10} / ${Math.round(stats.cpuCapacity * 10) / 10} cores`],
+    ['Memory', `${formatMemory(stats.usedRamMb)} / ${formatMemory(stats.ramCapacityMb)}`],
+    ['Storage', `${formatStorage(stats.usedStorageGb)} / ${formatStorage(stats.storageCapacityGb)}`],
+    ['Power', stats.totalPowerWatts > 0 ? `${Math.round(stats.totalPowerWatts)} W` : '—'],
+    [
+      'Checks',
+      `${plural(stats.validationErrorCount, 'error')}, ${plural(stats.validationWarningCount, 'warning')}`,
+    ],
+  ];
 
   return (
     <>
-      <div className="border-b bg-muted/20 px-6 py-5">
-        <DialogHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between sm:space-y-0">
-          <div className="min-w-0 space-y-2">
-            <Badge variant="outline" className="w-fit gap-1.5">
-              <ClipboardCheck className="size-3.5" />
-              Build Readiness
-            </Badge>
-            <div>
-              <DialogTitle className="text-2xl">Deployment Readiness Report</DialogTitle>
-              <DialogDescription>{report.headline}</DialogDescription>
-            </div>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className={cn('text-5xl font-semibold leading-none tracking-tight', scoreColor)}>
-              {report.grade}
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">{report.score}/100</div>
-          </div>
-        </DialogHeader>
-        <Progress value={report.score} className="mt-5 h-2" indicatorClassName={scoreBar} />
-      </div>
-
-      <div className="space-y-6 px-6 py-5">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <StatTile icon={Network} label="Topology" value={`${report.stats.totalNodes} nodes / ${report.stats.edgeCount} links`} />
-          <StatTile icon={Route} label="IP Coverage" value={`${report.stats.networkNodes - report.stats.missingIPCount}/${report.stats.networkNodes}`} />
-          <StatTile icon={Cpu} label="Compute Load" value={`${report.stats.usedCpu}/${report.stats.cpuCapacity || 0} cores`} />
-          <StatTile icon={Zap} label="Power Plan" value={report.stats.totalPowerWatts > 0 ? `${report.stats.totalPowerWatts} W` : 'Not set'} />
+      <DialogHeader className="flex-row items-start justify-between gap-4 space-y-0 border-b py-4 pl-6 pr-12 text-left">
+        <div className="min-w-0 space-y-1">
+          <DialogTitle className="text-xl">Readiness report</DialogTitle>
+          <DialogDescription>{report.headline}</DialogDescription>
         </div>
-
-        <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Gauge className="size-4" />
-              Planning Score
-            </div>
-            <div className="space-y-2">
-              {report.sections.map(section => {
-                const Icon = SECTION_ICONS[section.id];
-                return (
-                  <div key={section.id} className="rounded-md border border-border/70 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-medium">
-                          <Icon className={cn('size-4', sectionTone(section.score))} />
-                          <span>{section.label}</span>
-                        </div>
-                        <p className="mt-1 text-xs text-muted-foreground">{section.message}</p>
-                      </div>
-                      <span className={cn('font-mono text-sm font-semibold', sectionTone(section.score))}>
-                        {section.score}
-                      </span>
-                    </div>
-                    <Progress
-                      value={section.score}
-                      className="mt-3 h-1.5"
-                      indicatorClassName={section.score >= 80 ? 'bg-emerald-500' : section.score >= 55 ? 'bg-amber-500' : 'bg-destructive'}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <AlertTriangle className="size-4" />
-              Action Queue
-            </div>
-            <div className="space-y-2">
-              {report.actions.map((action, index) => (
-                <div
-                  key={`${index}:${action.label}`}
-                  className={cn(
-                    'flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-sm',
-                    actionToneClass(action.tone),
-                  )}
-                >
-                  <span className="min-w-0">{action.label}</span>
-                  {action.nodeId && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-6 shrink-0 px-2 text-xs"
-                      onClick={() => onShow(action.nodeId!)}
-                    >
-                      Show
-                    </Button>
-                  )}
-                </div>
-              ))}
-              {hints.map(hint => (
-                <div key={hint} className={cn('rounded-md border px-3 py-2 text-sm', actionToneClass('info'))}>
-                  {hint}
-                </div>
-              ))}
-            </div>
-
-            <div className="rounded-md border border-border/70 bg-muted/20 p-3">
-              <div className="text-sm font-semibold">Resource Envelope</div>
-              <div className="mt-2 grid gap-2 text-xs text-muted-foreground">
-                <div className="flex justify-between gap-3">
-                  <span>CPU</span>
-                  <span className="font-mono text-foreground">
-                    {report.stats.usedCpu}/{report.stats.cpuCapacity || 0} cores
-                  </span>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span>RAM</span>
-                  <span className="font-mono text-foreground">
-                    {formatMemory(report.stats.usedRamMb)} / {formatMemory(report.stats.ramCapacityMb)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span>Storage</span>
-                  <span className="font-mono text-foreground">
-                    {formatStorage(report.stats.usedStorageGb)} / {formatStorage(report.stats.storageCapacityGb)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span>Validation</span>
-                  <span className="font-mono text-foreground">
-                    {report.stats.validationErrorCount} errors / {report.stats.validationWarningCount} warnings
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <section className="space-y-3" aria-label="Single points of failure">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <ShieldAlert className="size-4" />
-            Single points of failure
+        <div className="shrink-0 text-right">
+          <div className="text-2xl font-semibold leading-none">{report.grade}</div>
+          <div className="app-figure mt-1 text-xs text-muted-foreground">{report.score} / 100</div>
+          <div className="mt-1.5 flex justify-end">
+            <ScoreBar score={report.score} label="Overall score" />
           </div>
-          {spofs.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No single device takes two or more others down with it.</p>
-          ) : (
-            <ul className="space-y-2">
-              {spofs.map(spof => (
+        </div>
+      </DialogHeader>
+
+      <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-6 py-5">
+        <section aria-labelledby="readiness-next">
+          <SectionHeading id="readiness-next">What to do next</SectionHeading>
+          <ol className="border-t text-sm">
+            {report.actions.map((action, index) => {
+              const dot = ACTION_DOT[action.tone];
+              return (
                 <li
-                  key={spof.nodeId}
-                  className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm"
+                  key={`${index}:${action.label}`}
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 border-b py-2.5"
                 >
-                  <span className="min-w-0 truncate">
-                    {spof.name}
-                    <span className="ml-2 text-xs text-muted-foreground">
-                      <span className="font-mono">{spof.impact}</span> devices or guests depend on it
+                  <span className="app-figure w-4 shrink-0 text-muted-foreground">{index + 1}.</span>
+                  <span className="min-w-0 flex-1 basis-56">
+                    {dot && (
+                      <span
+                        aria-hidden="true"
+                        className={cn('mr-2 inline-block size-1.5 -translate-y-0.5 rounded-full', dot)}
+                      />
+                    )}
+                    {action.label}
+                  </span>
+                  {action.nodeId && (
+                    <span className="ml-auto">
+                      <ActionButtons
+                        nodeId={action.nodeId}
+                        failure={action.failure}
+                        onShow={onShow}
+                        onWhatIf={onWhatIf}
+                      />
                     </span>
-                  </span>
-                  <span className="flex shrink-0 gap-1.5">
-                    <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onShow(spof.nodeId)}>
-                      Show
-                    </Button>
-                    <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onWhatIf(spof.nodeId)}>
-                      What if it fails?
-                    </Button>
-                  </span>
+                  )}
                 </li>
-              ))}
-            </ul>
+              );
+            })}
+          </ol>
+          {hints.length > 0 && (
+            <div className="mt-3 text-sm">
+              <p className="text-muted-foreground">From your inventory:</p>
+              <ul className="mt-1 space-y-1 pl-4">
+                {hints.map(hint => (
+                  <li key={hint} className="list-disc">
+                    {hint}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
 
+        <section aria-labelledby="readiness-scores">
+          <SectionHeading id="readiness-scores">Scores</SectionHeading>
+          <table className="app-table">
+            <thead>
+              <tr>
+                <th scope="col">Section</th>
+                <th scope="col" className="w-px">
+                  Score
+                </th>
+                <th scope="col">What it found</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.sections.map(section => (
+                <tr key={section.id}>
+                  <th scope="row" className="whitespace-nowrap">
+                    {section.label}
+                  </th>
+                  <td>
+                    <span className="is-figure block">{section.score}</span>
+                    <span className="mt-1 block">
+                      <ScoreBar score={section.score} label={`${section.label} score`} />
+                    </span>
+                  </td>
+                  <td className="text-muted-foreground">{section.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <section aria-labelledby="readiness-spofs">
+          <SectionHeading id="readiness-spofs">Single points of failure</SectionHeading>
+          {spofs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No single device takes two or more others down with it.</p>
+          ) : (
+            <table className="app-table">
+              <thead>
+                <tr>
+                  <th scope="col">Device</th>
+                  <th scope="col" className="is-end whitespace-normal sm:whitespace-nowrap">
+                    Depend on it
+                  </th>
+                  <th scope="col" className="is-end w-px sm:w-auto">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {spofs.map(spof => (
+                  <tr key={spof.nodeId}>
+                    <th scope="row" className="break-words">
+                      {spof.name}
+                    </th>
+                    <td className="is-figure is-end">{spof.impact}</td>
+                    <td className="is-end w-px sm:w-auto">
+                      <ActionButtons
+                        nodeId={spof.nodeId}
+                        failure
+                        name={spof.name}
+                        onShow={onShow}
+                        onWhatIf={onWhatIf}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {spofs.length > 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Depend on it: the devices and guests that stop or lose the network when it fails.
+            </p>
+          )}
+        </section>
+
+        <section aria-labelledby="readiness-resources">
+          <SectionHeading id="readiness-resources">Resources</SectionHeading>
+          <dl className="grid grid-cols-[auto_1fr] border-t text-sm">
+            {resources.map(([label, value]) => (
+              <div key={label} className="col-span-2 grid grid-cols-subgrid border-b py-2">
+                <dt className="pr-6 text-muted-foreground">{label}</dt>
+                <dd className="app-figure text-right">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
         {validationIssues.length > 0 && (
-          <section className="space-y-2" aria-label="Issues">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <AlertTriangle className="size-4" />
-              Issues
+          <section aria-labelledby="readiness-issues">
+            <SectionHeading id="readiness-issues">Issues</SectionHeading>
+            <div className="border-t">
+              {report.sections.map(section => {
+                const issues = issuesBySection.get(section.id);
+                return issues ? <IssueGroup key={section.id} label={section.label} issues={issues} /> : null;
+              })}
             </div>
-            {report.sections.map(section => {
-              const issues = issuesBySection.get(section.id);
-              if (!issues) return null;
-              return (
-                <details key={section.id} className="rounded-md border border-border/70 px-3 py-2 text-sm">
-                  <summary className="cursor-pointer font-medium">
-                    {section.label} <span className="font-mono text-xs text-muted-foreground">{issues.length}</span>
-                  </summary>
-                  <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                    {issues.map((issue, index) => (
-                      <li key={`${index}:${issue.message}`}>{issue.message}</li>
-                    ))}
-                  </ul>
-                </details>
-              );
-            })}
           </section>
         )}
       </div>
 
-      <DialogFooter className="border-t bg-muted/20 px-6 py-4">
-        <Button onClick={onGenerateConfig}>
-          <Download className="size-4" />
-          Generate Config
-        </Button>
+      <DialogFooter className="border-t px-6 py-3">
+        <Button onClick={onGenerateConfig}>Open Config Generator</Button>
       </DialogFooter>
     </>
   );

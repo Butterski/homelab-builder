@@ -15,11 +15,12 @@ import {
   secondaryHandles,
   withNicCount,
 } from '../lib/host-interfaces';
+import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 
 const selectClass =
   'h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-const labelClass = 'text-[11px] text-muted-foreground';
-const hintClass = 'text-[10px] text-destructive';
+const labelClass = FIELD_LABEL;
+const hintClass = 'text-[11px] text-destructive';
 
 const ROLES: Array<{ value: InterfaceRole; label: string }> = [
   { value: 'data', label: 'Data' },
@@ -182,24 +183,32 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
 
   return (
     <div className="space-y-3 border-t pt-3">
-      <h4 className="text-xs font-semibold">Network interfaces</h4>
-      <div className="grid grid-cols-2 items-end gap-2">
-        <label className="space-y-1">
-          <span className={labelClass}>NICs</span>
-          <Input
-            type="number"
-            min={1}
-            max={MAX_NICS}
-            className="h-8 text-xs"
-            value={count}
+      <h4 className={SECTION_HEADING}>Network interfaces</h4>
+      <label className="block w-1/2 space-y-1 pr-1">
+        <span className={labelClass}>NICs</span>
+        <Input
+          type="number"
+          min={1}
+          max={MAX_NICS}
+          className="h-8 text-xs"
+          value={count}
+          disabled={locked}
+          onChange={event => setCount(Number(event.target.value))}
+        />
+      </label>
+      <div className="space-y-0.5">
+        <label className="flex items-center gap-2 text-xs">
+          <TickBox
+            checked={hasBmc(details)}
             disabled={locked}
-            onChange={event => setCount(Number(event.target.value))}
+            aria-describedby="bmc-help"
+            onChange={event => setBmc(event.target.checked)}
           />
+          Management port (BMC)
         </label>
-        <label className="flex items-center gap-2 pb-2 text-xs">
-          <TickBox checked={hasBmc(details)} disabled={locked} onChange={event => setBmc(event.target.checked)} />
-          Management port (BMC: IPMI, iDRAC, iLO)
-        </label>
+        <p id="bmc-help" className="pl-6 text-[11px] text-muted-foreground">
+          IPMI, iDRAC or iLO, on a port of its own.
+        </p>
       </div>
       {clampNote && <p className={hintClass}>{clampNote}</p>}
       {bmcNote && <p className={hintClass}>{bmcNote}</p>}
@@ -304,7 +313,7 @@ export function HostInterfacesSection({ node }: { node: HardwareNode }) {
 
       {(bonds.length > 0 || nics.length >= 2) && (
         <div className="space-y-2">
-          <h4 className="text-xs font-semibold">Bonds</h4>
+          <h4 className={SECTION_HEADING}>Bonds</h4>
           {bonds.map((bond, index) => (
             <div key={bond.name} className="space-y-1.5 rounded-md border p-2">
               <div className="flex items-center justify-between gap-2">

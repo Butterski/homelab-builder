@@ -22,7 +22,7 @@ describe('PasteImportDialog', () => {
     const onProposal = vi.fn();
     render(<PasteImportDialog onProposal={onProposal} />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('textbox', { name: 'Pasted text' }));
+    await user.click(screen.getByRole('textbox', { name: 'Scan output (XML)' }));
     await user.paste('<nmaprun></nmaprun>');
     await user.click(screen.getByRole('button', { name: 'Create a proposal' }));
 
@@ -45,7 +45,7 @@ describe('PasteImportDialog', () => {
       </>,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('textbox', { name: 'Pasted text' }));
+    await user.click(screen.getByRole('textbox', { name: 'Scan output (XML)' }));
     await user.paste('<nmaprun></nmaprun>');
     await user.click(screen.getByRole('button', { name: 'Create a proposal' }));
 
@@ -60,11 +60,11 @@ describe('PasteImportDialog', () => {
     const onProposal = vi.fn();
     render(<PasteImportDialog onProposal={onProposal} />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('textbox', { name: 'Pasted text' }));
+    await user.click(screen.getByRole('textbox', { name: 'Scan output (XML)' }));
     await user.paste('hello');
     await user.click(screen.getByRole('button', { name: 'Create a proposal' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('This is not the XML output of nmap -oX');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This is not the XML output of nmap -oX.');
     expect(onProposal).not.toHaveBeenCalled();
   });
 });

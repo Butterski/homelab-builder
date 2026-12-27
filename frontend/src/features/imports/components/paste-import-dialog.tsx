@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,34 @@ const TABS: { format: PasteFormat; label: string }[] = [
   { format: 'pfsense', label: 'pfSense' },
 ];
 
+/** The label and an example of what each paste area takes. */
+const PASTE_FIELD: Record<PasteFormat, { label: string; placeholder: string }> = {
+  nmap: {
+    label: 'Scan output (XML)',
+    placeholder: '<?xml version="1.0"?>\n<nmaprun scanner="nmap" args="nmap -sn -oX scan.xml 192.168.1.0/24">\n  <host>…</host>\n</nmaprun>',
+  },
+  compose: {
+    label: 'Compose file',
+    placeholder: 'services:\n  jellyfin:\n    image: jellyfin/jellyfin:12.4\n  vaultwarden:\n    image: vaultwarden/server:1.38.0',
+  },
+  opnsense: {
+    label: 'OPNsense config.xml',
+    placeholder: '<?xml version="1.0"?>\n<opnsense>\n  <interfaces>…</interfaces>\n</opnsense>',
+  },
+  pfsense: {
+    label: 'pfSense config.xml',
+    placeholder: '<?xml version="1.0"?>\n<pfsense>\n  <interfaces>…</interfaces>\n</pfsense>',
+  },
+};
+
 const MAX_NOTES = 5;
+
+/** A message as a sentence: a capital first letter and a full stop at the end. */
+function asSentence(message: string): string {
+  const text = message.trim();
+  const capital = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?…]$/.test(capital) ? capital : `${capital}.`;
+}
 
 function Instructions({ format }: { format: PasteFormat }) {
   if (format === 'nmap') {
@@ -39,8 +66,8 @@ function Instructions({ format }: { format: PasteFormat }) {
   return (
     <p className="text-sm text-muted-foreground">
       {format === 'opnsense'
-        ? 'System → Configuration → Backups → Download configuration'
-        : 'Diagnostics → Backup & Restore → Download configuration as XML'}
+        ? 'In OPNsense, open System → Configuration → Backups and download the configuration; paste it here or open the file.'
+        : 'In pfSense, open Diagnostics → Backup & Restore and download the configuration as XML; paste it here or open the file.'}
     </p>
   );
 }
@@ -53,12 +80,10 @@ export function PasteImportDialog({ onProposal }: { onProposal: (proposalId: str
   const open = usePasteImportPanel(state => state.open);
   const setOpen = usePasteImportPanel(state => state.setOpen);
 
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-4">
+      {/* Anchored at the top, so the dialog does not move when a tab of another height is chosen. */}
+      <DialogContent className="top-4 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl translate-y-0 flex-col gap-4 overflow-y-auto sm:top-[10vh] sm:max-h-[80vh]">
         {open && <PasteImportBody onProposal={onProposal} close={() => setOpen(false)} />}
       </DialogContent>
     </Dialog>
@@ -147,7 +172,7 @@ function PasteImportBody({ onProposal, close }: { onProposal: (proposalId: strin
         setNothing(result.summary);
       }
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'The import failed.');
+      setError(err instanceof Error && err.message ? asSentence(err.message) : 'The import failed.');
     } finally {
       setBusy(false);
     }
@@ -155,7 +180,7 @@ function PasteImportBody({ onProposal, close }: { onProposal: (proposalId: strin
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="pr-6 text-left">
         <DialogTitle>Import devices</DialogTitle>
         <DialogDescription>What is not on the canvas yet becomes a proposal you review.</DialogDescription>
       </DialogHeader>
@@ -202,16 +227,22 @@ function PasteImportBody({ onProposal, close }: { onProposal: (proposalId: strin
             </select>
           </div>
         )}
-        <Textarea
-          aria-label="Pasted text"
-          rows={10}
-          className="font-mono text-xs"
-          value={text}
-          disabled={locked}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}-error` : undefined}
-          onChange={event => setText(event.target.value)}
-        />
+        <div className="space-y-1">
+          <label htmlFor={`${id}-text`} className="text-xs text-muted-foreground">
+            {PASTE_FIELD[format].label}
+          </label>
+          <Textarea
+            id={`${id}-text`}
+            rows={10}
+            className="font-mono text-xs"
+            placeholder={PASTE_FIELD[format].placeholder}
+            value={text}
+            disabled={locked}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-error` : undefined}
+            onChange={event => setText(event.target.value)}
+          />
+        </div>
         {error && (
           <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
             {error}

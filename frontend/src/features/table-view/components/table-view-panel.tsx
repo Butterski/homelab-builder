@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -14,14 +13,15 @@ import { TableViewBody } from './table-view-body';
 function TableViewContent() {
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   const reviewing = useBuilderStore(state => state.proposalPreview !== null);
-  const unsaved = useBuilderStore(state => state.hasUnsavedChanges());
+  // The save state, not hasUnsavedChanges(): that one serialises the whole build on every store update.
+  const unsaved = useBuilderStore(state => state.saveState !== 'saved');
   const { isLoading, isError, data } = useAddressPlan();
   // A review never touches the live build, and a build that is not loaded is not saved.
   const locked = reviewing || !ready;
 
   return (
     <>
-      <DialogHeader className="border-b px-6 py-4">
+      <DialogHeader className="border-b px-4 py-4 sm:px-6">
         <DialogTitle>Table view</DialogTitle>
         <DialogDescription>
           Every device, interface, cable and guest of the project in rows. Edits are saved with the
@@ -65,13 +65,10 @@ export function TableViewPanel() {
   const open = useTableViewPanel(state => state.open);
   const setOpen = useTableViewPanel(state => state.setOpen);
 
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
-        className="flex h-[90vh] max-w-[96vw] flex-col gap-0 p-0"
+        className="flex h-[90vh] w-[calc(100vw-2rem)] max-w-[96rem] flex-col gap-0 p-0"
         onEscapeKeyDown={event => {
           // Escape in a cell editor puts the cell's value back; the table stays open.
           if (event.target instanceof Element && event.target.closest(`[${CELL_EDITOR_ATTRIBUTE}]`)) {

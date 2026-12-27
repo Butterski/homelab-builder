@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,9 +23,11 @@ import { BrandIcon } from './brand-icon';
 export interface IconPickerProps {
   value?: string;
   onChange: (icon: string | undefined) => void;
+  /** What shows without a brand icon, as the card shows it (a device's kind); the type's own icon when unset. */
+  fallback?: { label: string; icon: ReactNode };
 }
 
-export function IconPicker({ value, onChange }: IconPickerProps) {
+export function IconPicker({ value, onChange, fallback }: IconPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<BrandIconCategory>();
@@ -54,11 +56,11 @@ export function IconPicker({ value, onChange }: IconPickerProps) {
           <BrandIcon
             icon={value}
             className="size-5"
-            fallback={<ImageIcon aria-hidden="true" />}
+            fallback={fallback?.icon ?? <ImageIcon aria-hidden="true" />}
           />
           <span>Icon</span>
           <span className="ml-auto truncate text-muted-foreground">
-            {selected?.name ?? (value ? 'Unrecognized icon' : 'Default')}
+            {selected?.name ?? (value ? 'Unrecognized icon' : (fallback?.label ?? 'Default'))}
           </span>
         </Button>
       </DialogTrigger>

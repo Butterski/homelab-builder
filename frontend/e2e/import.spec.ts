@@ -31,7 +31,7 @@ test('devices from a pasted nmap scan arrive through a reviewed proposal', async
   await page.getByRole('menuitem', { name: 'Import devices…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Import devices' });
   await dialog.getByRole('tab', { name: 'nmap scan' }).click();
-  await dialog.getByLabel('Pasted text').fill(scan);
+  await dialog.getByLabel('Scan output (XML)').fill(scan);
   await dialog.getByRole('button', { name: 'Create a proposal' }).click();
 
   const review = page.getByRole('region', { name: 'Proposal review' });

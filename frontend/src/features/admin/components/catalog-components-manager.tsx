@@ -8,6 +8,7 @@ import { Textarea } from "../../../components/ui/textarea"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../../components/ui/table"
 import { Trash2, Edit } from "lucide-react"
 import { LoadingScreen } from "../../../components/ui/loading-screen"
+import { hardwareTypeName } from "../../../lib/hardware-taxonomy"
 import {
   Dialog,
   DialogContent,
@@ -59,7 +60,7 @@ export function CatalogComponentsManager() {
         onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-mass-planner"] })
     })
 
-    if (isLoading) return <LoadingScreen message="Loading Catalog Components..." />
+    if (isLoading) return <LoadingScreen message="Loading catalog components…" />
 
     const components: CatalogComponentRaw[] = data?.data || []
 
@@ -104,14 +105,14 @@ export function CatalogComponentsManager() {
     return (
         <div className="space-y-4">
             <div className="flex justify-between items-center">
-                <h3 className="text-lg font-medium">Mass Planner (Component Catalog)</h3>
+                <h3 className="text-lg font-medium">Component templates</h3>
                 <Dialog open={open} onOpenChange={setOpen}>
                     <DialogTrigger asChild>
-                        <Button onClick={openCreate}>Add Component Template</Button>
+                        <Button onClick={openCreate}>Add a component template</Button>
                     </DialogTrigger>
                     <DialogContent>
                         <DialogHeader>
-                            <DialogTitle>{editingId ? "Edit Component Template" : "New Component Template"}</DialogTitle>
+                            <DialogTitle>{editingId ? "Edit component template" : "New component template"}</DialogTitle>
                         </DialogHeader>
                         <div className="space-y-4 py-4">
                             <div className="space-y-2">
@@ -119,7 +120,7 @@ export function CatalogComponentsManager() {
                                 <Input value={formState.type} onChange={e => setFormState(prev => ({...prev, type: e.target.value}))} />
                             </div>
                             <div className="space-y-2">
-                                <Label>Display Name</Label>
+                                <Label>Display name</Label>
                                 <Input value={formState.name} onChange={e => setFormState(prev => ({...prev, name: e.target.value}))} />
                             </div>
                             <div className="space-y-2">
@@ -131,7 +132,7 @@ export function CatalogComponentsManager() {
                                 />
                             </div>
                             <Button className="w-full" onClick={handleSave} disabled={createMut.isPending || updateMut.isPending}>
-                                Save Template
+                                Save template
                             </Button>
                         </div>
                     </DialogContent>
@@ -139,7 +140,7 @@ export function CatalogComponentsManager() {
             </div>
             
             <p className="text-sm text-muted-foreground">
-                These templates are available to users inside the Canvas to quick-add nested internals to their Server or NAS Nodes.
+                These templates are available to users on the canvas to quick-add nested internals to their servers and NAS devices.
             </p>
 
             <div className="rounded-md border">
@@ -160,7 +161,7 @@ export function CatalogComponentsManager() {
                         )}
                         {components.map((comp) => (
                             <TableRow key={comp.id}>
-                                <TableCell className="font-medium capitalize">{comp.type}</TableCell>
+                                <TableCell className="font-medium">{hardwareTypeName(comp.type)}</TableCell>
                                 <TableCell>{comp.name}</TableCell>
                                 <TableCell>
                                     <code className="text-[10px] bg-muted px-1.5 py-0.5 rounded break-all">

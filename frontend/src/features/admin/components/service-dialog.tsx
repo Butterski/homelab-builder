@@ -74,11 +74,11 @@ export function ServiceDialog({ initialData, trigger }: ServiceDialogProps) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        {trigger ? trigger : <Button>Add Service</Button>}
+        {trigger ? trigger : <Button>Add a service</Button>}
       </DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>{isEditing ? "Edit Service" : "Add New Service"}</DialogTitle>
+          <DialogTitle>{isEditing ? "Edit service" : "Add a service"}</DialogTitle>
           <DialogDescription>
             {isEditing ? "Modify the existing service template." : "Create a new service template for the catalog."}
           </DialogDescription>
@@ -98,7 +98,7 @@ export function ServiceDialog({ initialData, trigger }: ServiceDialogProps) {
           </div>
 
           <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="description" className="text-right">Desc</Label>
+            <Label htmlFor="description" className="text-right">Description</Label>
             <Input id="description" className="col-span-3" {...form.register("description")} />
           </div>
           

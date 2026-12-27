@@ -23,10 +23,19 @@ const byName = (a: HardwareNode, b: HardwareNode) =>
  * name, else its first gateway by name. Sites come in order of anchor name.
  */
 export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edge[]): Site[] {
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const internetIds = new Set(nodes.filter(node => node.type === 'internet').map(node => node.id));
+  const byId = new Map<string, HardwareNode>();
+  const internetIds = new Set<string>();
+  for (const node of nodes) {
+    byId.set(node.id, node);
+    if (node.type === 'internet') internetIds.add(node.id);
+  }
   const onInternet = new Set<string>();
   const adjacent = new Map<string, string[]>();
+  const link = (from: string, to: string) => {
+    const list = adjacent.get(from);
+    if (list) list.push(to);
+    else adjacent.set(from, [to]);
+  };
   for (const edge of edges) {
     const kind = edge.data?.connection_type;
     if (kind === 'vpn' || kind === 'power') continue;
@@ -36,33 +45,38 @@ export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edg
       if (!internetIds.has(edge.target)) onInternet.add(edge.target);
       continue;
     }
-    adjacent.set(edge.source, [...(adjacent.get(edge.source) ?? []), edge.target]);
-    adjacent.set(edge.target, [...(adjacent.get(edge.target) ?? []), edge.source]);
+    link(edge.source, edge.target);
+    link(edge.target, edge.source);
   }
 
+  // The first of a group by name, in one pass instead of a sort.
+  const first = (best: HardwareNode | undefined, next: HardwareNode) =>
+    !best || byName(next, best) < 0 ? next : best;
   const seen = new Set<string>();
   const found: Array<{ anchor: HardwareNode; nodeIds: string[] }> = [];
   for (const node of nodes) {
     if (seen.has(node.id) || internetIds.has(node.id)) continue;
-    const members: HardwareNode[] = [];
     const queue = [node.id];
     seen.add(node.id);
-    while (queue.length > 0) {
-      const id = queue.shift()!;
-      members.push(byId.get(id)!);
-      for (const next of adjacent.get(id) ?? []) {
+    let linked: HardwareNode | undefined;
+    let router: HardwareNode | undefined;
+    let gateway: HardwareNode | undefined;
+    // The queue is never shortened: it ends as the group's members.
+    for (let head = 0; head < queue.length; head++) {
+      const member = byId.get(queue[head])!;
+      if (onInternet.has(member.id)) linked = first(linked, member);
+      if (GATEWAY_TYPES[member.type]) {
+        gateway = first(gateway, member);
+        if (member.type === 'router') router = first(router, member);
+      }
+      for (const next of adjacent.get(member.id) ?? []) {
         if (seen.has(next)) continue;
         seen.add(next);
         queue.push(next);
       }
     }
-    const gateways = members.filter(member => GATEWAY_TYPES[member.type]).sort(byName);
-    if (gateways.length === 0) continue;
-    const anchor =
-      [...members].sort(byName).find(member => onInternet.has(member.id)) ??
-      gateways.find(member => member.type === 'router') ??
-      gateways[0];
-    found.push({ anchor, nodeIds: members.map(member => member.id).sort() });
+    if (!gateway) continue;
+    found.push({ anchor: linked ?? router ?? gateway, nodeIds: queue.sort() });
   }
 
   found.sort((a, b) => byName(a.anchor, b.anchor));
@@ -70,6 +84,33 @@ export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edg
     const named = typeof anchor.details?.site_name === 'string' ? anchor.details.site_name.trim() : '';
     return { id: anchor.id, anchorId: anchor.id, name: named || `Site ${index + 1}`, nodeIds };
   });
+}
+
+const NO_SITES: Site[] = [];
+
+/** What the outlines were worked out from, per array of cables: the devices' ids, types, names and site names. */
+const outlined = new WeakMap<readonly Edge[], { key: string; sites: Site[] }>();
+
+/**
+ * The sites the canvas outlines: none unless there are two or more. Positions do not
+ * matter, so a moved device gives back the same array, and the walk is skipped
+ * while fewer than two gateways could make two sites.
+ */
+export function sitesToOutline(nodes: readonly HardwareNode[], edges: readonly Edge[]): Site[] {
+  let gateways = 0;
+  for (const node of nodes) if (GATEWAY_TYPES[node.type]) gateways++;
+  if (gateways < 2) return NO_SITES;
+  let key = '';
+  for (const node of nodes) {
+    const site = typeof node.details?.site_name === 'string' ? node.details.site_name : '';
+    key += `${node.id}\u0000${node.type}\u0000${node.name}\u0000${site}\u0001`;
+  }
+  const cached = outlined.get(edges);
+  if (cached && cached.key === key) return cached.sites;
+  const sites = computeSites(nodes, edges);
+  const result = sites.length >= 2 ? sites : NO_SITES;
+  outlined.set(edges, { key, sites: result });
+  return result;
 }
 
 /** The site of each node id. */

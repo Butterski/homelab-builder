@@ -70,7 +70,7 @@ describe('BackupsPanel on the builder store', () => {
   it('shows the holders and adds a first job to the settings', async () => {
     expect(await screen.findByRole('rowheader', { name: 'NAS' })).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith('/api/builds/b1/backups');
-    expect(screen.getByText('Backups are not checked yet')).toBeInTheDocument();
+    expect(screen.getByText(/^Backups are not checked yet\. A job copies/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add a job' }));
     const form = screen.getByRole('form', { name: 'Backup job' });

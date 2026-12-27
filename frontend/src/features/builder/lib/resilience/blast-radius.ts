@@ -3,7 +3,7 @@ import type { HardwareNode } from '../../../../types';
 import type { TrafficReport } from '../../../traffic/api/traffic';
 import { isPowerSource } from '../../../../lib/hardware-config';
 import { isGatewayNode } from '../gateways';
-import { isSecondaryHandle } from '../host-interfaces';
+import { isSecondaryHandle } from '../interface-handles';
 import { isPowerEdge, poeFeeds } from '../poe-feeds';
 import { POWER_IN_PREFIX, powerHandleIndex, powerInputCount } from '../power-ports';
 
@@ -440,19 +440,4 @@ export function dnsServersFrom(report: TrafficReport | undefined): DnsServer[] {
     }
   }
   return servers;
-}
-
-/** The sentence of the failure bar: what stops when one device fails. */
-export function blastSentence(result: BlastResult, nameOf: (id: string) => string): string {
-  const parts = [
-    [result.down.size - 1, 'devices stop'],
-    [result.cutOff.size, 'lose the network'],
-    [result.noInternet.size, 'lose the Internet'],
-    [result.guestsDown.length, 'guests stop'],
-  ] as const;
-  const said = parts.filter(([count]) => count > 0).map(([count, text]) => `${count} ${text}`);
-  let sentence = `If ${nameOf(result.failedId)} fails: ${said.length ? said.join(', ') : 'nothing else stops'}.`;
-  if (result.dnsLost) sentence += ' Names stop resolving.';
-  if (result.onBattery.size) sentence += ` ${[...result.onBattery].map(nameOf).join(', ')} run on battery.`;
-  return sentence;
 }

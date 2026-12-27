@@ -9,6 +9,7 @@ import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
 import { buildPowerWatts } from '../lib/power-totals';
 import { useAuth } from '../../auth/hooks/use-auth';
 import { energyOf, formatMoney, monthlyCost } from '../../../lib/energy';
+import { formatMemory, formatStorage } from '../../../lib/format';
 
 // Helper to safely parse strings like "16GB" to numbers
 const parseSpec = (val?: string | number): number => {
@@ -20,7 +21,7 @@ const parseSpec = (val?: string | number): number => {
 
 const getProgressColor = (percent: number) => {
   if (percent >= 90) return 'bg-destructive';
-  if (percent >= 75) return 'bg-amber-500';
+  if (percent >= 75) return 'bg-status-warn';
   return 'bg-primary';
 };
 
@@ -36,9 +37,9 @@ function ResourceBar({ icon: Icon, label, usage, percent }: ResourceBarProps) {
     <div className="space-y-1.5">
       <div className="flex justify-between items-center text-xs">
         <span className="flex items-center gap-1.5 text-muted-foreground">
-          <Icon className="size-3.5" /> {label}
+          <Icon className="size-3.5" aria-hidden="true" /> {label}
         </span>
-        <span className="font-mono font-medium">{usage}</span>
+        <span className="font-mono">{usage}</span>
       </div>
       <Progress
         value={Math.min(percent, 100)}
@@ -51,6 +52,7 @@ function ResourceBar({ icon: Icon, label, usage, percent }: ResourceBarProps) {
 
 export const LiveResourceDashboard = memo(function LiveResourceDashboard() {
   const hardwareNodes = useBuilderStore(state => state.hardwareNodes);
+  const propertiesOpen = useBuilderStore(state => state.selectedNodeId !== null);
   const [isExpanded, setIsExpanded] = useState(false);
 
   const stats = useMemo(() => {
@@ -127,88 +129,86 @@ export const LiveResourceDashboard = memo(function LiveResourceDashboard() {
   if (!stats.hasCompute && stats.totalPowerDraw === 0) return null;
 
   const maxPercent = Math.max(stats.cpuPercent, stats.ramPercent, stats.storagePercent);
-
-  let lightColor = 'bg-green-500';
-  let cardBorder = 'border-border';
-
-  if (maxPercent >= 90) {
-    lightColor = 'bg-red-500';
-    cardBorder = 'border-destructive shadow-[0_0_10px_rgba(239,68,68,0.3)]';
-  } else if (maxPercent >= 75) {
-    lightColor = 'bg-orange-500';
-    cardBorder = 'border-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.3)]';
-  } else if (maxPercent >= 60) {
-    lightColor = 'bg-yellow-500';
-  }
+  const level = maxPercent >= 90 ? 'over' : maxPercent >= 75 ? 'high' : 'ok';
 
   return (
+    // Placed by CanvasSideColumn, above the properties panel.
     <div
-      className="builder-resource-dashboard pointer-events-auto absolute right-4 top-4 z-50 transition-[top,right] duration-300 max-md:bottom-4 max-md:top-auto"
-      data-hide-export="true"
+      className={cn(
+        'pointer-events-auto shrink-0',
+        // A phone has no room for both: the open properties panel takes the screen.
+        propertiesOpen && 'max-md:hidden',
+      )}
     >
       <Card
         className={cn(
-          `overflow-hidden bg-card shadow-none transition-[width] duration-300 ${isExpanded ? 'w-[min(320px,calc(100vw-2rem))]' : 'w-48'}`,
-          cardBorder,
+          'overflow-hidden bg-card shadow-none',
+          isExpanded ? 'w-[min(320px,calc(100vw-2rem))]' : 'w-max',
+          level === 'over' ? 'border-destructive' : level === 'high' ? 'border-status-warn' : 'border-border',
         )}
       >
         <button
           type="button"
-          className="flex justify-between items-center p-2 px-3 w-full hover:bg-muted/50"
+          className="flex w-full items-center justify-between gap-2 p-2 px-3 hover:bg-muted/50"
           onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          title="Resource usage"
         >
-          <div className="flex items-center gap-2 text-sm font-semibold">
+          <span className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold">
             <Activity
               className={cn(
                 'size-4',
-                maxPercent >= 90
-                  ? 'text-destructive'
-                  : maxPercent >= 75
-                    ? 'text-orange-500'
-                    : 'text-primary',
+                level === 'over' ? 'text-destructive' : level === 'high' ? 'text-status-warn' : 'text-primary',
               )}
+              aria-hidden="true"
             />
-            <span className="builder-resource-label">Resource Usage</span>
-            <span className={cn('ml-1 inline-flex size-2 shrink-0 rounded-full', lightColor)} />
-          </div>
+            <span className="builder-resource-label">Resource usage</span>
+            <span
+              className={cn(
+                'inline-flex size-2 shrink-0 rounded-full',
+                level === 'over' ? 'bg-destructive' : level === 'high' ? 'bg-status-warn' : 'bg-status-ok',
+              )}
+              aria-hidden="true"
+            />
+          </span>
           <span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground">
             {isExpanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
           </span>
         </button>
 
         {isExpanded && (
-          <CardContent className="p-4 pt-2 space-y-4">
+          <CardContent className="space-y-4 p-4 pt-2">
             <ResourceBar
               icon={Cpu}
-              label="CPU Threads"
+              label="CPU threads"
               usage={`${stats.usedCpuThreads} / ${stats.totalCpuThreads}`}
               percent={stats.cpuPercent}
             />
             <ResourceBar
               icon={Package}
-              label="Memory (RAM)"
-              usage={`${Math.round((stats.usedRamMb / 1024) * 10) / 10}G / ${Math.round((stats.totalRamMb / 1024) * 10) / 10}G`}
+              label="Memory"
+              usage={`${formatMemory(stats.usedRamMb)} / ${formatMemory(stats.totalRamMb)}`}
               percent={stats.ramPercent}
             />
             <ResourceBar
               icon={HardDrive}
               label="Storage"
-              usage={`${stats.usedStorageGb}G / ${stats.totalStorageGb}G`}
+              usage={`${formatStorage(stats.usedStorageGb)} / ${formatStorage(stats.totalStorageGb)}`}
               percent={stats.storagePercent}
             />
 
             {stats.totalPowerDraw > 0 && (
-              <div className="pt-2 mt-2 border-t space-y-2">
-                <div className="flex justify-between items-center text-xs">
+              <div className="mt-2 space-y-2 border-t pt-3 text-xs">
+                <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <Activity className="size-3.5" /> Power Draw
+                    <Activity className="size-3.5" aria-hidden="true" /> Power draw
                   </span>
-                  <span className="font-mono font-medium">{stats.totalPowerDraw} W</span>
+                  <span className="font-mono">{stats.totalPowerDraw} W</span>
                 </div>
-                <div className="flex justify-between items-center text-xs uppercase font-bold text-muted-foreground bg-muted/30 p-2 rounded-md">
-                  <span>Est. Monthly</span>
-                  <span className="text-foreground tracking-wide font-mono">
-                    {formatMoney(monthlyCost(stats.totalPowerDraw, energy.rate), energy.currency)} / mo
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Est. monthly</span>
+                  <span className="font-mono">
+                    {formatMoney(monthlyCost(stats.totalPowerDraw, energy.rate), energy.currency)} a month
                   </span>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { Loader2 } from 'lucide-react';
@@ -396,9 +396,6 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
 export function HistoryDialog() {
   const open = useHistoryPanel(state => state.open);
   const setOpen = useHistoryPanel(state => state.setOpen);
-
-  // Leaving the builder closes it, so it does not open again with another build.
-  useEffect(() => () => setOpen(false), [setOpen]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

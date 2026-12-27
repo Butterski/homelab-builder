@@ -1,4 +1,4 @@
-import { useState, useMemo, type CSSProperties } from 'react';
+import { useState, useMemo } from 'react';
 import { useBuilderStore } from '../store/builder-store';
 import { Card } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
@@ -7,10 +7,11 @@ import { Button } from '../../../components/ui/button';
 import { buildPowerWatts, heatBtuPerHour, nodePowerWatts } from '../lib/power-totals';
 import { useAuth } from '../../auth/hooks/use-auth';
 import { CURRENCIES, DEFAULT_ENERGY, energyOf, formatMoney, monthlyCost as monthlyCostOf } from '../../../lib/energy';
-import { Zap, Info, ChevronDown } from 'lucide-react';
+import { Info, ChevronDown } from 'lucide-react';
 import { isPowerSource } from '../../../lib/hardware-config';
 import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
 import { cn } from '../../../lib/utils';
+import { FIELD_LABEL } from './panel-styles';
 
 type DevicePower = { id: string; name: string; power: number };
 
@@ -175,113 +176,30 @@ export function PowerUsagePanel() {
     });
   };
 
+  const figure = 'font-mono text-foreground';
+
+  // One scroll area, the library's own: a second one inside it cut off its last lines.
   return (
-    <div className="flex flex-col h-full overflow-y-auto">
-      {/* Header */}
-      <div className="sticky top-0 z-10 p-3 border-b border-border/50 bg-background">
-        <div className="flex items-center gap-2">
-          <Zap className="size-4 text-primary shrink-0" />
-          <div>
-            <h2 className="text-sm font-bold">Power Usage</h2>
-            <p className="text-[10px] text-muted-foreground leading-tight">Consumption</p>
-          </div>
-        </div>
-      </div>
+    <div className="space-y-3">
+      <h2 className="text-sm font-semibold">Power usage</h2>
 
-      {/* Content */}
-      <div className="flex-1 space-y-2 p-3">
-        {/* Quick Stats - Single Row */}
-        <div className="bg-secondary/40 rounded-lg p-2.5 space-y-1.5 text-[11px]">
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Total:</span>
-            <span className="font-bold text-primary">{stats.totalPower}W</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Month:</span>
-            <span className="font-bold">{formatMoney(monthly, energy.currency)}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Year:</span>
-            <span className="font-bold">{formatMoney(monthly * 12, energy.currency)}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Heat:</span>
-            <span className="font-mono">{heatBtu} BTU/h</span>
-          </div>
-        </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border p-2.5 text-xs">
+        <dt className="text-muted-foreground">Total</dt>
+        <dd className={cn('text-right', figure)}>{stats.totalPower} W</dd>
+        <dt className="text-muted-foreground">A month</dt>
+        <dd className={cn('text-right', figure)}>{formatMoney(monthly, energy.currency)}</dd>
+        <dt className="text-muted-foreground">A year</dt>
+        <dd className={cn('text-right', figure)}>{formatMoney(monthly * 12, energy.currency)}</dd>
+        <dt className="text-muted-foreground">Heat</dt>
+        <dd className={cn('text-right', figure)}>{heatBtu} BTU/h</dd>
+      </dl>
 
-        {/* Electricity Rate */}
-        <div className="space-y-1.5">
-          <Label htmlFor="power-energy-rate" className="text-[10px] font-semibold block">
-            Rate per kWh
-          </Label>
-          <div className="flex gap-1.5">
-            <Input
-              id="power-energy-rate"
-              type="number"
-              value={rateDraft ?? String(energy.rate)}
-              onChange={e => setRateDraft(e.target.value)}
-              onBlur={commitRate}
-              onKeyDown={e => {
-                if (e.key === 'Enter') commitRate();
-              }}
-              step={0.01}
-              min={0}
-              max={MAX_ENERGY_RATE}
-              className="h-7 text-xs flex-1"
-            />
-            <select
-              aria-label="Currency"
-              value={energy.currency}
-              onChange={e => commitEnergy({ rate: energy.rate, currency: e.target.value })}
-              className="h-7 rounded-md border border-input bg-background px-1 text-xs"
-            >
-              {(CURRENCIES as readonly string[]).includes(energy.currency) ? null : (
-                <option value={energy.currency}>{energy.currency}</option>
-              )}
-              {CURRENCIES.map(code => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-            </select>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => commitEnergy(DEFAULT_ENERGY)}
-              className="text-[9px] h-7 px-2"
-            >
-              Reset
-            </Button>
-          </div>
-          <p className="text-[9px] text-muted-foreground leading-tight">
-            US: 0.12-0.14 · EU: 0.20-0.30 · AU: 0.25-0.35
-          </p>
-        </div>
-
-        {/* Pie Chart Toggle */}
-        {stats.totalPower > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowChart(!showChart)}
-            className="w-full text-xs h-7"
-          >
-            {showChart ? 'Hide' : 'Show'} Distribution
-          </Button>
-        )}
-
-        {/* Power Distribution Visualization - Optional */}
-        {showChart && stats.totalPower > 0 && (
-          <Card className="p-2 border">
-            <PowerPieChart stats={stats} colors={PIE_COLORS} />
-          </Card>
-        )}
-
-        {/* Power sources: their load is written by the server on save. */}
-        {powerSources.length > 0 && (
-          <div className="space-y-1.5">
-            <h3 className="px-1 text-[10px] font-bold uppercase tracking-wide">Power sources</h3>
+      {/* Power sources, right under the totals they feed: their load is written by the server on save.
+          One short row each, so the list stays in view in a short library. */}
+      {powerSources.length > 0 && (
+        <section className="space-y-1.5" aria-label="Power sources">
+          <h3 className="text-xs font-semibold">Power sources</h3>
+          <ul className="divide-y rounded-lg border text-xs">
             {powerSources.map(node => {
               const load = node.details?.power_load;
               const capacity = load?.capacity_w ?? null;
@@ -289,166 +207,212 @@ export function PowerUsagePanel() {
               const percent =
                 load && capacity ? Math.min(100, Math.round((load.load_w / capacity) * 100)) : 0;
               return (
-                <div
-                  key={node.id}
-                  className="rounded-lg border border-secondary/30 bg-secondary/20 p-2 text-[11px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold">{node.name}</p>
-                      <p className="text-[9px] text-muted-foreground">{hardwareTypeName(node.type)}</p>
-                    </div>
-                    <span className={cn('shrink-0 font-bold', over ? 'text-red-400' : 'text-primary')}>
-                      {load ? `${load.load_w}${capacity !== null ? `/${capacity}` : ''} W` : '—'}
+                <li key={node.id} className="space-y-1 px-2.5 py-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium">{node.name}</span>
+                    <span className={cn('shrink-0 font-mono', over ? 'text-destructive' : 'text-foreground')}>
+                      {load ? `${load.load_w}${capacity !== null ? ` / ${capacity}` : ''} W` : '—'}
                     </span>
                   </div>
-                  <div
-                    className="node-resource-track"
-                    style={{ '--node-accent': '#ef4444' } as CSSProperties}
-                  >
+                  <div className="h-1 overflow-hidden rounded-full bg-muted">
                     <div
-                      className={cn('node-resource-bar', over ? 'node-resource-over' : '')}
+                      className={cn('h-full rounded-full', over ? 'bg-destructive' : 'bg-primary')}
                       style={{ width: `${percent}%` }}
                     />
                   </div>
-                  <p className="mt-1 text-[9px] text-muted-foreground">
-                    Sockets: {load ? `${load.sockets_used}/${load.sockets}` : '—'}
+                  <p className="text-[11px] text-muted-foreground">
+                    {hardwareTypeName(node.type)},{' '}
+                    {load ? `${load.sockets_used} of ${load.sockets} sockets used` : 'load appears after the next save'}
                   </p>
-                </div>
+                </li>
               );
             })}
-          </div>
-        )}
+          </ul>
+        </section>
+      )}
 
-        {/* Device Assignment - Compact */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-[10px] font-bold uppercase tracking-wide">Devices</h3>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="size-4 p-0"
-              title="PSU wattage × 0.3-0.5 = typical draw"
-            >
-              <Info className="size-3" />
-            </Button>
-          </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="power-energy-rate" className={FIELD_LABEL}>
+          Rate per kWh
+        </Label>
+        <div className="flex gap-1.5">
+          <Input
+            id="power-energy-rate"
+            type="number"
+            value={rateDraft ?? String(energy.rate)}
+            onChange={e => setRateDraft(e.target.value)}
+            onBlur={commitRate}
+            onKeyDown={e => {
+              if (e.key === 'Enter') commitRate();
+            }}
+            step={0.01}
+            min={0}
+            max={MAX_ENERGY_RATE}
+            className="h-7 flex-1 font-mono text-xs"
+          />
+          <select
+            aria-label="Currency"
+            value={energy.currency}
+            onChange={e => commitEnergy({ rate: energy.rate, currency: e.target.value })}
+            className="h-7 rounded-md border border-input bg-background px-1 text-xs"
+          >
+            {(CURRENCIES as readonly string[]).includes(energy.currency) ? null : (
+              <option value={energy.currency}>{energy.currency}</option>
+            )}
+            {CURRENCIES.map(code => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => commitEnergy(DEFAULT_ENERGY)}
+            className="h-7 px-2 text-xs"
+            title="Back to 0.15 USD per kWh"
+          >
+            Reset
+          </Button>
+        </div>
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Typical: 0.12–0.14 in the US, 0.20–0.30 in the EU, 0.25–0.35 in Australia.
+        </p>
+      </div>
 
-          {hardwareNodes.length === 0 ? (
-            <p className="text-[9px] text-muted-foreground p-2 text-center">Add nodes to assign power</p>
-          ) : (
-            <div className="space-y-1">
-              {hardwareNodes.map(node => {
-                const currentPower = node.power_draw || 0;
-                const isExpanded = expandedNodeId === node.id;
-                const tip = POWER_TIPS[node.type];
-                const [minTip, maxTip] = tip || [0, 0];
-                const avgTip = tip ? Math.round((minTip + maxTip) / 2) : 0;
+      {stats.totalPower > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setShowChart(!showChart)}
+          aria-expanded={showChart}
+          className="h-7 w-full text-xs"
+        >
+          {showChart ? 'Hide distribution' : 'Show distribution'}
+        </Button>
+      )}
 
-                return (
-                  <div key={node.id}>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedNodeId(isExpanded ? null : node.id)}
-                      className={`w-full p-2 flex items-center justify-between rounded-lg text-left text-[11px] transition-colors ${
-                        currentPower > 0
-                          ? 'bg-primary/10 border border-primary/30 hover:bg-primary/15'
-                          : 'bg-secondary/20 border border-secondary/30 hover:bg-secondary/30'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold truncate">{node.name}</p>
-                        <p className="text-[9px] text-muted-foreground capitalize">{node.type.replace('_', ' ')}</p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className={`font-bold ${currentPower > 0 ? 'text-primary' : 'text-muted-foreground'}`}>
-                          {currentPower}W
-                        </span>
-                        <ChevronDown
-                          className={`size-3.5 text-muted-foreground transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                        />
-                      </div>
-                    </button>
+      {showChart && stats.totalPower > 0 && (
+        <Card className="border p-2">
+          <PowerPieChart stats={stats} colors={PIE_COLORS} />
+        </Card>
+      )}
 
-                    {/* Expanded - Compact */}
-                    {isExpanded && (
-                      <div className="bg-secondary/20 rounded-b-lg p-2 border border-t-0 border-secondary/30 space-y-2">
-                        {/* Input */}
-                        <div>
-                          <Label className="text-[9px] font-semibold">Draw (W)</Label>
-                          <Input
-                            type="number"
-                            value={currentPower}
-                            onChange={e =>
-                              handlePowerUpdate(node.id, Math.max(0, parseInt(e.target.value, 10) || 0))
-                            }
-                            step={5}
-                            min={0}
-                            className="h-6 text-xs"
-                          />
-                        </div>
+      <section className="space-y-1.5" aria-label="Devices">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold">Devices</h3>
+          <span
+            className="inline-flex text-muted-foreground"
+            title="A power supply's rating times 0.3 to 0.5 is a typical draw."
+            aria-label="A power supply's rating times 0.3 to 0.5 is a typical draw."
+          >
+            <Info className="size-3.5" aria-hidden="true" />
+          </span>
+        </div>
 
-                        {/* Slider */}
-                        <input
-                          type="range"
-                          min={0}
-                          max={Math.max(300, (maxTip || 0) * 2)}
+        {hardwareNodes.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Add devices to plan their power.</p>
+        ) : (
+          <div className="space-y-1">
+            {hardwareNodes.map(node => {
+              const currentPower = node.power_draw || 0;
+              const isExpanded = expandedNodeId === node.id;
+              const tip = POWER_TIPS[node.type];
+              const [minTip, maxTip] = tip || [0, 0];
+              const avgTip = tip ? Math.round((minTip + maxTip) / 2) : 0;
+
+              return (
+                <div key={node.id} className="rounded-lg border">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedNodeId(isExpanded ? null : node.id)}
+                    aria-expanded={isExpanded}
+                    className="flex w-full items-center justify-between rounded-lg p-2 text-left text-xs transition-colors hover:bg-muted/50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{node.name}</p>
+                      <p className="text-[11px] text-muted-foreground">{hardwareTypeName(node.type)}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className={cn('font-mono', currentPower > 0 ? 'text-foreground' : 'text-muted-foreground')}>
+                        {currentPower} W
+                      </span>
+                      <ChevronDown
+                        className={`size-3.5 text-muted-foreground ${isExpanded ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="space-y-2 border-t p-2">
+                      <div className="space-y-1">
+                        <Label htmlFor={`power-draw-${node.id}`} className={FIELD_LABEL}>
+                          Draw (W)
+                        </Label>
+                        <Input
+                          id={`power-draw-${node.id}`}
+                          type="number"
                           value={currentPower}
                           onChange={e =>
-                            handlePowerUpdate(node.id, parseFloat(e.target.value))
+                            handlePowerUpdate(node.id, Math.max(0, parseInt(e.target.value, 10) || 0))
                           }
-                          className="w-full h-1.5 accent-primary cursor-pointer"
+                          step={5}
+                          min={0}
+                          className="h-7 font-mono text-xs"
                         />
+                      </div>
 
-                        {/* Buttons - Stacked if needed */}
-                        {tip && tip[0] > 0 && (
-                          <div className="flex gap-1 flex-wrap">
-                            {([['Min', minTip], ['Avg', avgTip], ['Max', maxTip]] as const).map(([label, watts]) => (
+                      <input
+                        type="range"
+                        aria-label={`Draw of ${node.name}`}
+                        min={0}
+                        max={Math.max(300, (maxTip || 0) * 2)}
+                        value={currentPower}
+                        onChange={e => handlePowerUpdate(node.id, parseFloat(e.target.value))}
+                        className="h-1.5 w-full cursor-pointer accent-primary"
+                      />
+
+                      {tip && tip[0] > 0 && (
+                        <>
+                          <div className="flex flex-wrap gap-1">
+                            {([['Idle', minTip], ['Typical', avgTip], ['Peak', maxTip]] as const).map(([label, watts]) => (
                               <Button
                                 key={label}
                                 variant="outline"
                                 size="sm"
                                 onClick={() => handlePowerUpdate(node.id, watts)}
-                                className="flex-1 min-w-fit text-[9px] h-6 px-2"
+                                className="h-6 min-w-fit flex-1 px-2 text-[11px]"
                               >
-                                {label}: {watts}W
+                                {label} {watts} W
                               </Button>
                             ))}
                           </div>
-                        )}
-
-                        {/* Inline Tips - Super compact */}
-                        {tip && tip[0] > 0 && (
-                          <div className="text-[9px] text-muted-foreground bg-background/60 rounded p-1.5 space-y-1">
-                            <p className="font-semibold">Typical Range</p>
-                            <div className="grid grid-cols-2 gap-1 text-[8px]">
-                              <span>Idle: ~{minTip}W</span>
-                              <span>Peak: ~{maxTip}W</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Top Consumers - One line each */}
-        {stats.devicePowers.length > 0 && (
-          <div className="text-[10px] space-y-1 pt-1 border-t border-border/30">
-            <p className="font-semibold text-muted-foreground uppercase tracking-wide text-[9px]">Top Draw</p>
-            {stats.devicePowers.slice(0, 3).map(item => (
-              <div key={item.id} className="flex justify-between items-center text-[10px] px-1">
-                <span className="truncate flex-1">{item.name}</span>
-                <span className="font-bold text-primary">{item.power}W</span>
-              </div>
-            ))}
+                          <p className="text-[11px] text-muted-foreground">
+                            Typically about {minTip} W idle and {maxTip} W at its peak.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
-      </div>
+      </section>
+
+      {stats.devicePowers.length > 0 && (
+        <section className="space-y-1 border-t pt-2 text-xs" aria-label="Top draw">
+          <h3 className="font-semibold">Top draw</h3>
+          {stats.devicePowers.slice(0, 3).map(item => (
+            <div key={item.id} className="flex items-center justify-between gap-2">
+              <span className="flex-1 truncate">{item.name}</span>
+              <span className="font-mono">{item.power} W</span>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

@@ -33,7 +33,7 @@ export function IntegrationsPanel({ buildId, onProposal }: IntegrationsPanelProp
   return (
     <section className="shrink-0 border-t px-4 py-2" aria-label="Integrations">
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="text-xs font-bold uppercase tracking-wider">Integrations</h3>
+        <h3 className="text-xs font-semibold">Integrations</h3>
         {/* With nothing connected the section is this one line. */}
         {integrations.length === 0 ? (
           <button

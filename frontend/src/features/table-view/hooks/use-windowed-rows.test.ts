@@ -12,6 +12,16 @@ describe('windowOf', () => {
     expect(window.padTop + (window.end - window.start) * 52.7 + window.padBottom).toBeCloseTo(200 * 52.7);
   });
 
+  it('counts the lines under some rows, so the spacers still add up', () => {
+    // 100 rows of 50 px; rows 0 and 1 carry a 100 px line under them.
+    const extras = new Float64Array(101);
+    for (let index = 1; index <= 100; index++) extras[index] = index >= 2 ? 200 : 100;
+    // At 400 px, rows 0 and 1 (300 px together) are above: the view starts at row 4 (top 400).
+    const window = windowOf(100, 400, 200, 50, 0, extras);
+    expect(window).toMatchObject({ start: 4, end: 9, padTop: 400 });
+    expect(window.padTop + (window.end - window.start) * 50 + window.padBottom).toBe(100 * 50 + 200);
+  });
+
   it('stays inside the table at both ends', () => {
     expect(windowOf(5, 0, 600, 36, 10)).toEqual({ start: 0, end: 5, padTop: 0, padBottom: 0 });
     expect(windowOf(100, 1e6, 600, 36, 10)).toMatchObject({ start: 100, end: 100, padBottom: 0 });

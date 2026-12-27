@@ -75,12 +75,12 @@ it('gives up the fixed address for DHCP, and auto removes the mode again', () =>
 });
 
 it('adds a guest without an address of its own', () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add a guest' }));
   fireEvent.change(screen.getByPlaceholderText('e.g. nginx'), { target: { value: 'Bridge' } });
   fireEvent.change(screen.getByRole('combobox', { name: 'Address mode' }), {
     target: { value: 'none' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Add Container' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add container' }));
 
   const added = useBuilderStore.getState().hardwareNodes[0].vms!.find(vm => vm.name === 'Bridge');
   expect(added?.ip).toBeUndefined();

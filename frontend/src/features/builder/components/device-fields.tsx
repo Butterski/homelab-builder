@@ -1,10 +1,12 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import type { HardwareNode, HardwareSpec } from '../../../types';
 import { DEVICE_CATEGORIES, deviceCategoryOf } from '../lib/device-categories';
 import { UPLINK_KIND_LABELS, wanDevices } from '../lib/wan';
 import { useBuilderStore } from '../store/builder-store';
+import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 
 const selectClass =
   'h-8 w-full rounded-md border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50';
@@ -33,7 +35,9 @@ export const DeviceKindField = memo(function DeviceKindField({ node }: { node: H
   if (node.type !== 'device') return null;
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor="device-kind">Kind</Label>
+      <Label htmlFor="device-kind" className={FIELD_LABEL}>
+        Kind
+      </Label>
       <select
         id="device-kind"
         className={selectClass}
@@ -58,18 +62,23 @@ const mbps = (value: string) => {
 
 /** The provider's line on the device that connects to it. */
 export const InternetLineFields = memo(function InternetLineFields({ node }: { node: HardwareNode }) {
-  const isWan = useBuilderStore(state =>
-    wanDevices(state.hardwareNodes, state.edges).some(device => device.id === node.id),
+  // Worked out when the devices or cables change, not on every store update.
+  const { hardwareNodes, edges } = useBuilderStore(
+    useShallow(state => ({ hardwareNodes: state.hardwareNodes, edges: state.edges })),
+  );
+  const isWan = useMemo(
+    () => wanDevices(hardwareNodes, edges).some(device => device.id === node.id),
+    [hardwareNodes, edges, node.id],
   );
   const { locked, write } = useDetailWriter(node.id);
   if (!isWan) return null;
   const details = node.details ?? {};
   return (
-    <fieldset className="space-y-2 rounded-md border p-3">
-      <legend className="px-1 text-xs font-semibold">Internet line</legend>
-      <div className="grid grid-cols-2 gap-2">
+    <fieldset className="space-y-2 border-t pt-3">
+      <legend className={`${SECTION_HEADING} float-left mb-2 w-full`}>Internet line</legend>
+      <div className="clear-left grid grid-cols-2 gap-2">
         <div className="space-y-1">
-          <Label htmlFor="line-down" className="text-xs">
+          <Label htmlFor="line-down" className={FIELD_LABEL}>
             Download (Mbps)
           </Label>
           <Input
@@ -83,7 +92,7 @@ export const InternetLineFields = memo(function InternetLineFields({ node }: { n
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="line-up" className="text-xs">
+          <Label htmlFor="line-up" className={FIELD_LABEL}>
             Upload (Mbps)
           </Label>
           <Input
@@ -98,7 +107,7 @@ export const InternetLineFields = memo(function InternetLineFields({ node }: { n
         </div>
       </div>
       <div className="space-y-1">
-        <Label htmlFor="line-kind" className="text-xs">
+        <Label htmlFor="line-kind" className={FIELD_LABEL}>
           Kind
         </Label>
         <select

@@ -221,7 +221,7 @@ export function InventoryPanel() {
           type="button"
           onClick={toggle}
           aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-bold uppercase tracking-wider hover:cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-semibold hover:cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           <ChevronDown
             className={cn('size-3 shrink-0 transition-transform', !open && '-rotate-90')}

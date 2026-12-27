@@ -3,7 +3,8 @@ import type { GameInstance, GameProfile, HardwareNode, Service } from '../../../
 import { checkConnection } from '../connection-rules';
 import { buildGameServerPlan } from './game-server-plan';
 import { buildHomelabPlan } from './homelab-plan';
-import { diskSizes, poolUsableGb, storagePoolsOf } from '../storage';
+import { diskSizes, storagePoolsOf } from '../storage';
+import { poolUsableGb } from '../pool-layouts';
 import {
   buildLanPartyPlan,
   circuitsNeeded,

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../../../components/ui/button';
 import {
@@ -13,6 +14,7 @@ import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { Textarea } from '../../../components/ui/textarea';
 import { ApiError } from '../../../lib/api';
+import { cn } from '../../../lib/utils';
 import {
   useBuildGalleryEntry,
   useSubmitToGallery,
@@ -20,12 +22,41 @@ import {
   type GalleryEntry,
 } from '../api/gallery';
 
-function statusLine(entry: GalleryEntry): string {
-  if (entry.status === 'approved') return 'Published';
-  if (entry.status === 'rejected') {
-    return entry.moderation_note ? `Not accepted: ${entry.moderation_note}` : 'Not accepted';
-  }
-  return 'Waiting for review';
+const STATUS: Record<GalleryEntry['status'], { word: string; dot: string }> = {
+  approved: { word: 'Published', dot: 'bg-status-ok' },
+  pending: { word: 'Waiting for review', dot: 'bg-status-warn' },
+  rejected: { word: 'Not accepted', dot: 'bg-destructive' },
+};
+
+/** Where the entry stands: a status word, and what it means for the owner. */
+function EntryStatus({ entry, onClose }: { entry: GalleryEntry; onClose: () => void }) {
+  const { word, dot } = STATUS[entry.status];
+  return (
+    <div role="status" className="space-y-1 border-y py-3 text-sm">
+      <p className="flex items-center gap-2 font-medium">
+        <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', dot)} />
+        {word}
+      </p>
+      {entry.status === 'rejected' && entry.moderation_note && (
+        <p>
+          <span className="text-muted-foreground">The reviewer wrote: </span>
+          {entry.moderation_note}
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        {entry.status === 'approved' && (
+          <>
+            Anyone can see it and copy it into their projects.{' '}
+            <Link to={`/gallery/${entry.id}`} className="app-link text-foreground" onClick={onClose}>
+              Open it in the gallery
+            </Link>
+          </>
+        )}
+        {entry.status === 'pending' && 'It appears in the gallery once an admin approves it.'}
+        {entry.status === 'rejected' && 'Change the build or the text and submit it again.'}
+      </p>
+    </div>
+  );
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -93,9 +124,9 @@ function PublishForm({
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-lg">
         <form onSubmit={onSubmit}>
-          <DialogHeader>
+          <DialogHeader className="pr-6 text-left">
             <DialogTitle>Publish to gallery</DialogTitle>
             <DialogDescription>
               The gallery shows a copy of the canvas without your inventory, MAC addresses and notes. It
@@ -103,11 +134,7 @@ function PublishForm({
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
-            {entry && (
-              <p className="text-sm" role="status">
-                {statusLine(entry)}
-              </p>
-            )}
+            {entry && <EntryStatus entry={entry} onClose={onClose} />}
             <div className="grid gap-1.5">
               <Label htmlFor="gallery-title">Title</Label>
               <Input
@@ -135,14 +162,14 @@ function PublishForm({
               </p>
             )}
           </div>
-          <DialogFooter>
+          <DialogFooter className="gap-2 sm:space-x-0">
             {entry && (
               <Button type="button" variant="outline" onClick={onWithdraw} disabled={busy}>
-                Withdraw
+                Withdraw from gallery
               </Button>
             )}
             <Button type="submit" disabled={busy || title.trim().length < 3}>
-              {entry ? 'Submit again' : 'Submit'}
+              {entry ? 'Submit again for review' : 'Submit for review'}
             </Button>
           </DialogFooter>
         </form>
