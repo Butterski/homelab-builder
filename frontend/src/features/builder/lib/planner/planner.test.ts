@@ -222,8 +222,13 @@ describe('buildLanPartyPlan', () => {
 
     // Two tables get a circuit each; the small gear goes to whichever is lighter.
     expect(tables.map(table => table.details.circuit).sort()).toEqual(['c1', 'c2']);
+    // The line's speed is on the router that dials out.
+    expect(plan.nodes.find(node => node.type === 'router')?.details).toMatchObject({
+      uplink_down_mbps: 500,
+      uplink_up_mbps: 50,
+    });
     expect(plan.gaming_plan).toEqual({
-      uplink: { down_mbps: 500, up_mbps: 50, cgnat: '', public_host: '' },
+      uplink: { cgnat: '', public_host: '' },
       power: {
         mains_voltage: 230,
         circuits: [
@@ -328,7 +333,16 @@ describe('buildGameServerPlan', () => {
 
     expect(plan.kind).toBe('game_server');
     expectDrawable(plan);
-    expect(plan.nodes.map(node => node.type)).toEqual(['modem', 'router', 'minipc']);
+    // The outside world is an Internet node cabled to the router, not a modem named Internet.
+    expect(plan.nodes.map(node => node.type)).toEqual(['internet', 'router', 'minipc']);
+    expect(plan.nodes.some(node => node.type === 'modem')).toBe(false);
+    expect(plan.edges[0]).toMatchObject({
+      source: plan.nodes[0].id,
+      source_handle: 'eth0',
+      target: plan.nodes[1].id,
+      target_handle: 'target-0',
+      type: 'ethernet',
+    });
     const host = plan.nodes[2];
     // Valheim for 10 needs 4608 MB and 2.5 cores: an 8 GB, 4-core mini PC has room.
     expect(host.details).toMatchObject({ ram: 8, cpu: 4 });
@@ -339,9 +353,8 @@ describe('buildGameServerPlan', () => {
       exposure: 'port_forward',
       port_offset: 0,
     });
+    expect(plan.nodes[1].details).toMatchObject({ uplink_down_mbps: 300, uplink_up_mbps: 20 });
     expect(plan.gaming_plan?.uplink).toEqual({
-      down_mbps: 300,
-      up_mbps: 20,
       cgnat: 'no',
       public_host: '',
     });

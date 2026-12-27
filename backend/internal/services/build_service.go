@@ -401,7 +401,7 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		"server": true, "server_v2": true, "vps": true, "pc": true, "minipc": true,
 		"sbc": true, "nas": true, "iot": true, "ups": true, "pdu": true, "power_outlet": true, "rack": true,
 		"disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true,
-		nodeTypeConsole: true, nodeTypeLANTable: true,
+		nodeTypeConsole: true, nodeTypeLANTable: true, nodeTypeDevice: true, nodeTypeInternet: true,
 	}
 	vmIDs := make(map[string]struct{})
 	// A message names a device as the user sees it; the id stands in only for
@@ -442,6 +442,16 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		}
 	}
 
+	internetNodes := 0
+	for _, node := range nodes {
+		if node.Type == nodeTypeInternet {
+			internetNodes++
+		}
+	}
+	if internetNodes > 1 {
+		issues = append(issues, "a build has at most one Internet node")
+	}
+
 	for _, node := range nodes {
 		if node.ParentID == nil || *node.ParentID == "" {
 			continue
@@ -469,7 +479,7 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 	allowedEdgeTypes := map[string]bool{"": true, "ethernet": true, "wireless": true, "vpn": true, wiring.EdgeTypePower: true}
 	connectsFreely := map[string]bool{
 		"router": true, "switch": true, "modem": true, "firewall": true,
-		"server_v2": true, "vps": true, "iot": true,
+		"server_v2": true, "vps": true, "iot": true, nodeTypeInternet: true,
 	}
 	nestedOnly := map[string]bool{"disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true, "rack": true}
 	seenPairs := make(map[string]struct{}, len(edges))
@@ -542,6 +552,9 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		isWifiClient := isWifiAssociation(source.Type, target.Type)
 		if nestedOnly[source.Type] || nestedOnly[target.Type] {
 			issues = append(issues, fmt.Sprintf("%s->%s connects a nested-only component", nameOf(edge.Source), nameOf(edge.Target)))
+		}
+		if issue := internetLinkIssue(source, target, edge.Type); issue != "" {
+			issues = append(issues, issue)
 		}
 		if !isWifiClient && !connectsFreely[source.Type] && !connectsFreely[target.Type] {
 			issues = append(issues, fmt.Sprintf("%s and %s must connect through a router, switch, firewall, modem, or gateway", nameOf(edge.Source), nameOf(edge.Target)))

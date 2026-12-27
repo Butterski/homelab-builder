@@ -29,6 +29,7 @@ const (
 // VPS runs elsewhere.
 var noPowerInputTypes = map[string]bool{
 	"power_outlet": true, "rack": true, "disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true, "vps": true,
+	"internet": true,
 }
 
 var defaultOutlets = map[string]int{"ups": 6, "pdu": 8, "power_outlet": 2}

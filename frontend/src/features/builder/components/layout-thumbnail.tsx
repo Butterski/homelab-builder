@@ -3,7 +3,7 @@ import { cn } from '../../../lib/utils';
 import type { LayoutPicture } from '../lib/layout';
 
 /** Device types that carry the network; they are drawn stronger so the structure reads at a glance. */
-const NETWORK_GEAR = new Set(['modem', 'router', 'firewall', 'switch', 'access_point']);
+const NETWORK_GEAR = new Set(['modem', 'router', 'firewall', 'switch', 'access_point', 'internet']);
 
 interface LayoutThumbnailProps {
   picture: LayoutPicture;

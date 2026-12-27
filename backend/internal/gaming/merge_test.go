@@ -7,7 +7,7 @@ import (
 
 func venuePlan() Plan {
 	return Plan{
-		Uplink: Uplink{DownMbps: 300, UpMbps: 20, CGNAT: "no", PublicHost: "play.example.org"},
+		Uplink: Uplink{CGNAT: "no", PublicHost: "play.example.org"},
 		Power: Power{MainsVoltage: 230, Circuits: []Circuit{
 			{ID: "c1", Label: "Hall", BreakerAmps: 16},
 			{ID: "c2", Label: "Stage", BreakerAmps: 10},
@@ -19,16 +19,16 @@ func venuePlan() Plan {
 func TestMergePlan_SetsWhatIsNamedAndKeepsTheRest(t *testing.T) {
 	// Numbers arrive from JSON as float64.
 	merged, err := MergePlan(venuePlan(), map[string]any{
-		"uplink": map[string]any{"up_mbps": float64(50)},
+		"uplink": map[string]any{"cgnat": "yes"},
 		"event":  map[string]any{"hours": float64(36)},
 	})
 	if err != nil {
 		t.Fatalf("MergePlan: %v", err)
 	}
-	if merged.Uplink.UpMbps != 50 || merged.Event.Hours != 36 {
+	if merged.Uplink.CGNAT != "yes" || merged.Event.Hours != 36 {
 		t.Errorf("named keys were not set: %+v", merged)
 	}
-	if merged.Uplink.DownMbps != 300 || merged.Uplink.PublicHost != "play.example.org" || merged.Event.Date != "2026-11-14" || len(merged.Power.Circuits) != 2 {
+	if merged.Uplink.PublicHost != "play.example.org" || merged.Event.Date != "2026-11-14" || len(merged.Power.Circuits) != 2 {
 		t.Errorf("other keys must stay: %+v", merged)
 	}
 }
@@ -54,23 +54,24 @@ func TestMergePlan_ListsAreReplacedAndNullClears(t *testing.T) {
 }
 
 func TestMergePlan_StartsFromAnEmptyPlan(t *testing.T) {
-	merged, err := MergePlan(Plan{}, map[string]any{"uplink": map[string]any{"up_mbps": float64(20)}})
+	merged, err := MergePlan(Plan{}, map[string]any{"uplink": map[string]any{"cgnat": "no"}})
 	if err != nil {
 		t.Fatalf("MergePlan: %v", err)
 	}
-	if merged.Uplink.UpMbps != 20 || merged.Power.Circuits == nil {
+	if merged.Uplink.CGNAT != "no" || merged.Power.Circuits == nil {
 		t.Errorf("merged = %+v", merged)
 	}
 }
 
 func TestMergePlan_RejectsWhatThePlanCannotHold(t *testing.T) {
 	cases := map[string]map[string]any{
-		"unknown section":  {"venue": map[string]any{"name": "Hall"}},
-		"unknown setting":  {"uplink": map[string]any{"speed": float64(20)}},
-		"wrong type":       {"uplink": map[string]any{"up_mbps": "fast"}},
-		"invalid value":    {"uplink": map[string]any{"cgnat": "maybe"}},
-		"duplicate id":     {"power": map[string]any{"circuits": []any{map[string]any{"id": "c1", "breaker_amps": float64(16)}, map[string]any{"id": "c1", "breaker_amps": float64(16)}}}},
-		"breaker too weak": {"power": map[string]any{"circuits": []any{map[string]any{"id": "c1", "breaker_amps": float64(0)}}}},
+		"unknown section":   {"venue": map[string]any{"name": "Hall"}},
+		"unknown setting":   {"uplink": map[string]any{"speed": float64(20)}},
+		"wrong type":        {"uplink": map[string]any{"cgnat": float64(1)}},
+		"speed in the plan": {"uplink": map[string]any{"up_mbps": float64(20)}},
+		"invalid value":     {"uplink": map[string]any{"cgnat": "maybe"}},
+		"duplicate id":      {"power": map[string]any{"circuits": []any{map[string]any{"id": "c1", "breaker_amps": float64(16)}, map[string]any{"id": "c1", "breaker_amps": float64(16)}}}},
+		"breaker too weak":  {"power": map[string]any{"circuits": []any{map[string]any{"id": "c1", "breaker_amps": float64(0)}}}},
 	}
 	for name, patch := range cases {
 		if _, err := MergePlan(venuePlan(), patch); err == nil {
@@ -79,7 +80,7 @@ func TestMergePlan_RejectsWhatThePlanCannotHold(t *testing.T) {
 	}
 	// The message tells the caller what a plan does hold.
 	_, err := MergePlan(Plan{}, map[string]any{"uplink": map[string]any{"speed": float64(20)}})
-	if err == nil || !strings.Contains(err.Error(), "up_mbps") {
+	if err == nil || !strings.Contains(err.Error(), "public_host") {
 		t.Errorf("the error should list the settings: %v", err)
 	}
 }
@@ -91,7 +92,7 @@ func TestDiffPlans(t *testing.T) {
 	}
 
 	after := venuePlan()
-	after.Uplink.UpMbps = 50
+	after.Uplink.PublicHost = "lan.example.org"
 	after.Uplink.CGNAT = "yes"
 	after.Power.Circuits[1].BreakerAmps = 16
 	after.Event.Date = ""
@@ -104,8 +105,8 @@ func TestDiffPlans(t *testing.T) {
 	if len(changes) != 4 {
 		t.Fatalf("expected four changes, got %+v", changes)
 	}
-	if up := fields["uplink.up_mbps"]; up.Before != float64(20) || up.After != float64(50) {
-		t.Errorf("upload change = %+v", up)
+	if host := fields["uplink.public_host"]; host.Before != "play.example.org" || host.After != "lan.example.org" {
+		t.Errorf("public host change = %+v", host)
 	}
 	if nat := fields["uplink.cgnat"]; nat.Before != "no" || nat.After != "yes" {
 		t.Errorf("cgnat change = %+v", nat)

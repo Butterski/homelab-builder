@@ -391,7 +391,7 @@ describe('applyProposal', () => {
   });
 
   it('undo also takes back a rename, a kind and a plan the proposal changed', async () => {
-    const plan = { uplink: { down_mbps: 300, up_mbps: 20, cgnat: 'no', public_host: '' } };
+    const plan = { uplink: { cgnat: 'no', public_host: '' } };
     vi.mocked(proposalApi.apply).mockResolvedValueOnce({
       build: {
         ...serverBuild(4, { nas: true }),

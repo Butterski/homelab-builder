@@ -60,7 +60,8 @@ func TestGamingTools_PlanAGameServerEndToEnd(t *testing.T) {
 			{"op":"add_node","ref":"host","type":"minipc","name":"Game Host","details":{"cpu":8,"ram":16}},
 			{"op":"connect","source":"router","target":"host"},
 			{"op":"add_vm","host":"host","catalog_service_id":"`+valheim.ServiceID+`","players":10,"exposure":"port_forward"},
-			{"op":"set_plan","plan":{"uplink":{"up_mbps":20,"cgnat":"yes"}}}
+			{"op":"update_node","node":"router","details":{"uplink_down_mbps":300,"uplink_up_mbps":20}},
+			{"op":"set_plan","plan":{"uplink":{"cgnat":"yes"}}}
 		]}`))
 	if err != nil {
 		t.Fatalf("propose_changes: %v", err)
@@ -76,7 +77,7 @@ func TestGamingTools_PlanAGameServerEndToEnd(t *testing.T) {
 		t.Fatalf("port forwarding behind carrier-grade NAT should be flagged: %s", proposed.Text())
 	}
 	changes := result["changes"].(map[string]any)
-	if counts := changes["counts"].(map[string]any); counts["plan_changed"] != float64(2) || counts["vms_added"] != float64(1) {
+	if counts := changes["counts"].(map[string]any); counts["plan_changed"] != float64(1) || counts["vms_added"] != float64(1) {
 		t.Fatalf("counts = %v", counts)
 	}
 
@@ -121,7 +122,7 @@ func TestGamingTools_PlanAGameServerEndToEnd(t *testing.T) {
 	if build["kind"] != "game_server" {
 		t.Fatalf("get_build kind = %v", build["kind"])
 	}
-	if plan := build["gaming_plan"].(map[string]any)["uplink"].(map[string]any); plan["cgnat"] != "yes" || plan["up_mbps"] != float64(20) {
+	if plan := build["gaming_plan"].(map[string]any)["uplink"].(map[string]any); plan["cgnat"] != "yes" || plan["up_mbps"] != nil {
 		t.Fatalf("get_build plan = %v", build["gaming_plan"])
 	}
 	if !strings.Contains(view.Text(), `"game":{"profile":"valheim","players":10,"exposure":"port_forward","port_offset":0}`) {

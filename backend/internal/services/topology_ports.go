@@ -20,12 +20,12 @@ const TargetHandle = "target-0"
 
 var dynamicPortTypes = map[string]bool{
 	"server": true, "server_v2": true, "firewall": true, "vps": true,
-	"router": true, "switch": true, "modem": true,
+	"router": true, "switch": true, "modem": true, nodeTypeInternet: true,
 }
 
 var defaultPortCounts = map[string]int{
 	"router": 4, "switch": 4, "server": 4, "server_v2": 4,
-	"firewall": 4, "vps": 2, "modem": 4,
+	"firewall": 4, "vps": 2, "modem": 4, nodeTypeInternet: 2,
 }
 
 // guestHostNodeTypes can run virtual machines, containers and services. A
@@ -54,7 +54,7 @@ var componentTypes = map[string]bool{"disk": true, "gpu": true, "cpu": true, "hb
 // hubNodeTypes may be cabled to anything; every other pair needs one of them.
 var hubNodeTypes = map[string]bool{
 	"router": true, "switch": true, "modem": true, "firewall": true,
-	"server_v2": true, "vps": true, "iot": true,
+	"server_v2": true, "vps": true, "iot": true, nodeTypeInternet: true,
 }
 
 var uncabledNodeTypes = map[string]bool{
@@ -126,7 +126,10 @@ func ValidHandles(nodeType string, details map[string]any) []string {
 	}
 	var handles []string
 	if !wiring.IsPowerSource(nodeType) {
-		handles = append(handles, TargetHandle)
+		// The Internet node has bottom ports only: nothing is upstream of it.
+		if nodeType != nodeTypeInternet {
+			handles = append(handles, TargetHandle)
+		}
 		for i := range PortCount(nodeType, details) {
 			handles = append(handles, fmt.Sprintf("eth%d", i))
 		}

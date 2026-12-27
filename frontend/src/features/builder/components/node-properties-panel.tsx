@@ -5,7 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
-import { X, Trash2, AlertCircle, Wand2, AlertTriangle, ChevronDown, Save } from 'lucide-react';
+import { X, Trash2, AlertCircle, Wand2, AlertTriangle, ChevronDown, Save, Route } from 'lucide-react';
+import { SiteNameField } from './site-name-field';
 import { toast } from 'sonner';
 import type { BuilderTag, HardwareNode, HardwareSpec } from '../../../types';
 import { ADDRESS_MODES, addressModeOf, type AddressMode } from '../../../lib/address-mode';
@@ -14,6 +15,7 @@ import { InternalComponentManager } from './internal-component-manager';
 import { GamingNodeFields } from '../../gaming/components/gaming-node-fields';
 import { PowerFields } from './power-fields';
 import { PortSettingsEditor } from './port-settings-editor';
+import { DeviceKindField, InternetLineFields } from './device-fields';
 import { NodeAssetField } from '../../inventory/components/node-asset-field';
 import {
   canNodeHostVMs,
@@ -547,6 +549,18 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
             </span>
           </CardTitle>
           <div className="flex items-center gap-1">
+            {isNetworkNode(selectedNode.type) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => useBuilderStore.getState().startPath(selectedNode.id)}
+                className="size-6 rounded-full hover:bg-primary/10 hover:text-primary"
+                title="Path to another device"
+                aria-label="Path to another device"
+              >
+                <Route className="size-4" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -588,6 +602,10 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
               placeholder={isRack ? 'e.g. Main Rack' : 'e.g. Main Router'}
             />
           </div>
+
+          <DeviceKindField node={selectedNode} />
+
+          <SiteNameField nodeId={selectedNode.id} />
 
           <IconPicker
             value={selectedNode.details?.icon}
@@ -682,6 +700,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           <PowerFields node={selectedNode} />
 
           <PortSettingsEditor node={selectedNode} />
+
+          <InternetLineFields node={selectedNode} />
 
           {/* ── Rack-specific properties ── */}
           {isRack && (

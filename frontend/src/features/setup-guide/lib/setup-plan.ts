@@ -192,7 +192,7 @@ function depths(nodes: HardwareNode[], cables: SetupLink[]): Map<string, number>
   }
   const depth = new Map<string, number>();
   const queue = nodes
-    .filter(node => node.type === 'router' || node.type === 'modem')
+    .filter(node => node.type === 'router' || node.type === 'modem' || node.type === 'internet')
     .map(node => node.id);
   for (const id of queue) depth.set(id, 0);
   for (let index = 0; index < queue.length; index += 1) {
@@ -256,9 +256,14 @@ function rackSection(nodes: HardwareNode[]): SetupSection | null {
 
 function cablingSection(nodes: HardwareNode[], links: SetupLink[]): SetupSection | null {
   const byId = new Map(nodes.map(node => [node.id, node]));
-  // Power cables are not part of the network wiring.
+  // Power cables are not part of the network wiring; the Internet link is the provider's line.
   const known = links.filter(
-    link => link.type !== 'power' && byId.has(link.source) && byId.has(link.target),
+    link =>
+      link.type !== 'power' &&
+      byId.has(link.source) &&
+      byId.has(link.target) &&
+      byId.get(link.source)!.type !== 'internet' &&
+      byId.get(link.target)!.type !== 'internet',
   );
   const tunnels = known.filter(link => link.type === 'vpn');
   const wifi = known.filter(
@@ -369,6 +374,7 @@ function networkSection(nodes: HardwareNode[]): SetupSection | null {
         !node.ip &&
         node.type !== 'router' &&
         node.type !== 'modem' &&
+        node.type !== 'internet' &&
         node.type !== 'vps' &&
         addressModeLabel(addressModeOf(node.details)) === null,
     )

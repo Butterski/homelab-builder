@@ -136,7 +136,7 @@ describe('ProposalReviewPanel', () => {
           },
           plan: [
             { field: 'kind', before: 'homelab', after: 'game_server' },
-            { field: 'uplink.up_mbps', before: 0, after: 20 },
+            { field: 'uplink.public_host', before: '', after: 'play.example.org' },
             { field: 'uplink.cgnat', before: '', after: 'no' },
             {
               field: 'power.circuits',
@@ -157,7 +157,7 @@ describe('ProposalReviewPanel', () => {
     expect(within(plan).getByText('Planned as:')).toBeInTheDocument();
     expect(within(plan).getByText('Homelab')).toBeInTheDocument();
     expect(within(plan).getByText('Game server')).toBeInTheDocument();
-    expect(within(plan).getByText('Upload (Mbps):')).toBeInTheDocument();
+    expect(within(plan).getByText('Address friends connect to:')).toBeInTheDocument();
     expect(within(plan).getByText('Carrier-grade NAT:')).toBeInTheDocument();
     expect(within(plan).getByText('Power circuits:')).toBeInTheDocument();
     expect(within(plan).getByText('Hall 16 A, c2 10 A')).toBeInTheDocument();

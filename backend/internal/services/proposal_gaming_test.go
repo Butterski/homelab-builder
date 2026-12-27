@@ -31,7 +31,7 @@ func TestProposal_SetPlanAloneIsAChange(t *testing.T) {
 	f := newProposalFixture(t)
 
 	proposal := f.propose(t, TopologyOp{Op: "set_plan", Kind: "game_server", Plan: map[string]any{
-		"uplink": map[string]any{"up_mbps": float64(20), "cgnat": "no"},
+		"uplink": map[string]any{"public_host": "play.example.org", "cgnat": "no"},
 	}})
 	if proposal.Summary != "3 plan settings changed" {
 		t.Fatalf("default summary = %q", proposal.Summary)
@@ -43,8 +43,8 @@ func TestProposal_SetPlanAloneIsAChange(t *testing.T) {
 	if change, ok := fieldChange(diff.Plan, "kind"); !ok || change.Before != "homelab" || change.After != "game_server" {
 		t.Fatalf("kind change = %+v", diff.Plan)
 	}
-	if change, ok := fieldChange(diff.Plan, "uplink.up_mbps"); !ok || change.After != float64(20) {
-		t.Fatalf("upload change = %+v", diff.Plan)
+	if change, ok := fieldChange(diff.Plan, "uplink.public_host"); !ok || change.After != "play.example.org" {
+		t.Fatalf("public host change = %+v", diff.Plan)
 	}
 
 	// Nothing is written until the owner applies it.
@@ -58,8 +58,8 @@ func TestProposal_SetPlanAloneIsAChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	edited.GamingPlan.Uplink.PublicHost = "play.example.org"
-	edited.GamingPlan.Uplink.UpMbps = 5
+	edited.GamingPlan.Uplink.CGNAT = "yes"
+	edited.GamingPlan.Event.Hours = 12
 	if _, err := f.builds.UpdateAndCalculate(f.build.ID, f.userID, edited, f.ip); err != nil {
 		t.Fatalf("owner edit: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestProposal_SetPlanAloneIsAChange(t *testing.T) {
 		t.Fatalf("kind after apply = %q", applied.Kind)
 	}
 	// The patch sets what it names and leaves the owner's later edit alone.
-	if plan.Uplink.UpMbps != 20 || plan.Uplink.CGNAT != "no" || plan.Uplink.PublicHost != "play.example.org" {
+	if plan.Event.Hours != 12 || plan.Uplink.CGNAT != "no" || plan.Uplink.PublicHost != "play.example.org" {
 		t.Fatalf("plan after apply = %+v", plan.Uplink)
 	}
 }

@@ -16,6 +16,7 @@ import { Button } from '../../../components/ui/button';
 import { Cable, LockKeyhole, Radio, Settings2, Wifi, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
 import { Label } from '../../../components/ui/label';
+import { lineLabel } from '../lib/wan';
 import { Input } from '../../../components/ui/input';
 import {
   Select,
@@ -55,6 +56,8 @@ const WIRELESS_COLORS: Record<string, string> = {
 
 /** A cable's buttons stay this long after the pointer left it, so it can reach them. */
 const HOVER_LINGER_MS = 160;
+
+type LineEnd = Parameters<typeof lineLabel>[0];
 
 const NO_NODES: Node[] = [];
 const allNodes = (state: ReactFlowState) => state.nodes;
@@ -137,6 +140,12 @@ export function CustomEdge({
     state => !!(state.nodeLookup.get(source)?.selected || state.nodeLookup.get(target)?.selected),
   );
   const isHighlighted = selected || isNodeSelected;
+  // A cable to the Internet node is the provider's line: its badge names the line's speed.
+  const internetLine = useStore(state => {
+    const from = state.nodeLookup.get(source)?.data as LineEnd | undefined;
+    const to = state.nodeLookup.get(target)?.data as LineEnd | undefined;
+    return from?.type === 'internet' || to?.type === 'internet' ? lineLabel(from, to) : null;
+  });
 
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
@@ -252,7 +261,7 @@ export function CustomEdge({
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
   const showBadge = isPower
     ? showControls
-    : showControls || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
+    : showControls || !!internetLine || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
   const edgeColor = isPower
     ? POWER_COLOR
     : isVpn
@@ -389,6 +398,8 @@ export function CustomEdge({
                 <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
                   <Wifi className="size-2.5" /> {wirelessStandard}
                 </span>
+              ) : internetLine ? (
+                <span className="text-primary font-semibold">{internetLine}</span>
               ) : (
                 <span className="text-primary font-semibold">{speed}</span>
               )}

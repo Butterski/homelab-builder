@@ -43,6 +43,7 @@ export interface Forest {
 
 /** How close a device type usually is to the internet. Lower is further up. */
 const UPSTREAM_RANK: Partial<Record<HardwareType, number>> = {
+  internet: -1,
   modem: 0,
   router: 1,
   firewall: 2,
@@ -55,6 +56,7 @@ const UPSTREAM_RANK: Partial<Record<HardwareType, number>> = {
 
 /** The order device types are listed in when nothing else decides. */
 const TYPE_ORDER: Partial<Record<HardwareType, number>> = {
+  internet: -1,
   modem: 0,
   router: 1,
   firewall: 2,
@@ -75,6 +77,7 @@ const TYPE_ORDER: Partial<Record<HardwareType, number>> = {
   pdu: 17,
   cpu: 18,
   rack: 19,
+  device: 20,
 };
 
 /** A cable beats Wi-Fi, Wi-Fi beats a tunnel, and a power feed comes last. */

@@ -16,10 +16,9 @@ type Plan struct {
 	Event  Event  `json:"event"`
 }
 
-// Uplink describes the internet line. Zero speeds mean "not filled in".
+// Uplink describes what the canvas cannot show about the internet line. Its
+// speeds are details of the device cabled to the provider (the WAN line).
 type Uplink struct {
-	DownMbps float64 `json:"down_mbps"`
-	UpMbps   float64 `json:"up_mbps"`
 	// CGNAT is "yes", "no" or "" when the owner does not know. Behind
 	// carrier-grade NAT a port forward on the home router is not reachable.
 	CGNAT string `json:"cgnat"`
@@ -48,7 +47,6 @@ type Event struct {
 
 const (
 	maxCircuits     = 32
-	maxMbps         = 100000
 	maxEventHours   = 24 * 14
 	maxPublicHost   = 253
 	maxCircuitID    = 40
@@ -64,9 +62,6 @@ var (
 // strings and an empty, non-nil circuit list. It never fills in defaults, so a
 // plan that is stored and read back is unchanged.
 func (p Plan) Normalize() (Plan, error) {
-	if p.Uplink.DownMbps < 0 || p.Uplink.DownMbps > maxMbps || p.Uplink.UpMbps < 0 || p.Uplink.UpMbps > maxMbps {
-		return p, fmt.Errorf("uplink speeds must be between 0 and %d Mbps", maxMbps)
-	}
 	switch p.Uplink.CGNAT {
 	case "", "yes", "no":
 	default:

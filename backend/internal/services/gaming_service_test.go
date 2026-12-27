@@ -151,7 +151,7 @@ func TestGamingService_GameServerPlan(t *testing.T) {
 	if err := tx.Create(&user).Error; err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	plan := &gaming.Plan{Uplink: gaming.Uplink{DownMbps: 300, UpMbps: 20, CGNAT: "no", PublicHost: "play.example.org"}}
+	plan := &gaming.Plan{Uplink: gaming.Uplink{CGNAT: "no", PublicHost: "play.example.org"}}
 	build, err := builds.Create(user.ID, SyncGraphInput{Name: "Friends server", Kind: "game_server", GamingPlan: plan})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -165,7 +165,7 @@ func TestGamingService_GameServerPlan(t *testing.T) {
 	saved, err := builds.UpdateAndCalculate(build.ID, user.ID, SyncGraphInput{
 		Name: "Friends server", Revision: build.Revision,
 		Nodes: []NodeDTO{
-			{ID: modem, Type: "modem", Name: "Modem", Details: map[string]any{"ports": float64(2)}},
+			{ID: modem, Type: "modem", Name: "Modem", Details: map[string]any{"ports": float64(2), "uplink_down_mbps": float64(300), "uplink_up_mbps": float64(20)}},
 			{ID: router, Type: "router", Name: "Router", IP: "192.168.1.1", Details: map[string]any{"dhcp_enabled": true, "ports": float64(4)}},
 			{ID: host, Type: "server_v2", Name: "Game Host", Details: map[string]any{"cpu": float64(8), "ram": float64(32)}, VMs: []VMDTO{
 				{ID: valheim, Name: "Valheim", Type: "container", Status: "running", CPUCores: 2.5, RAMMB: 4608, Details: instance("valheim", 10, "port_forward")},
@@ -206,7 +206,7 @@ func TestGamingService_GameServerPlan(t *testing.T) {
 	if forward.RouterName != "Router" || forward.TargetIP != hostIP || forward.ExternalPort != 2456 || forward.Proto != "udp" {
 		t.Fatalf("forward = %+v", forward)
 	}
-	if report.Servers[0].Address != "play.example.org:2456" || report.Uplink.NeededUpMbps != 1.5 {
+	if report.Servers[0].Address != "play.example.org:2456" || report.Uplink.NeededUpMbps != 1.5 || report.Uplink.UpMbps != 20 || report.Uplink.DownMbps != 300 {
 		t.Fatalf("address %q, uplink %+v", report.Servers[0].Address, report.Uplink)
 	}
 

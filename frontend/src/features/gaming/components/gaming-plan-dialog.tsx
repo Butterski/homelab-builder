@@ -11,11 +11,12 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { cn } from '../../../lib/utils';
-import type { BuildKind, GamingPlan, PowerCircuit } from '../../../types';
+import type { BuildKind, GamingPlan, HardwareSpec, PowerCircuit } from '../../../types';
 import { useBuilderStore } from '../../builder/store/builder-store';
 import { useGamingReport } from '../api/gaming';
 import { BUILD_KINDS, completePlan, isGamingKind } from '../lib/kind';
 import { GamingReportView } from './gaming-report';
+import { wanDevices } from '../../builder/lib/wan';
 
 type Tab = 'report' | 'plan';
 
@@ -72,6 +73,21 @@ export const GamingPlanDialog = memo(function GamingPlanDialog({
   // build, and a selector runs on every change of the store, a drag included.
   const unsaved = useBuilderStore(state => open && state.hasUnsavedChanges());
   const [tab, setTab] = useState<Tab>('report');
+  // The line's speed lives on the device that connects to the provider.
+  const wan = useBuilderStore(state =>
+    open ? wanDevices(state.hardwareNodes, state.edges)[0] : undefined,
+  );
+  const locked = useBuilderStore(
+    state => state.proposalPreview !== null || state.buildStatus !== 'ready',
+  );
+  const updateHardware = useBuilderStore(state => state.updateHardware);
+  const setLine = (key: 'uplink_down_mbps' | 'uplink_up_mbps', value: number) => {
+    if (!wan || locked) return;
+    const details: HardwareSpec = { ...wan.details };
+    if (value > 0) details[key] = value;
+    else delete details[key];
+    updateHardware(wan.id, { details });
+  };
 
   const plan = completePlan(storedPlan);
   const { data: report, isLoading, isError } = useGamingReport(buildId, revision, open);
@@ -176,24 +192,34 @@ export const GamingPlanDialog = memo(function GamingPlanDialog({
               <fieldset className="space-y-3">
                 <legend className="text-sm font-semibold">Internet line</legend>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field id="plan-down" label="Download (Mbps)">
-                    <Input
-                      id="plan-down"
-                      type="number"
-                      min={0}
-                      value={plan.uplink.down_mbps || ''}
-                      onChange={event => setUplink({ down_mbps: toNumber(event.target.value) })}
-                    />
-                  </Field>
-                  <Field id="plan-up" label="Upload (Mbps)">
-                    <Input
-                      id="plan-up"
-                      type="number"
-                      min={0}
-                      value={plan.uplink.up_mbps || ''}
-                      onChange={event => setUplink({ up_mbps: toNumber(event.target.value) })}
-                    />
-                  </Field>
+                  {wan ? (
+                    <>
+                      <Field id="plan-down" label="Download (Mbps)" hint={`Set on ${wan.name}.`}>
+                        <Input
+                          id="plan-down"
+                          type="number"
+                          min={0}
+                          disabled={locked}
+                          value={wan.details?.uplink_down_mbps || ''}
+                          onChange={event => setLine('uplink_down_mbps', toNumber(event.target.value))}
+                        />
+                      </Field>
+                      <Field id="plan-up" label="Upload (Mbps)">
+                        <Input
+                          id="plan-up"
+                          type="number"
+                          min={0}
+                          disabled={locked}
+                          value={wan.details?.uplink_up_mbps || ''}
+                          onChange={event => setLine('uplink_up_mbps', toNumber(event.target.value))}
+                        />
+                      </Field>
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted-foreground sm:col-span-2">
+                      Add an Internet node or a modem to the canvas to set the line&apos;s speed.
+                    </p>
+                  )}
                   <Field
                     id="plan-cgnat"
                     label="Public IPv4 address"

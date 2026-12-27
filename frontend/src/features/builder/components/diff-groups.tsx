@@ -8,8 +8,6 @@ import type { BuildKind, PowerCircuit } from '../../../types';
 
 const PLAN_LABELS: Record<string, string> = {
   kind: 'Planned as',
-  'uplink.down_mbps': 'Download (Mbps)',
-  'uplink.up_mbps': 'Upload (Mbps)',
   'uplink.cgnat': 'Carrier-grade NAT',
   'uplink.public_host': 'Address friends connect to',
   'power.mains_voltage': 'Mains voltage',
@@ -23,6 +21,9 @@ const ASSET_LABELS: Record<string, string> = {
   'details.inventory_label': 'Machine from your inventory',
   'details.inventory_item_id': 'Inventory item',
   'details.proxmox_node': 'Proxmox host',
+  'details.uplink_down_mbps': 'Download (Mbps)',
+  'details.uplink_up_mbps': 'Upload (Mbps)',
+  'details.uplink_kind': 'Line',
   disk_gb: 'Disk',
   notes: 'Notes',
 };

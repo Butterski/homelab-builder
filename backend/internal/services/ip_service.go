@@ -228,6 +228,8 @@ var nonNetworkTypes = map[string]bool{
 	"disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true, "pdu": true, "power_outlet": true, "ups": true, "rack": true,
 	// A LAN table has no address of its own: its seats take leases from the pool.
 	nodeTypeLANTable: true,
+	// The Internet node is the outside world and ends every walk.
+	nodeTypeInternet: true,
 }
 
 func ipInGatewaySubnet(ipValue string, gatewayValue string, maskValue string) bool {
@@ -426,7 +428,7 @@ func planIPAM(nodes []models.Node, edges []models.Edge) ipamPlan {
 			return false
 		}
 		d := detailsByID[id]
-		return n.Type == "router" || n.Type == "modem" || d.PublicIP != "" || d.NetworkZone == "wan" || d.NetworkZone == "cloud"
+		return n.Type == "router" || n.Type == "modem" || n.Type == nodeTypeInternet || d.PublicIP != "" || d.NetworkZone == "wan" || d.NetworkZone == "cloud"
 	}
 
 	// Adjacency from edges (as connection lists per node). NAT-capable gateway

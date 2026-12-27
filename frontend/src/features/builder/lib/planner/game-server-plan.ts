@@ -1,6 +1,6 @@
 import type { GameExposure, GamingPlan, Service } from '../../../../types';
 import { arrangePlan } from './arrange';
-import { gameHost, gameServerVM, gameService, nextPortOffsets } from './game-hosts';
+import { gameHost, gameServerVM, gameService, lineDetails, nextPortOffsets } from './game-hosts';
 import type { GameServerAnswers, Plan, PlannedEdge, PlannedNode, PlannedVM } from './types';
 import { randomUUID } from '../../../../lib/uuid';
 
@@ -48,24 +48,24 @@ export function buildGameServerPlan(
       subnet_mask: '255.255.255.0',
       network_zone: 'lan',
       planner_role: 'gateway',
+      ...lineDetails(answers),
     },
     vms: [],
     internal_components: [],
   };
-  const modem: PlannedNode = {
+  const internet: PlannedNode = {
     id: randomUUID(),
-    type: 'modem',
+    type: 'internet',
     name: 'Internet',
     x: 80,
     y: 80,
-    power_draw: 8,
-    details: { ports: 2, network_zone: 'wan', planner_role: 'internet' },
+    details: { ports: 2, planner_role: 'internet' },
     vms: [],
     internal_components: [],
   };
-  nodes.push(modem, router);
+  nodes.push(internet, router);
   edges.push({
-    source: modem.id,
+    source: internet.id,
     source_handle: 'eth0',
     target: routerID,
     target_handle: 'target-0',
@@ -113,8 +113,6 @@ export function buildGameServerPlan(
 
   const gaming_plan: GamingPlan = {
     uplink: {
-      down_mbps: Math.max(0, answers.downMbps || 0),
-      up_mbps: Math.max(0, answers.upMbps || 0),
       cgnat: answers.cgnat,
       public_host: '',
     },

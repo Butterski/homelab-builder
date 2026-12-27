@@ -40,6 +40,12 @@ func newTrafficFixture() *trafficFixture {
 				})},
 			}},
 		},
+		// One site: the lab router sits behind the home router.
+		Edges: []models.Edge{
+			{SourceNodeID: routerA, TargetNodeID: routerB, Type: "ethernet"},
+			{SourceNodeID: routerA, TargetNodeID: pc, Type: "ethernet"},
+			{SourceNodeID: routerB, TargetNodeID: server, Type: "ethernet"},
+		},
 	}
 	a, b := routerA.String(), routerB.String()
 	plan := &AddressPlan{

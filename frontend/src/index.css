@@ -629,6 +629,17 @@
   stroke-dasharray: none;
 }
 
+.network-zone-site .network-zone-fill {
+  opacity: 0;
+}
+
+.network-zone-site .network-zone-outline {
+  stroke: #64748b;
+  stroke-width: 2;
+  stroke-opacity: 0.5;
+  stroke-dasharray: 8 6;
+}
+
 .network-zone-firewall .network-zone-outline {
   stroke-width: 3;
   stroke-opacity: 0.52;
@@ -1336,6 +1347,13 @@
 /* Devices the assistant's last step was about, while it is still working. */
 .react-flow__node.assistant-focus {
   outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  outline-offset: 5px;
+  border-radius: 14px;
+}
+
+/* A hop of the path open in the path bar. Static: nothing on the canvas animates for ever. */
+.react-flow__node.path-hop {
+  outline: 2px solid var(--accent);
   outline-offset: 5px;
   border-radius: 14px;
 }

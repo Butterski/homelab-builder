@@ -49,7 +49,7 @@ import { GamingPlanDialog } from './gaming-plan-dialog';
 import { GamingReportView } from './gaming-report';
 
 const plan = {
-  uplink: { down_mbps: 300, up_mbps: 20, cgnat: '' as const, public_host: '' },
+  uplink: { cgnat: '' as const, public_host: '' },
   power: { mains_voltage: 230, circuits: [{ id: 'c1', label: 'Hall', breaker_amps: 16 }] },
   event: { date: '', hours: 24 },
 };
@@ -62,6 +62,9 @@ beforeEach(() => {
     gamingPlan: plan,
     availableServices: [{ id: 'svc-valheim', name: 'Valheim Server', game: valheim }],
     hardwareNodes: [],
+    edges: [],
+    proposalPreview: null,
+    buildStatus: 'ready',
     setBuildKind: vi.fn(),
     setGamingPlan: vi.fn(),
     updateVM: vi.fn(),
@@ -280,11 +283,31 @@ describe('GamingPlanDialog', () => {
 
     // A game server plan has no venue to describe.
     expect(screen.queryByText('Power at the venue')).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('Upload (Mbps)'), '5');
+    await user.selectOptions(screen.getByLabelText('Public IPv4 address'), 'yes');
     expect(store.state.setGamingPlan).toHaveBeenLastCalledWith({
-      uplink: { down_mbps: 0, up_mbps: 5, cgnat: '', public_host: '' },
+      uplink: { cgnat: 'yes', public_host: '' },
       power: { mains_voltage: 0, circuits: [] },
       event: { date: '', hours: 0 },
+    });
+  });
+
+  it("writes the line's speed on the modem, or says where to set it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<GamingPlanDialog open onOpenChange={vi.fn()} />);
+    await user.click(screen.getByRole('tab', { name: 'Plan details' }));
+    expect(screen.queryByLabelText('Upload (Mbps)')).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Add an Internet node or a modem to the canvas to set the line's speed."),
+    ).toBeInTheDocument();
+    unmount();
+
+    const modem: HardwareNode = { id: 'm1', type: 'modem', name: 'Modem', x: 0, y: 0, details: { ports: 2 } };
+    store.state.hardwareNodes = [modem];
+    render(<GamingPlanDialog open onOpenChange={vi.fn()} />);
+    await user.click(screen.getByRole('tab', { name: 'Plan details' }));
+    await user.type(screen.getByLabelText('Upload (Mbps)'), '5');
+    expect(store.state.updateHardware).toHaveBeenLastCalledWith('m1', {
+      details: { ports: 2, uplink_up_mbps: 5 },
     });
   });
 });

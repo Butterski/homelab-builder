@@ -10,6 +10,7 @@ const ZONES: Record<string, { base: number; step: number }> = {
   switch: { base: 10, step: 1 },
   access_point: { base: 20, step: 1 },
   console: { base: 30, step: 1 },
+  device: { base: 60, step: 1 },
   nas: { base: 100, step: 10 },
   server: { base: 150, step: 10 },
   server_v2: { base: 150, step: 10 },

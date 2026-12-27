@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
@@ -164,6 +165,13 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 			if number < 1 || number > 128 || number != math.Trunc(number) {
 				return nil, errors.New("details.ports must be a whole number from 1 to 128")
 			}
+			if nodeType == nodeTypeInternet && number > maxInternetPorts {
+				return nil, fmt.Errorf("details.ports of an Internet node must be a whole number from 1 to %d", maxInternetPorts)
+			}
+		case "uplink_down_mbps", "uplink_up_mbps":
+			if number > maxUplinkMbps {
+				return nil, fmt.Errorf("details.%s must be from 0 to %d", key, maxUplinkMbps)
+			}
 		case "rack_size":
 			if nodeType != "rack" {
 				return nil, errors.New("details.rack_size only applies to rack nodes")
@@ -194,6 +202,13 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 		text, _ := value.(string)
 		if text = strings.TrimSpace(text); !isIPv4(text) {
 			return nil, errors.New("details.public_ip must be an IPv4 address")
+		}
+		return text, nil
+	case "site_name":
+		text, _ := value.(string)
+		text = strings.TrimSpace(text)
+		if utf8.RuneCountInString(text) > maxSiteNameLength {
+			return nil, fmt.Errorf("details.site_name is too long (%d characters at most)", maxSiteNameLength)
 		}
 		return text, nil
 	case "subnet_mask":

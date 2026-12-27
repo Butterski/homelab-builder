@@ -99,6 +99,9 @@ import { VersionCompareBar } from '../../versions/components/version-compare-bar
 import { VersionComparePanel } from '../../versions/components/version-compare-panel';
 import { useBatchedNodeInternals } from '../lib/node-internals';
 import { TrafficPanel } from '../../traffic/components/traffic-panel';
+import { computeSites } from '../lib/sites';
+import { PathBar } from './path-bar';
+import { usePathHopIds } from '../hooks/use-path-hops';
 import { useTrafficPanel } from '../../traffic/store/traffic-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
@@ -124,7 +127,7 @@ function roundedZonePath(width: number, height: number, inset = 14) {
 }
 
 type NetworkZoneData = {
-  kind: 'lan' | 'nat' | 'firewall' | 'wireless';
+  kind: 'lan' | 'nat' | 'firewall' | 'wireless' | 'site';
   label: string;
   subLabel: string;
   width: number;
@@ -180,6 +183,7 @@ const ZONE_TOGGLES = [
   ['showNetworkZones', 'Show zone overlays'],
   ['showNatZones', 'NAT / Firewall zones'],
   ['showLanZones', 'Primary LAN outline'],
+  ['showSiteZones', 'Site outlines'],
 ] as const;
 
 /** What the toolbox and the service list put on a drag. */
@@ -587,6 +591,7 @@ const Flow = React.memo(function Flow() {
     showNetworkZones: edgePreferences.showNetworkZones ?? true,
     showLanZones: edgePreferences.showLanZones ?? false,
     showNatZones: edgePreferences.showNatZones ?? true,
+    showSiteZones: edgePreferences.showSiteZones ?? true,
     zoneOpacity: edgePreferences.zoneOpacity ?? 0.7,
   };
 
@@ -644,7 +649,7 @@ const Flow = React.memo(function Flow() {
 
     const buildZone = (
       id: string,
-      kind: 'lan' | 'nat' | 'firewall' | 'wireless',
+      kind: NetworkZoneData['kind'],
       label: string,
       subLabel: string,
       accent: string,
@@ -797,6 +802,19 @@ const Flow = React.memo(function Flow() {
       if (zone) zoneNodes.unshift(zone);
     });
 
+    // Sites are outlined only when there is more than one; drawn first, so they sit under the rest.
+    const sites = visualPreferences.showSiteZones ? computeSites(canvasHardware, canvasEdges) : [];
+    if (sites.length >= 2) {
+      const siteZones = sites.flatMap(site => {
+        const members = site.nodeIds
+          .map(nodeId => reactFlowById.get(nodeId))
+          .filter((node): node is ReactFlowNode => !!node);
+        const zone = buildZone(`network-zone-site-${site.id}`, 'site', site.name, 'Site', '#64748b', members, 64);
+        return zone ? [zone] : [];
+      });
+      zoneNodes.unshift(...siteZones);
+    }
+
     return zoneNodes;
   }, [
     canvasNodes,
@@ -805,6 +823,7 @@ const Flow = React.memo(function Flow() {
     visualPreferences.showNetworkZones,
     visualPreferences.showLanZones,
     visualPreferences.showNatZones,
+    visualPreferences.showSiteZones,
     visualPreferences.zoneOpacity,
   ]);
 
@@ -812,6 +831,7 @@ const Flow = React.memo(function Flow() {
   const appliedGlow = useBuilderStore(state => state.appliedGlow);
   const [glowSeen, setGlowSeen] = useState(appliedGlow?.nonce ?? 0);
   const glowing = appliedGlow && appliedGlow.nonce !== glowSeen ? appliedGlow.ids : NO_IDS;
+  const pathHops = usePathHopIds();
   useEffect(() => {
     if (!appliedGlow || appliedGlow.nonce === glowSeen) return;
     const timer = window.setTimeout(() => setGlowSeen(appliedGlow.nonce), APPLIED_GLOW_MS);
@@ -827,12 +847,13 @@ const Flow = React.memo(function Flow() {
             node.className,
             glowing.includes(node.id) && 'applied-glow',
             assistantFocus.includes(node.id) && 'assistant-focus',
+            pathHops.has(node.id) && 'path-hop',
           ]
             .filter(Boolean)
             .join(' '),
         ),
       ),
-    [canvasNodes, glowing, assistantFocus],
+    [canvasNodes, glowing, assistantFocus, pathHops],
   );
 
   // Always reload on open: the store may still hold an older revision of this
@@ -1075,6 +1096,10 @@ const Flow = React.memo(function Flow() {
       // The proposal preview is read-only: Escape leaves it, nothing else applies.
       if (useBuilderStore.getState().proposalPreview) {
         if (e.key === 'Escape') useBuilderStore.getState().endProposalPreview();
+        return;
+      }
+      if (e.key === 'Escape' && useBuilderStore.getState().pathTool) {
+        useBuilderStore.getState().endPath();
         return;
       }
 
@@ -1721,6 +1746,7 @@ const Flow = React.memo(function Flow() {
               onReview={() => void proposals.openReview(proposals.pending!.id)}
             />
           )}
+          {!reviewingProposal && <PathBar />}
           {comparingVersions && <VersionCompareBar onShowDetails={() => setSideTab('changes')} />}
           {reviewingProposal && !comparingVersions && (
             <ProposalReviewBar

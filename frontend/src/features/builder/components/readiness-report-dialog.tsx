@@ -212,7 +212,10 @@ function computeReadinessReport(
   const orphanNodes = networkNodes.filter(node => !gatewayIds.includes(node.id) && !reachable.has(node.id));
   // A device on DHCP or without an address is not waiting for one.
   const missingIPNodes = networkNodes.filter(
-    node => !node.ip && (node.type === 'router' || addressModeLabel(addressModeOf(node.details)) === null),
+    node =>
+      !node.ip &&
+      node.type !== 'internet' &&
+      (node.type === 'router' || addressModeLabel(addressModeOf(node.details)) === null),
   );
   const hasCycle = graphHasCycle(networkNodeIds, networkEdges);
   const vmCount = hardwareNodes.reduce((count, node) => count + (node.vms?.length || 0), 0);

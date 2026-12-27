@@ -44,8 +44,6 @@ export function isGamingKind(kind: BuildKind | undefined): boolean {
 export function completePlan(plan: Partial<GamingPlan> | undefined): GamingPlan {
   return {
     uplink: {
-      down_mbps: plan?.uplink?.down_mbps ?? 0,
-      up_mbps: plan?.uplink?.up_mbps ?? 0,
       cgnat: plan?.uplink?.cgnat ?? '',
       public_host: plan?.uplink?.public_host ?? '',
     },

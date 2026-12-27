@@ -89,6 +89,7 @@ const CATEGORY_META: Record<string, { label: string }> = {
   modem: { label: 'Modems' },
   pc: { label: 'PCs' },
   console: { label: 'Consoles' },
+  device: { label: 'Devices' },
 };
 
 type CatalogSource = 'all' | 'blueprints' | 'components' | 'favorites';

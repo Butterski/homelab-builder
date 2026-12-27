@@ -42,6 +42,7 @@ export const TYPES: Record<InventoryKind, { id: string; label: string }[]> = {
     { id: 'rack', label: 'Rack' },
     { id: 'console', label: 'Console' },
     { id: 'iot', label: 'IoT device' },
+    { id: 'device', label: 'Device' },
   ],
   component: [
     { id: 'ram', label: 'Memory' },
@@ -117,6 +118,7 @@ const SPEC_FIELDS: Record<string, SpecField[]> = {
   rack: ['rack_size'],
   console: ['macs'],
   iot: ['macs'],
+  device: ['macs'],
   ram: ['ram'],
   disk: ['storage'],
   gpu: ['ram'],

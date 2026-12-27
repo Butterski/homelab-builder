@@ -40,6 +40,7 @@ const POWER_TIPS: Record<string, [number, number]> = {
   power_outlet: [0, 0],
   rack: [0, 0],
   console: [10, 220],
+  device: [1, 80],
   lan_table: [800, 8000],
 };
 

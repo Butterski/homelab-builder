@@ -12,6 +12,9 @@ export interface LinkEnd {
   targetHandle?: string | null;
 }
 
+/** The devices that may connect to the Internet node (build_service.go mirrors it). */
+const INTERNET_PEERS = new Set<HardwareType>(['modem', 'router', 'firewall', 'vps', 'server_v2']);
+
 type ConnectionCheck = { ok: true } | { ok: false; message?: string };
 
 /**
@@ -25,6 +28,7 @@ export function requiredConnectionType(
   if (!a || !b) return null;
   if (isWifiAssociation(a, b)) return 'wireless';
   if (a === 'lan_table' || b === 'lan_table') return 'ethernet';
+  if (a === 'internet' || b === 'internet') return 'ethernet';
   return null;
 }
 
@@ -45,6 +49,13 @@ export function checkConnection(
 
   const power = isPowerHandle(connection.sourceHandle) || isPowerHandle(connection.targetHandle);
   if (power) return checkPowerConnection(connection, edges);
+
+  if (sourceType === 'internet' || targetType === 'internet') {
+    const other = sourceType === 'internet' ? targetType : sourceType;
+    if (!INTERNET_PEERS.has(other)) {
+      return { ok: false, message: 'Connect the Internet to a modem, router, firewall or VPS.' };
+    }
+  }
 
   const wifiClient = isWifiAssociation(sourceType, targetType);
 

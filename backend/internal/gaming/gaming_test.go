@@ -25,7 +25,7 @@ func TestParseKind(t *testing.T) {
 
 func TestPlanNormalize(t *testing.T) {
 	plan := Plan{
-		Uplink: Uplink{DownMbps: 300, UpMbps: 30, CGNAT: "no", PublicHost: "  play.example.org "},
+		Uplink: Uplink{CGNAT: "no", PublicHost: "  play.example.org "},
 		Power: Power{MainsVoltage: 230, Circuits: []Circuit{
 			{ID: "c1", Label: " Kitchen ", BreakerAmps: 16},
 			{ID: "c2", BreakerAmps: 10},
@@ -77,7 +77,6 @@ func TestPlanNormalize_EmptyPlanHasAnEmptyCircuitList(t *testing.T) {
 
 func TestPlanNormalize_Rejects(t *testing.T) {
 	cases := map[string]Plan{
-		"negative speed":       {Uplink: Uplink{UpMbps: -1}},
 		"unknown cgnat":        {Uplink: Uplink{CGNAT: "maybe"}},
 		"host with a path":     {Uplink: Uplink{PublicHost: "example.org/join"}},
 		"host with a space":    {Uplink: Uplink{PublicHost: "my house"}},

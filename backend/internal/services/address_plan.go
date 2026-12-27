@@ -117,6 +117,7 @@ var addressPlanHolders = map[string]bool{"router": true, "firewall": true, "serv
 // rangeTypes are the networked infrastructure types an owner can give a range.
 var rangeTypes = map[string]bool{
 	"firewall": true, "modem": true, "switch": true, "access_point": true, nodeTypeConsole: true,
+	nodeTypeDevice: true,
 }
 
 var networkPlanKeys = map[string]bool{

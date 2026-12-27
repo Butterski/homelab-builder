@@ -533,6 +533,11 @@ interface BuilderState {
   restoreVersion: (versionId: string) => Promise<void>;
   /** The devices of the proposal applied last, so the canvas can light them up once. */
   appliedGlow: { ids: string[]; nonce: number } | null;
+  /** The path finder: the device it starts from and the one picked as the end. */
+  pathTool: { fromId: string; toId: string | null } | null;
+  startPath: (fromId: string) => void;
+  setPathTarget: (toId: string | null) => void;
+  endPath: () => void;
 
   // Undo / Redo
   historyPast: Snapshot[];
@@ -634,6 +639,7 @@ export const useBuilderStore = create<BuilderState>()(
         showNetworkZones: true,
         showLanZones: false,
         showNatZones: true,
+        showSiteZones: true,
         zoneOpacity: 0.7,
       },
       validationIssues: [],
@@ -1303,6 +1309,7 @@ export const useBuilderStore = create<BuilderState>()(
           canvasFocus: null,
           pendingFocus: null,
           appliedGlow: null,
+          pathTool: null,
         });
       },
       setProjectName: name => set({ projectName: name }),
@@ -1477,6 +1484,11 @@ export const useBuilderStore = create<BuilderState>()(
         );
       },
       appliedGlow: null,
+      pathTool: null,
+      startPath: fromId => set({ pathTool: { fromId, toId: null } }),
+      setPathTarget: toId =>
+        set(state => (state.pathTool ? { pathTool: { ...state.pathTool, toId } } : state)),
+      endPath: () => set({ pathTool: null }),
 
       focusProposalNodes: ids =>
         set(state =>

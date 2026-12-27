@@ -31,6 +31,12 @@ func homeNetwork(plan Plan, guests ...ReportGuest) ReportInput {
 	}
 }
 
+// withLine gives the input the speed of its internet line.
+func withLine(input ReportInput, downMbps, upMbps float64) ReportInput {
+	input.Line = Line{DownMbps: downMbps, UpMbps: upMbps}
+	return input
+}
+
 func issueCodes(report Report) []string {
 	codes := make([]string, len(report.Issues))
 	for i, issue := range report.Issues {
@@ -70,8 +76,8 @@ func wantNoIssue(t *testing.T, report Report, code string) {
 // ─── Game servers ────────────────────────────────────────────────────────────
 
 func TestReport_GameServerForFriends(t *testing.T) {
-	plan := Plan{Uplink: Uplink{DownMbps: 300, UpMbps: 20, CGNAT: "no", PublicHost: "play.example.org"}}
-	report := ComputeReport(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposurePortForward, 0)))
+	plan := Plan{Uplink: Uplink{CGNAT: "no", PublicHost: "play.example.org"}}
+	report := ComputeReport(withLine(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposurePortForward, 0)), 300, 20))
 
 	if report.Status != StatusOK || len(report.Issues) != 0 {
 		t.Fatalf("a well-sized server on a good line should have nothing to fix: %v", report.Issues)
@@ -110,13 +116,13 @@ func TestReport_GameServerForFriends(t *testing.T) {
 func TestReport_UploadAndCGNAT(t *testing.T) {
 	server := gameGuest("vm1", "Valheim", "valheim", 10, ExposurePortForward, 0)
 
-	short := ComputeReport(homeNetwork(Plan{Uplink: Uplink{UpMbps: 1, CGNAT: "no"}}, server))
+	short := ComputeReport(withLine(homeNetwork(Plan{Uplink: Uplink{CGNAT: "no"}}, server), 0, 1))
 	wantIssue(t, short, "upload_short", SeverityError)
 	if short.Status != StatusError {
 		t.Errorf("status = %s", short.Status)
 	}
 
-	tight := ComputeReport(homeNetwork(Plan{Uplink: Uplink{UpMbps: 1.8, CGNAT: "no"}}, server))
+	tight := ComputeReport(withLine(homeNetwork(Plan{Uplink: Uplink{CGNAT: "no"}}, server), 0, 1.8))
 	wantIssue(t, tight, "upload_tight", SeverityWarning)
 	if tight.Status != StatusWarning {
 		t.Errorf("status = %s", tight.Status)
@@ -136,7 +142,7 @@ func TestReport_UploadAndCGNAT(t *testing.T) {
 		t.Errorf("address without a public host = %q", blank.Servers[0].Address)
 	}
 
-	cgnat := ComputeReport(homeNetwork(Plan{Uplink: Uplink{UpMbps: 20, CGNAT: "yes"}}, server))
+	cgnat := ComputeReport(withLine(homeNetwork(Plan{Uplink: Uplink{CGNAT: "yes"}}, server), 0, 20))
 	blocked := wantIssue(t, cgnat, "cgnat_port_forward", SeverityError)
 	if !strings.Contains(blocked.Fix, "VPN") {
 		t.Errorf("the fix should point at the alternatives: %q", blocked.Fix)
@@ -148,9 +154,9 @@ func TestReport_UploadAndCGNAT(t *testing.T) {
 }
 
 func TestReport_ExposureDecidesWhatIsNeeded(t *testing.T) {
-	plan := Plan{Uplink: Uplink{UpMbps: 20, CGNAT: "yes"}}
+	plan := Plan{Uplink: Uplink{CGNAT: "yes"}}
 
-	lan := ComputeReport(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureLAN, 0)))
+	lan := ComputeReport(withLine(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureLAN, 0)), 0, 20))
 	if lan.Uplink != nil || len(lan.PortForwards) != 0 || len(lan.Issues) != 0 {
 		t.Fatalf("a LAN-only server needs nothing from the internet line: %+v %v", lan.Uplink, lan.Issues)
 	}
@@ -159,7 +165,7 @@ func TestReport_ExposureDecidesWhatIsNeeded(t *testing.T) {
 	}
 
 	// A VPN works behind carrier-grade NAT and needs no forward, but still uses upload.
-	vpn := ComputeReport(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureVPN, 0)))
+	vpn := ComputeReport(withLine(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureVPN, 0)), 0, 20))
 	if len(vpn.PortForwards) != 0 || vpn.Uplink == nil || vpn.Uplink.NeededUpMbps != 1.5 {
 		t.Fatalf("vpn: %+v %+v", vpn.PortForwards, vpn.Uplink)
 	}
@@ -168,14 +174,14 @@ func TestReport_ExposureDecidesWhatIsNeeded(t *testing.T) {
 		t.Errorf("VPN address = %q", vpn.Servers[0].Address)
 	}
 
-	relay := ComputeReport(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureRelay, 0)))
+	relay := ComputeReport(withLine(homeNetwork(plan, gameGuest("vm1", "Valheim", "valheim", 10, ExposureRelay, 0)), 0, 20))
 	if len(relay.PortForwards) != 0 || !strings.Contains(relay.Servers[0].Address, "relay") {
 		t.Fatalf("relay: %+v", relay.Servers[0])
 	}
 }
 
 func TestReport_PortConflictsAndOffsets(t *testing.T) {
-	plan := Plan{Uplink: Uplink{UpMbps: 50, CGNAT: "no"}}
+	plan := Plan{Uplink: Uplink{CGNAT: "no"}}
 
 	clash := ComputeReport(homeNetwork(plan,
 		gameGuest("vm1", "Survival", "minecraft_java", 10, ExposurePortForward, 0),
@@ -218,7 +224,7 @@ func TestReport_PortConflictsAndOffsets(t *testing.T) {
 }
 
 func TestReport_DoubleNATAndPaths(t *testing.T) {
-	plan := Plan{Uplink: Uplink{UpMbps: 50, CGNAT: "no"}}
+	plan := Plan{Uplink: Uplink{CGNAT: "no"}}
 	server := gameGuest("vm1", "Valheim", "valheim", 5, ExposurePortForward, 0)
 
 	nested := homeNetwork(plan, server)
@@ -338,7 +344,7 @@ func partyNetwork(plan Plan, tables ...ReportNode) ReportInput {
 		seats += node.Seats
 	}
 	input := ReportInput{
-		Kind: KindLANParty, Plan: plan,
+		Kind: KindLANParty, Plan: plan, Line: Line{DownMbps: 500, UpMbps: 50},
 		Nodes: []ReportNode{
 			{ID: "router", Name: "Router", Type: "router", IP: "192.168.1.1", IsRouter: true, IsHub: true, PortsTotal: 4, PortsUsed: 1,
 				DHCP: &DHCPPool{Enabled: true, Start: "192.168.1.50", End: "192.168.1.149", Size: 100, Clients: seats}},
@@ -355,7 +361,6 @@ func partyNetwork(plan Plan, tables ...ReportNode) ReportInput {
 
 func venue() Plan {
 	return Plan{
-		Uplink: Uplink{DownMbps: 500, UpMbps: 50},
 		Power: Power{MainsVoltage: 230, Circuits: []Circuit{
 			{ID: "c1", Label: "Hall left", BreakerAmps: 16},
 			{ID: "c2", Label: "Hall right", BreakerAmps: 16},
@@ -480,16 +485,16 @@ func TestReport_PartyNetwork(t *testing.T) {
 	full.Nodes[0].PortsUsed, full.Nodes[1].PortsUsed = 4, 23
 	wantIssue(t, ComputeReport(full), "switch_ports_short", SeverityWarning)
 
-	thin := venue()
-	thin.Uplink.DownMbps = 50
-	share := wantIssue(t, ComputeReport(partyNetwork(thin, table("a", 8, "c1"), table("b", 8, "c2"))), "download_per_seat_low", SeverityWarning)
+	thin := partyNetwork(plan, table("a", 8, "c1"), table("b", 8, "c2"))
+	thin.Line.DownMbps = 50
+	share := wantIssue(t, ComputeReport(thin), "download_per_seat_low", SeverityWarning)
 	if !strings.Contains(share.Message, "3.1 Mbps each") {
 		t.Errorf("message = %q", share.Message)
 	}
 
-	blank := venue()
-	blank.Uplink = Uplink{}
-	wantIssue(t, ComputeReport(partyNetwork(blank, table("a", 4, "c1"))), "download_unknown", SeverityInfo)
+	blank := partyNetwork(plan, table("a", 4, "c1"))
+	blank.Line = Line{}
+	wantIssue(t, ComputeReport(blank), "download_unknown", SeverityInfo)
 
 	wantIssue(t, ComputeReport(partyNetwork(plan)), "no_seats", SeverityInfo)
 }

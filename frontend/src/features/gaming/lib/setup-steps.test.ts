@@ -84,7 +84,7 @@ describe('gamingSetupSteps', () => {
     ];
     const [step, ...rest] = gamingSetupSteps(
       nodes,
-      { uplink: { down_mbps: 0, up_mbps: 0, cgnat: '', public_host: 'play.example.org' } },
+      { uplink: { cgnat: '', public_host: 'play.example.org' } },
       services,
     );
     expect(rest).toEqual([]);

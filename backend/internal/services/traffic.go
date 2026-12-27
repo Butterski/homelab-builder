@@ -132,6 +132,8 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 
 	report.Zones = append(report.Zones, TrafficZone{ID: TrafficInternet, Name: "Internet", Kind: "internet", Role: "wan", Services: []ZoneService{}})
 	zoneIndex := map[string]int{TrafficInternet: 0}
+	sites := sitesOf(build.Nodes, build.Edges)
+	siteByNode := siteOfNode(sites)
 	for _, network := range plan.Networks {
 		zone := TrafficZone{
 			ID: network.ID, Name: network.Name, Kind: network.Kind, Role: "lan",
@@ -150,6 +152,9 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 			if port.UntaggedVLAN > 0 {
 				zone.Name = fmt.Sprintf("%s · VLAN %d", zone.Name, port.UntaggedVLAN)
 			}
+		}
+		if site := siteByNode[network.NodeID]; len(sites) > 1 && site != nil {
+			zone.Name = site.Name + " · " + zone.Name
 		}
 		zoneIndex[zone.ID] = len(report.Zones)
 		report.Zones = append(report.Zones, zone)
@@ -199,6 +204,7 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 		}
 		ruleByPair[rule.From+"\x00"+rule.To] = report.Rules[i]
 	}
+	report.Issues = append(report.Issues, vpnSubnetOverlaps(build.Edges, plan.Networks, siteByNode)...)
 	for _, from := range report.Zones {
 		for _, to := range report.Zones {
 			if from.ID == to.ID {
@@ -352,4 +358,40 @@ func (s *IPService) TrafficReport(buildID uuid.UUID) (*TrafficReport, error) {
 		return nil, err
 	}
 	return TrafficReportFor(build, plan), nil
+}
+
+// vpnSubnetOverlaps warns when a VPN joins two sites that use the same subnet:
+// traffic between them cannot be routed.
+func vpnSubnetOverlaps(edges []models.Edge, networks []AddressNetwork, siteByNode map[string]*Site) []TrafficIssue {
+	issues := []TrafficIssue{}
+	seen := map[string]bool{}
+	for _, edge := range edges {
+		if edge.Type != "vpn" {
+			continue
+		}
+		a, b := siteByNode[edge.SourceNodeID.String()], siteByNode[edge.TargetNodeID.String()]
+		if a == nil || b == nil || a.ID == b.ID {
+			continue
+		}
+		for _, left := range networks {
+			if left.Subnet == "" || siteByNode[left.NodeID] != a {
+				continue
+			}
+			for _, right := range networks {
+				if right.Subnet != left.Subnet || siteByNode[right.NodeID] != b {
+					continue
+				}
+				key := min(a.ID, b.ID) + "\x00" + max(a.ID, b.ID) + "\x00" + left.Subnet
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				issues = append(issues, TrafficIssue{
+					Code: "vpn_subnet_overlap", Level: "warning",
+					Message: fmt.Sprintf("%s and %s both use %s; traffic over the VPN between them cannot be routed.", a.Name, b.Name, left.Subnet),
+				})
+			}
+		}
+	}
+	return issues
 }

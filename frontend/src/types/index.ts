@@ -46,7 +46,7 @@ export interface PowerCircuit {
 
 /** What the owner tells us that the canvas cannot show. Zero and '' mean "not filled in". */
 export interface GamingPlan {
-  uplink: { down_mbps: number; up_mbps: number; cgnat: '' | 'yes' | 'no'; public_host: string };
+  uplink: { cgnat: '' | 'yes' | 'no'; public_host: string };
   power: { mains_voltage: number; circuits: PowerCircuit[] };
   event: { date: string; hours: number };
 }
@@ -98,6 +98,7 @@ export interface EdgePreferences {
   showNetworkZones: boolean;
   showLanZones: boolean;
   showNatZones: boolean;
+  showSiteZones: boolean;
   zoneOpacity: number;
 }
 
@@ -142,7 +143,9 @@ export type HardwareType =
   | 'modem'
   | 'rack'
   | 'console'
-  | 'lan_table';
+  | 'lan_table'
+  | 'device'
+  | 'internet';
 
 export interface HardwareSpec {
   /** Stable ID of a locally bundled brand icon; absent keeps the device-type icon. */
@@ -191,6 +194,14 @@ export interface HardwareSpec {
     subnet?: string;
     dhcp_enabled?: boolean;
   }>;
+  /** Device: what kind of device it is (camera, tv, ...). */
+  category?: string;
+  /** WAN device: speed of the provider's line. */
+  uplink_down_mbps?: number;
+  uplink_up_mbps?: number;
+  uplink_kind?: 'fiber' | 'cable' | 'dsl' | 'cellular' | 'satellite' | 'fixed_wireless' | 'other';
+  /** Site anchor: the name of its site. */
+  site_name?: string;
   // Gaming builds
   seats?: number; // LAN table: players seated at it
   seat_watts?: number; // LAN table: power per seat

@@ -136,7 +136,7 @@ var addableNodeTypes = map[string]bool{
 	"router": true, "switch": true, "firewall": true, "server_v2": true, "minipc": true,
 	"pc": true, "nas": true, "sbc": true, "vps": true, "access_point": true, "rack": true,
 	"iot": true, "ups": true, "modem": true, "pdu": true, "power_outlet": true, "cpu": true,
-	nodeTypeConsole: true, nodeTypeLANTable: true,
+	nodeTypeConsole: true, nodeTypeLANTable: true, nodeTypeDevice: true, nodeTypeInternet: true,
 }
 
 var defaultNodeNames = map[string]string{
@@ -144,6 +144,7 @@ var defaultNodeNames = map[string]string{
 	"minipc": "Mini PC", "pc": "PC", "nas": "NAS", "sbc": "SBC", "vps": "VPS",
 	"access_point": "Access Point", "rack": "Rack", "iot": "IoT Device", "ups": "UPS",
 	"modem": "Modem", "pdu": "PDU", "power_outlet": "Power Outlet", "cpu": "CPU", nodeTypeConsole: "Console", nodeTypeLANTable: "LAN Table",
+	nodeTypeDevice: "Device", nodeTypeInternet: "Internet",
 }
 
 // Details keys the canvas and IPAM own, or only the owner sets (how a device
@@ -160,6 +161,7 @@ var numberDetailKeys = map[string]bool{
 	"cpu": true, "cpu_cores": true, "ram": true, "storage": true, "ports": true,
 	"rack_size": true, "rack_units": true, "price_est": true, "capacity_va": true,
 	"psu_count": true, "outlets": true, "capacity_w": true, "amps": true, "breaker_amps": true, "voltage": true,
+	"uplink_down_mbps": true, "uplink_up_mbps": true,
 }
 
 var boolDetailKeys = map[string]bool{
@@ -171,6 +173,8 @@ var boolDetailKeys = map[string]bool{
 var enumDetailKeys = map[string][]string{
 	"network_zone":   {"wan", "lan", "dmz", "cloud"},
 	"server_profile": {"general", "hypervisor", "storage", "gateway"},
+	"category":       deviceCategories,
+	"uplink_kind":    {"fiber", "cable", "dsl", "cellular", "satellite", "fixed_wireless", "other"},
 }
 
 var rackUnitPattern = regexp.MustCompile(`(?i)(\d+)\s*u`)
@@ -486,6 +490,9 @@ func (ed *topologyEditor) addNode(op TopologyOp) (TopologyOp, error) {
 	}
 	if nodeType == "" {
 		return op, errors.New("type is required (or pass hardware_id from search_hardware)")
+	}
+	if nodeType == nodeTypeInternet && ed.hasNodeOfType(nodeTypeInternet) {
+		return op, errors.New("this build already has an Internet node")
 	}
 	if !addableNodeTypes[nodeType] {
 		return op, fmt.Errorf("unsupported node type %q; use one of %s. Disks, CPUs, GPUs and cards are added with add_component", nodeType, joinKeys(addableNodeTypes))

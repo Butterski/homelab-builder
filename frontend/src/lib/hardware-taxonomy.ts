@@ -28,6 +28,7 @@ const HARDWARE_CATEGORY_LABELS: Record<string, string> = {
   vps: 'Cloud/VPS',
   pc: 'PCs',
   console: 'Consoles',
+  device: 'Devices',
 };
 
 /** What one device of a type is called in a sentence or a table. */
@@ -46,6 +47,8 @@ const HARDWARE_TYPE_NAMES: Partial<Record<HardwareType, string>> = {
   vps: 'VPS',
   iot: 'IoT device',
   console: 'Console',
+  device: 'Device',
+  internet: 'Internet',
   ups: 'UPS',
   pdu: 'PDU',
   power_outlet: 'Power outlet',
@@ -132,6 +135,22 @@ export function normalizeHardwareCategory(category: string) {
     case 'handheld':
     case 'handhelds':
       return 'console';
+    case 'device':
+    case 'devices':
+    case 'camera':
+    case 'cameras':
+    case 'doorbell':
+    case 'doorbells':
+    case 'tv':
+    case 'tvs':
+    case 'speaker':
+    case 'speakers':
+    case 'phone':
+    case 'phones':
+    case 'tablet':
+    case 'tablets':
+    case 'thermostat':
+      return 'device';
     case 'power_outlets':
     case 'outlet':
     case 'outlets':

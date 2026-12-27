@@ -153,15 +153,15 @@ func (b *reportBuilder) checkParty() {
 	}
 
 	// ── Internet line ────────────────────────────────────────────────────────
-	plan := b.input.Plan
+	line := b.input.Line
 	if party.Seats > 0 {
-		if plan.Uplink.DownMbps <= 0 {
+		if line.DownMbps <= 0 {
 			b.add(Issue{Code: "download_unknown", Severity: SeverityInfo,
 				Message: "The download speed of the venue's line is not filled in.",
-				Fix:     "Enter it in the game plan to see how far it goes for everyone."})
-		} else if perSeat := plan.Uplink.DownMbps / float64(party.Seats); perSeat < 5 {
+				Fix:     "Enter it on the modem (or the device cabled to the Internet node) to see how far it goes for everyone."})
+		} else if perSeat := line.DownMbps / float64(party.Seats); perSeat < 5 {
 			b.add(Issue{Code: "download_per_seat_low", Severity: SeverityWarning,
-				Message: fmt.Sprintf("%s Mbps of download shared by %d seats is %s Mbps each.", formatNumber(plan.Uplink.DownMbps), party.Seats, formatNumber(round1(perSeat))),
+				Message: fmt.Sprintf("%s Mbps of download shared by %d seats is %s Mbps each.", formatNumber(line.DownMbps), party.Seats, formatNumber(round1(perSeat))),
 				Fix:     "Ask players to install and update their games before they arrive."})
 		}
 		if party.Seats >= lanCacheSeats && !party.HasLANCache {
@@ -172,6 +172,7 @@ func (b *reportBuilder) checkParty() {
 	}
 
 	// ── Power ────────────────────────────────────────────────────────────────
+	plan := b.input.Plan
 	loads := map[string]float64{}
 	unknown := map[string]bool{}
 	for _, node := range b.input.Nodes {

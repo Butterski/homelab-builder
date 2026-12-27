@@ -23,7 +23,7 @@ func newKindTestUser(t *testing.T) (*BuildService, models.User) {
 
 func partyPlan() *gaming.Plan {
 	return &gaming.Plan{
-		Uplink: gaming.Uplink{DownMbps: 500, UpMbps: 50, CGNAT: "no", PublicHost: "lan.example.org"},
+		Uplink: gaming.Uplink{CGNAT: "no", PublicHost: "lan.example.org"},
 		Power:  gaming.Power{MainsVoltage: 230, Circuits: []gaming.Circuit{{ID: "c1", Label: "Hall", BreakerAmps: 16}}},
 		Event:  gaming.Event{Date: "2026-11-14", Hours: 24},
 	}
@@ -51,7 +51,7 @@ func TestBuildService_KindAndPlanRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse stored plan: %v", err)
 	}
-	if stored.Uplink.UpMbps != 50 || stored.Power.Circuits[0].Label != "Hall" || stored.Event.Hours != 24 {
+	if stored.Uplink.CGNAT != "no" || stored.Power.Circuits[0].Label != "Hall" || stored.Event.Hours != 24 {
 		t.Fatalf("plan was not stored: %+v", stored)
 	}
 
@@ -90,7 +90,7 @@ func TestBuildService_EmptyKindAndNilPlanKeepStoredValues(t *testing.T) {
 		t.Fatalf("kind was wiped: %q", saved.Kind)
 	}
 	plan, _ := gaming.ParsePlan(saved.GamingPlan)
-	if plan.Uplink.UpMbps != 50 || len(plan.Power.Circuits) != 1 {
+	if plan.Uplink.CGNAT != "no" || len(plan.Power.Circuits) != 1 {
 		t.Fatalf("plan was wiped: %+v", plan)
 	}
 
@@ -186,7 +186,7 @@ func TestBuildService_SharedReadHidesThePublicHost(t *testing.T) {
 	if plan.Uplink.PublicHost != "" {
 		t.Fatalf("the shared view must not show where the owner lives on the internet, got %q", plan.Uplink.PublicHost)
 	}
-	if plan.Uplink.UpMbps != 50 || public.Kind != "game_server" {
+	if plan.Uplink.CGNAT != "no" || public.Kind != "game_server" {
 		t.Fatalf("the rest of the plan should still be shared: %+v", plan)
 	}
 
@@ -223,7 +223,7 @@ func TestBuildService_SharedSaveHidesThePublicHostAndKeepsThePlan(t *testing.T) 
 	// Someone with the link saves, and sends a kind and a plan of their own along.
 	theirs := partyPlan()
 	theirs.Uplink.PublicHost = "elsewhere.example.org"
-	theirs.Uplink.UpMbps = 1
+	theirs.Uplink.CGNAT = "yes"
 	saved, err := svc.UpdateByShareToken(*shared.ShareToken, SyncGraphInput{
 		Name: "Party", Revision: shared.Revision, Kind: "homelab", GamingPlan: theirs,
 		Nodes: []NodeDTO{{ID: uuid.NewString(), Type: "router", Name: "Router", IP: "192.168.1.1"}},
@@ -242,7 +242,7 @@ func TestBuildService_SharedSaveHidesThePublicHostAndKeepsThePlan(t *testing.T) 
 	// The kind and the plan are the owner's: a share link cannot change them.
 	owned, _ := svc.GetByID(party.ID)
 	ownPlan, _ := gaming.ParsePlan(owned.GamingPlan)
-	if owned.Kind != "game_server" || ownPlan.Uplink.PublicHost != "lan.example.org" || ownPlan.Uplink.UpMbps != 50 {
+	if owned.Kind != "game_server" || ownPlan.Uplink.PublicHost != "lan.example.org" || ownPlan.Uplink.CGNAT != "no" {
 		t.Fatalf("a shared save changed the owner's plan: %q %+v", owned.Kind, ownPlan.Uplink)
 	}
 }

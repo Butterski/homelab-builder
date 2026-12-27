@@ -29,8 +29,17 @@ type ReportInput struct {
 	Kind     Kind
 	Revision uint64
 	Plan     Plan
-	Nodes    []ReportNode
-	Links    []ReportLink
+	// Line is the speed of the primary internet line, from the WAN device;
+	// zero speeds mean "not filled in".
+	Line  Line
+	Nodes []ReportNode
+	Links []ReportLink
+}
+
+// Line is the speed of an internet line in Mbps.
+type Line struct {
+	DownMbps float64
+	UpMbps   float64
 }
 
 // ReportNode is one device on the canvas.

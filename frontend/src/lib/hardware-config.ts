@@ -38,6 +38,9 @@ const HARDWARE_FEATURES: Record<HardwareType, HardwareFeatures> = {
   pcie:         { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: false, isNetworked: false, canBeNested: true,  canHostNested: false, canConnectToAny: false },
   rack:         { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: false, isNetworked: false, canBeNested: false, canHostNested: false, canConnectToAny: false },
   console:      { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: false, isNetworked: true,  canBeNested: false, canHostNested: false, canConnectToAny: false },
+  device:       { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: false, isNetworked: true,  canBeNested: false, canHostNested: false, canConnectToAny: false },
+  // The outside world: no address and no power; only WAN devices connect to it.
+  internet:     { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: true , isNetworked: true,  canBeNested: false, canHostNested: false, canConnectToAny: true },
   // A LAN table has no address of its own: its seats take DHCP leases.
   lan_table:    { hasCPU: false, hasRAM: false, hasStorage: false, canHostVMs: false, isCompute: false, hasDynamicPorts: false, isNetworked: false, canBeNested: false, canHostNested: false, canConnectToAny: false },
 };
@@ -69,10 +72,10 @@ export const hasNetworkPorts = (type: HardwareType | string | undefined | null) 
 // Mirrors backend/internal/services/topology_gaming.go.
 
 /** Devices that can join an access point's network without a cable. */
-const WIFI_CLIENT_TYPES = new Set<HardwareType>(['pc', 'minipc', 'sbc', 'console']);
+const WIFI_CLIENT_TYPES = new Set<HardwareType>(['pc', 'minipc', 'sbc', 'console', 'device']);
 
 /** Devices that stand on a desk or the floor and cannot be mounted in a rack. */
-const FLOOR_TYPES = new Set<HardwareType>(['console', 'lan_table', 'power_outlet']);
+const FLOOR_TYPES = new Set<HardwareType>(['console', 'lan_table', 'power_outlet', 'device']);
 
 export const isFloorNode = (type: HardwareType) => FLOOR_TYPES.has(type);
 

@@ -747,7 +747,7 @@ describe('planner output', () => {
     );
     const { hierarchy } = expectTidy(planned(plan), 'game server plan');
     const ids = Object.fromEntries(plan.nodes.map(node => [node.type, node.id]));
-    expect(at(hierarchy, ids.modem).y).toBeLessThan(at(hierarchy, ids.router).y);
+    expect(at(hierarchy, ids.internet).y).toBeLessThan(at(hierarchy, ids.router).y);
   });
 });
 

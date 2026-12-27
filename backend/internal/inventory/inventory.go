@@ -47,7 +47,7 @@ var ErrInvalid = errors.New("invalid inventory item")
 var typesByKind = map[string][]string{
 	KindDevice: {
 		"server_v2", "minipc", "pc", "sbc", "nas", "router", "switch", "firewall",
-		"access_point", "modem", "ups", "pdu", "rack", "console", "iot",
+		"access_point", "modem", "ups", "pdu", "rack", "console", "iot", "device",
 	},
 	KindComponent: {"ram", "disk", "gpu", "nic", "hba", "cpu"},
 	KindAccessory: {"dac", "sfp", "cable", "rack_shelf", "power_adapter", "other"},

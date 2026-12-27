@@ -403,3 +403,35 @@ func TestAllocate_24PortScale(t *testing.T) {
 		t.Errorf("expected 24 VMs allocated, got %d", vmCount)
 	}
 }
+
+// Two sites behind one Internet node: the walk from each router stops at the
+// Internet node, so neither site's devices land in the other's subnet.
+func TestAllocate_InternetNodeEndsTheWalk(t *testing.T) {
+	req := models.AllocateRequest{
+		Routers: []models.RouterDTO{
+			{ID: "ra", GatewayIP: "192.168.1.1"},
+			{ID: "rb", GatewayIP: "10.0.0.1"},
+		},
+		Nodes: []models.NodeDTO{
+			{ID: "swa", Type: "switch", Connections: []string{"ra"}},
+			{ID: "ma", Type: "modem", Connections: []string{"ra", "inet"}},
+			{ID: "inet", Type: "internet", Connections: []string{"ma", "mb"}},
+			{ID: "mb", Type: "modem", Connections: []string{"inet", "rb"}},
+			{ID: "swb", Type: "switch", Connections: []string{"rb"}},
+		},
+	}
+
+	resp := Allocate(req)
+
+	assertIP(t, resp, "swa", "192.168.1.10")
+	assertIP(t, resp, "swb", "10.0.0.10")
+	if ip := findNodeIP(resp, "inet"); ip != "" {
+		t.Errorf("the Internet node takes no address, got %s", ip)
+	}
+	if ip := findNodeIP(resp, "ma"); ip != "" {
+		assertPrefix(t, ip, "192.168.1.")
+	}
+	if ip := findNodeIP(resp, "mb"); ip != "" {
+		assertPrefix(t, ip, "10.0.0.")
+	}
+}

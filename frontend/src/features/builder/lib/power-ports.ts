@@ -26,6 +26,7 @@ const NO_POWER_INPUT: Record<string, true> = {
   hba: true,
   pcie: true,
   vps: true,
+  internet: true,
 };
 
 const DEFAULT_SOCKETS: Record<string, number> = { ups: 6, pdu: 8, power_outlet: 2 };

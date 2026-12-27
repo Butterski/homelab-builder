@@ -6,7 +6,7 @@ import {
   newTableDetails,
 } from '../../../gaming/lib/table';
 import { arrangePlan } from './arrange';
-import { gameHost, gameServerVM, gameService, nextPortOffsets } from './game-hosts';
+import { gameHost, gameServerVM, gameService, lineDetails, nextPortOffsets } from './game-hosts';
 import type { LanPartyAnswers, Plan, PlannedEdge, PlannedNode, PlannedVM } from './types';
 import { randomUUID } from '../../../../lib/uuid';
 
@@ -119,6 +119,7 @@ export function buildLanPartyPlan(
       subnet_mask: wide ? '255.255.254.0' : '255.255.255.0',
       network_zone: 'lan',
       planner_role: 'gateway',
+      ...lineDetails(answers),
     },
     vms: [],
     internal_components: [],
@@ -231,8 +232,6 @@ export function buildLanPartyPlan(
 
   const gaming_plan: GamingPlan = {
     uplink: {
-      down_mbps: Math.max(0, answers.downMbps || 0),
-      up_mbps: Math.max(0, answers.upMbps || 0),
       cgnat: '',
       public_host: '',
     },

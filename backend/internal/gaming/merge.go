@@ -28,7 +28,7 @@ func MergePlan(current Plan, patch map[string]any) (Plan, error) {
 	decoder := json.NewDecoder(bytes.NewReader(merged))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&plan); err != nil {
-		return current, fmt.Errorf("plan: %s; it has uplink (down_mbps, up_mbps, cgnat, public_host), power (mains_voltage, circuits) and event (date, hours)", err.Error())
+		return current, fmt.Errorf("plan: %s; it has uplink (cgnat, public_host), power (mains_voltage, circuits) and event (date, hours)", err.Error())
 	}
 	return plan.Normalize()
 }
@@ -67,8 +67,6 @@ func DiffPlans(before, after Plan) []PlanChange {
 			changes = append(changes, PlanChange{Field: field, Before: a, After: b})
 		}
 	}
-	add("uplink.down_mbps", before.Uplink.DownMbps, after.Uplink.DownMbps, before.Uplink.DownMbps == after.Uplink.DownMbps)
-	add("uplink.up_mbps", before.Uplink.UpMbps, after.Uplink.UpMbps, before.Uplink.UpMbps == after.Uplink.UpMbps)
 	add("uplink.cgnat", before.Uplink.CGNAT, after.Uplink.CGNAT, before.Uplink.CGNAT == after.Uplink.CGNAT)
 	add("uplink.public_host", before.Uplink.PublicHost, after.Uplink.PublicHost, before.Uplink.PublicHost == after.Uplink.PublicHost)
 	add("power.mains_voltage", before.Power.MainsVoltage, after.Power.MainsVoltage, before.Power.MainsVoltage == after.Power.MainsVoltage)

@@ -34,6 +34,9 @@ func NormalizeHardwareCategory(category string) string {
 		return "pc"
 	case "consoles", "game_console", "game_consoles", "handheld", "handhelds":
 		return "console"
+	case "device", "devices", "camera", "cameras", "doorbell", "doorbells", "tv", "tvs", "speaker", "speakers",
+		"phone", "phones", "tablet", "tablets", "thermostat":
+		return "device"
 	case "power_outlet", "power_outlets", "outlet", "outlets", "wall_outlet", "wall_outlets", "socket", "sockets":
 		return "power_outlet"
 	default:

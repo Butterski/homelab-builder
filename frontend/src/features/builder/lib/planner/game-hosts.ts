@@ -82,3 +82,13 @@ export function gameHost(
     internal_components: [],
   };
 }
+
+/** The speed of the provider's line, written on the device that connects to it. */
+export function lineDetails(answers: { downMbps?: number; upMbps?: number }) {
+  const down = Math.max(0, answers.downMbps || 0);
+  const up = Math.max(0, answers.upMbps || 0);
+  return {
+    ...(down > 0 ? { uplink_down_mbps: down } : {}),
+    ...(up > 0 ? { uplink_up_mbps: up } : {}),
+  };
+}

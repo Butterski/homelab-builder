@@ -31,7 +31,10 @@ import {
   Tag as TagIcon,
   Gamepad2,
   Armchair,
+  CircleDot,
+  Earth,
 } from 'lucide-react';
+import { DEVICE_CATEGORIES } from '../lib/device-categories';
 import type { BuilderTag, HardwareNode, HardwareSpec, HardwareType } from '../../../types';
 import { Card } from '../../../components/ui/card';
 import { canNodeHostVMs } from '../../../lib/hardware-config';
@@ -80,6 +83,8 @@ const HARDWARE_TOOLS: {
   { type: 'rack', label: 'Rack', icon: BoxSelect, color: 'text-violet-500' },
   { type: 'console', label: 'Console', icon: Gamepad2, color: 'text-fuchsia-500' },
   { type: 'lan_table', label: 'LAN Table', icon: Armchair, color: 'text-amber-500' },
+  { type: 'device', label: 'Device', icon: CircleDot, color: 'text-teal-500' },
+  { type: 'internet', label: 'Internet', icon: Earth, color: 'text-sky-500' },
 ];
 
 type PresetItem = {
@@ -116,6 +121,7 @@ const VALID_HARDWARE_TYPES = new Set<string>([
   'rack',
   'console',
   'lan_table',
+  'device',
 ]);
 
 const FAVORITE_ICONS: Partial<Record<HardwareType, React.ElementType>> = {
@@ -142,6 +148,7 @@ const FAVORITE_ICONS: Partial<Record<HardwareType, React.ElementType>> = {
   modem: Globe,
   rack: BoxSelect,
   console: Gamepad2,
+  device: CircleDot,
 };
 
 /** The set with `key` added, or taken out when it was in it. */
@@ -153,6 +160,17 @@ function toggled(set: Set<string>, key: string): Set<string> {
 }
 
 // ─── Preset library ────────────────────────────────────────────────────────────
+/** One generic device per kind, except the catch-alls. */
+const HOME_PRESETS: PresetItem[] = DEVICE_CATEGORIES.filter(
+  category => category.id !== 'other' && category.id !== 'printer',
+).map(category => ({
+  label: category.label,
+  type: 'device',
+  icon: category.icon,
+  sub: `~${category.watts} W`,
+  data: { name: category.label, power_draw: category.watts, details: { category: category.id } },
+}));
+
 const PRESETS: { category: string; items: PresetItem[] }[] = [
   {
     category: 'Single Board Computers',
@@ -666,6 +684,7 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
       },
     ],
   },
+  { category: 'Home & security', items: HOME_PRESETS },
 ];
 
 type HardwareToolboxProps = {
@@ -704,6 +723,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       deleteTag: state.deleteTag,
     })),
   );
+  const hasInternet = hardwareNodes.some(node => node.type === 'internet');
   const { data: selectionsData } = useUserSelections();
   const { data: favoritesData } = useHardwareFavorites();
   const { data: blueprintsData } = useHardwareBlueprints();
@@ -851,7 +871,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       withFreshChildIds({
         id: randomUUID(),
         type: nodeType,
-        name: data.name || 'New ' + nodeType.replace('_', ' '),
+        name: data.name || (nodeType === 'internet' ? 'Internet' : 'New ' + nodeType.replace('_', ' ')),
         x: 180 + (index % 4) * 250,
         y: 160 + Math.floor(index / 4) * 190,
         details: data.details || {},
@@ -1012,15 +1032,19 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                       tool => tool.type !== 'lan_table' || buildKind === 'lan_party',
                     ).map(tool => {
                       const Icon = tool.icon;
+                      // A project has one Internet node.
+                      const taken = tool.type === 'internet' && hasInternet;
                       return (
                         <button
                           type="button"
                           key={tool.type}
-                          className="builder-tool-tile flex min-h-14 cursor-grab flex-col items-center justify-center p-2.5 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          className="builder-tool-tile flex min-h-14 cursor-grab flex-col items-center justify-center p-2.5 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
                           onClick={() => addToolToCanvas(tool.type)}
                           aria-label={'Add ' + tool.label + ' to canvas'}
+                          title={taken ? 'A project has one Internet node' : undefined}
+                          disabled={taken}
                           onDragStart={e => onDragStart(e, tool.type)}
-                          draggable
+                          draggable={!taken}
                         >
                           <Icon className={`size-4 mb-1.5 ${tool.color}`} />
                           <span className="text-[9px] font-medium text-center leading-tight">

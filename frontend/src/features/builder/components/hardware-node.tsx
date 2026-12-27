@@ -25,7 +25,10 @@ import {
   Gamepad2,
   Armchair,
   ChevronDown,
+  CircleDot,
+  Earth,
 } from 'lucide-react';
+import { deviceCategoryOf } from '../lib/device-categories';
 import { Card } from '../../../components/ui/card';
 import { cn } from '../../../lib/utils';
 import type {
@@ -194,6 +197,16 @@ const TYPE_CONFIG: Partial<
     iconColor: 'text-amber-400',
     color: '#f59e0b',
   },
+  device: {
+    icon: CircleDot,
+    iconColor: 'text-teal-400',
+    color: '#14b8a6',
+  },
+  internet: {
+    icon: Earth,
+    iconColor: 'text-sky-300',
+    color: '#0ea5e9',
+  },
 };
 const FALLBACK_CONFIG = {
   icon: Server,
@@ -226,6 +239,8 @@ const TYPE_LABEL: Record<HardwareType, string> = {
   rack: 'Rack',
   console: 'Console',
   lan_table: 'LAN Table',
+  device: 'Device',
+  internet: 'Internet',
 };
 
 function formatCapacity(value: HardwareSpec['ram'] | HardwareSpec['storage']) {
@@ -405,7 +420,10 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const nodeTags = availableTags.filter(tag => (details.tags ?? []).includes(tag.id));
   const displayLabel = humanizeNodeLabel(nodeData.label);
   const cfg = TYPE_CONFIG[nodeData.type] ?? FALLBACK_CONFIG;
-  const Icon = cfg.icon;
+  // A generic device shows the sign of its kind.
+  const Icon = nodeData.type === 'device' ? deviceCategoryOf(details).icon : cfg.icon;
+  const lineDown = details.uplink_down_mbps;
+  const lineUp = details.uplink_up_mbps;
   const vms = nodeData.vms ?? [];
   const components = nodeData.internal_components ?? [];
   const hasVMs = vms.length > 0;
@@ -598,15 +616,17 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     <>
       {networkPorts && (
         <>
-          {/* Target Port (Top, for incoming cables) */}
-          <Handle
-            type="target"
-            position={Position.Top}
-            id="target-0"
-            style={portStyle('target-0')}
-            className="node-flow-handle node-flow-handle-target bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all"
-            title={portTitle('target-0')}
-          />
+          {/* Target Port (Top, for incoming cables); the Internet has none */}
+          {nodeData.type !== 'internet' && (
+            <Handle
+              type="target"
+              position={Position.Top}
+              id="target-0"
+              style={portStyle('target-0')}
+              className="node-flow-handle node-flow-handle-target bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all"
+              title={portTitle('target-0')}
+            />
+          )}
   
           {/* Source Ports (Bottom, for outgoing cables) */}
           {nodeHasDynamicPorts(nodeData.type) ? (
@@ -900,9 +920,20 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
               </div>
             )}
 
-            {(isNetworkNode(nodeData.type) || containerRangeHint) && (
+            {(lineDown || lineUp) && (
               <div className="node-telemetry-grid">
-                {isNetworkNode(nodeData.type) && (
+                <div className="node-telemetry-cell">
+                  <span className="node-telemetry-label">Line:</span>
+                  <span className="node-telemetry-value font-mono text-foreground">
+                    {lineDown || '?'}/{lineUp || '?'} Mbps
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {((isNetworkNode(nodeData.type) && nodeData.type !== 'internet') || containerRangeHint) && (
+              <div className="node-telemetry-grid">
+                {isNetworkNode(nodeData.type) && nodeData.type !== 'internet' && (
                   <div className="node-telemetry-cell">
                     <span className="node-telemetry-label">
                       {isDualHomedGateway ? 'WAN:' : 'IP:'}

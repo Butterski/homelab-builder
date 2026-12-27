@@ -159,3 +159,18 @@ describe('requiredConnectionType', () => {
     expect(requiredConnectionType(undefined, 'switch')).toBeNull();
   });
 });
+
+describe('the Internet node', () => {
+  const withInternet = [...nodes, node('net', 'internet'), node('modem', 'modem')];
+
+  it('refuses a switch', () => {
+    expect(message(checkConnection(link('net', 'switch'), withInternet, []))).toBe(
+      'Connect the Internet to a modem, router, firewall or VPS.',
+    );
+  });
+
+  it('takes a modem, over a cable', () => {
+    expect(checkConnection(link('net', 'modem'), withInternet, [])).toEqual({ ok: true });
+    expect(requiredConnectionType('internet', 'modem')).toBe('ethernet');
+  });
+});

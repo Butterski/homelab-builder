@@ -255,25 +255,26 @@ func (b *reportBuilder) checkServers() {
 		return
 	}
 	plan := b.input.Plan.Uplink
+	line := b.input.Line
 	uplink := &UplinkReport{
-		UpMbps: plan.UpMbps, DownMbps: plan.DownMbps, CGNAT: plan.CGNAT,
+		UpMbps: line.UpMbps, DownMbps: line.DownMbps, CGNAT: plan.CGNAT,
 		NeededUpMbps: round1(float64(neededUpKbps) / 1000),
 	}
 	b.report.Uplink = uplink
-	if plan.UpMbps <= 0 {
+	if line.UpMbps <= 0 {
 		b.add(Issue{Code: "uplink_unknown", Severity: SeverityInfo,
 			Message: fmt.Sprintf("Remote players need about %s Mbps of upload. The upload speed of your line is not filled in.", formatNumber(uplink.NeededUpMbps)),
-			Fix:     "Enter your upload speed in the game plan."})
+			Fix:     "Enter your upload speed on the modem (or the device cabled to the Internet node)."})
 	} else {
-		uplink.UsedPct = round1(uplink.NeededUpMbps / plan.UpMbps * 100)
+		uplink.UsedPct = round1(uplink.NeededUpMbps / line.UpMbps * 100)
 		switch {
-		case uplink.NeededUpMbps > plan.UpMbps:
+		case uplink.NeededUpMbps > line.UpMbps:
 			b.add(Issue{Code: "upload_short", Severity: SeverityError,
-				Message: fmt.Sprintf("Remote players need about %s Mbps of upload; your line has %s Mbps.", formatNumber(uplink.NeededUpMbps), formatNumber(plan.UpMbps)),
+				Message: fmt.Sprintf("Remote players need about %s Mbps of upload; your line has %s Mbps.", formatNumber(uplink.NeededUpMbps), formatNumber(line.UpMbps)),
 				Fix:     "Plan for fewer remote players, rent a VPS for the server, or get a faster line."})
-		case uplink.NeededUpMbps > plan.UpMbps*continuousLoadShare:
+		case uplink.NeededUpMbps > line.UpMbps*continuousLoadShare:
 			b.add(Issue{Code: "upload_tight", Severity: SeverityWarning,
-				Message: fmt.Sprintf("Remote players would use %s of your %s Mbps upload; anything else on the line will cause lag.", formatNumber(uplink.NeededUpMbps), formatNumber(plan.UpMbps))})
+				Message: fmt.Sprintf("Remote players would use %s of your %s Mbps upload; anything else on the line will cause lag.", formatNumber(uplink.NeededUpMbps), formatNumber(line.UpMbps))})
 		}
 	}
 

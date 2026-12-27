@@ -19,7 +19,7 @@ describe('build kinds', () => {
 describe('completePlan', () => {
   it('turns an empty stored plan into a complete, blank one', () => {
     expect(completePlan({})).toEqual({
-      uplink: { down_mbps: 0, up_mbps: 0, cgnat: '', public_host: '' },
+      uplink: { cgnat: '', public_host: '' },
       power: { mains_voltage: 0, circuits: [] },
       event: { date: '', hours: 0 },
     });
@@ -28,11 +28,9 @@ describe('completePlan', () => {
 
   it('keeps what is filled in', () => {
     const plan = completePlan({
-      uplink: { down_mbps: 300, up_mbps: 30, cgnat: 'yes', public_host: 'play.example.org' },
+      uplink: { cgnat: 'yes', public_host: 'play.example.org' },
     });
     expect(plan.uplink).toEqual({
-      down_mbps: 300,
-      up_mbps: 30,
       cgnat: 'yes',
       public_host: 'play.example.org',
     });

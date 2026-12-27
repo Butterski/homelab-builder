@@ -30,6 +30,7 @@ var DefaultDeviceZones = map[string]ZoneConfig{
 	"iot":          {BaseOffset: 200, Step: 10, CanHostVMs: true},
 	"modem":        {BaseOffset: 5, Step: 1, CanHostVMs: false},
 	"console":      {BaseOffset: 30, Step: 1, CanHostVMs: false},
+	"device":       {BaseOffset: 60, Step: 1, CanHostVMs: false},
 }
 
 var FallbackZone = ZoneConfig{BaseOffset: 220, Step: 1, CanHostVMs: false}
@@ -37,9 +38,11 @@ var FallbackZone = ZoneConfig{BaseOffset: 220, Step: 1, CanHostVMs: false}
 var VMHostTypeOrder = []string{"nas", "vps", "server_v2", "server", "pc", "minipc", "sbc", "iot"}
 
 // A lan_table has no address of its own: its seats take leases from the pool.
+// The internet node stands for the outside world: the walk stops there, so two
+// sites behind it never merge.
 var NonNetworkTypes = map[string]bool{
 	"disk": true, "gpu": true, "cpu": true, "hba": true, "pcie": true, "pdu": true, "power_outlet": true, "ups": true, "rack": true,
-	"lan_table": true,
+	"lan_table": true, "internet": true,
 }
 
 // DHCPHeadroom is the share of spare leases kept on top of the announced

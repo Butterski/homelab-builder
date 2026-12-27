@@ -449,7 +449,7 @@ describe('openBuild', () => {
 
   it('keeps the kind and the gaming plan of a build across load and save', () => {
     const plan: GamingPlan = {
-      uplink: { down_mbps: 300, up_mbps: 30, cgnat: 'no', public_host: 'play.example.org' },
+      uplink: { cgnat: 'no', public_host: 'play.example.org' },
       power: { mains_voltage: 230, circuits: [{ id: 'c1', label: 'Hall', breaker_amps: 16 }] },
       event: { date: '2026-11-14', hours: 24 },
     };
@@ -474,10 +474,10 @@ describe('openBuild', () => {
     // Editing the plan is a change the autosave has to pick up.
     useBuilderStore.getState().setGamingPlan({
       ...plan,
-      uplink: { ...plan.uplink, up_mbps: 50 },
+      uplink: { ...plan.uplink, cgnat: 'yes' },
     });
     expect(useBuilderStore.getState().hasUnsavedChanges()).toBe(true);
-    expect(useBuilderStore.getState().getBuildData().gaming_plan!.uplink!.up_mbps).toBe(50);
+    expect(useBuilderStore.getState().getBuildData().gaming_plan!.uplink!.cgnat).toBe('yes');
   });
 
   it('does not send a plan for a build that never had one', () => {

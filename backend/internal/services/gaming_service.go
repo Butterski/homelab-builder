@@ -62,7 +62,7 @@ func guestGame(details map[string]any) *gaming.Instance {
 }
 
 func isInternetEdge(node NodeDTO) bool {
-	if node.Type == "modem" {
+	if node.Type == "modem" || node.Type == nodeTypeInternet {
 		return true
 	}
 	if publicIP, _ := node.Details["public_ip"].(string); strings.TrimSpace(publicIP) != "" {
@@ -85,7 +85,9 @@ func gamingReportInput(build *models.Build) (gaming.ReportInput, error) {
 	if kind == "" {
 		kind = gaming.KindHomelab
 	}
-	input := gaming.ReportInput{Kind: kind, Revision: build.Revision, Plan: plan}
+	line := primaryLine(wanLines(build.Nodes, build.Edges))
+	input := gaming.ReportInput{Kind: kind, Revision: build.Revision, Plan: plan,
+		Line: gaming.Line{DownMbps: line.DownMbps, UpMbps: line.UpMbps}}
 
 	// Stored rows carry the calculated addresses; the DTO has the same ids.
 	stored := make(map[string]models.Node, len(build.Nodes))

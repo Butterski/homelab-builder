@@ -66,6 +66,9 @@ func (ed *topologyEditor) connect(op TopologyOp) (TopologyOp, error) {
 			return op, fmt.Errorf("%q is a %s and cannot be cabled", endpoint.Name, endpoint.Type)
 		}
 	}
+	if err := checkInternetLink(source, target, connectionType); err != nil {
+		return op, err
+	}
 	if !wifiClient && !hubNodeTypes[source.Type] && !hubNodeTypes[target.Type] {
 		return op, fmt.Errorf("%q (%s) and %q (%s) cannot be cabled directly; connect each to a switch, router, firewall or modem", source.Name, source.Type, target.Name, target.Type)
 	}
@@ -280,6 +283,9 @@ func (ed *topologyEditor) updateConnection(op TopologyOp) (TopologyOp, error) {
 		if (source.Type == nodeTypeLANTable || target.Type == nodeTypeLANTable) && connectionType != "ethernet" {
 			return op, errors.New("a LAN table needs a cabled uplink")
 		}
+		if err := checkInternetLink(source, target, connectionType); err != nil {
+			return op, err
+		}
 		edge.Type = connectionType
 		if connectionType != "wireless" {
 			edge.WirelessStandard = ""
@@ -475,6 +481,8 @@ func isNATGateway(node NodeDTO) bool {
 // drawn as the source (upstream) end of a cable.
 func upstreamRank(node NodeDTO) int {
 	switch node.Type {
+	case nodeTypeInternet:
+		return -1
 	case "modem":
 		return 0
 	case "router":
