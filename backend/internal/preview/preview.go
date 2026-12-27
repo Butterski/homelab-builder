@@ -196,6 +196,6 @@ func strokeLine(r *vector.Rasterizer, x1, y1, x2, y2, width float64) {
 
 // lighter moves each channel 25 % of the way to white.
 func lighter(c color.RGBA) color.RGBA {
-	up := func(v uint8) uint8 { return v + uint8((255-int(v))/4) }
+	up := func(v uint8) uint8 { return v + (255-v)/4 }
 	return color.RGBA{up(c.R), up(c.G), up(c.B), 0xff}
 }

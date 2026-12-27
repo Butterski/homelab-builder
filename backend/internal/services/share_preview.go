@@ -2,12 +2,12 @@ package services
 
 import (
 	"container/list"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"image/color"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -40,12 +40,12 @@ var typeColors = map[string]string{
 
 const defaultTypeColor = "#64748b"
 
-func hexColor(hex string) color.RGBA {
-	v, err := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
-	if err != nil {
+func hexColor(value string) color.RGBA {
+	rgb, err := hex.DecodeString(strings.TrimPrefix(value, "#"))
+	if err != nil || len(rgb) != 3 {
 		return hexColor(defaultTypeColor)
 	}
-	return color.RGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 0xff}
+	return color.RGBA{rgb[0], rgb[1], rgb[2], 0xff}
 }
 
 type pngCacheEntry struct {

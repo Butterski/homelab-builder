@@ -215,7 +215,10 @@ func defaultSubnetIDs(networkIDs []string, explicit map[string]int) map[string]i
 // net64 puts the subnet id into the bits between the prefix and /64.
 func net64(prefix netip.Prefix, id int) netip.Prefix {
 	bytes := prefix.Masked().Addr().As16()
-	high := binary.BigEndian.Uint64(bytes[:8]) | uint64(id)
+	high := binary.BigEndian.Uint64(bytes[:8])
+	if id > 0 {
+		high |= uint64(id)
+	}
 	binary.BigEndian.PutUint64(bytes[:8], high)
 	clear(bytes[8:])
 	return netip.PrefixFrom(netip.AddrFrom16(bytes), 64)
