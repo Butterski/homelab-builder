@@ -31,9 +31,12 @@ import {
   DEFAULT_DEVICE_U,
 } from './rack-node-constants';
 import { NodePropertiesPanel } from './node-properties-panel';
+import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
+import { withPowerCablesHidden } from '../lib/simple-mode';
+import { AdvancedHeaderButtons, HiddenSettingsNotice } from './canvas-header-actions';
 import { LiveResourceDashboard } from './live-resource-dashboard';
 import { Button } from '../../../components/ui/button';
-import { ChevronDown, Eye, Network, ShieldCheck, Table2 } from 'lucide-react';
+import { ChevronDown, Eye } from 'lucide-react';
 import type { EdgePreferences, HardwareType, HardwareNode } from '../../../types';
 import { toPng, toSvg } from 'html-to-image';
 import {
@@ -93,7 +96,6 @@ import { saveCanvasForAssistant } from '../../assistant/lib/save-canvas';
 import { useAssistantSettings } from '../../settings/api/assistant-settings';
 import { randomUUID } from '../../../lib/uuid';
 import { AddressPlanPanel } from '../../address-plan/components/address-plan-panel';
-import { useAddressPlanPanel } from '../../address-plan/store/address-plan-panel';
 import { HistoryDialog } from '../../versions/components/history-dialog';
 import { VersionCompareBar } from '../../versions/components/version-compare-bar';
 import { VersionComparePanel } from '../../versions/components/version-compare-panel';
@@ -106,9 +108,7 @@ import { PathBar } from './path-bar';
 import { BlastRadiusBar } from './blast-radius-bar';
 import { useBlastRadius } from '../hooks/use-blast-radius';
 import { usePathHopIds } from '../hooks/use-path-hops';
-import { useTrafficPanel } from '../../traffic/store/traffic-panel';
 import { TableViewPanel } from '../../table-view/components/table-view-panel';
-import { useTableViewPanel } from '../../table-view/store/table-view-panel';
 
 function roundedZonePath(width: number, height: number, inset = 14) {
   const x = inset;
@@ -364,6 +364,12 @@ const Flow = React.memo(function Flow() {
   const canvasMoving = useCanvasMoving(reactFlowWrapper);
   const { updatePreferences } = useAuth();
   const projectName = useBuilderStore(state => state.projectName);
+  // The account's mode reaches the canvas through the store, so cards never read the auth state.
+  const fullInterface = useFullInterface();
+  const setInterfaceMode = useSetInterfaceMode();
+  const setSimpleMode = useBuilderStore(state => state.setSimpleMode);
+  const simpleMode = useBuilderStore(state => state.simpleMode);
+  useEffect(() => setSimpleMode(!fullInterface), [fullInterface, setSimpleMode]);
 
   const downloadImage = useCallback((format: 'png' | 'svg') => {
     if (!reactFlowWrapper.current) return;
@@ -409,9 +415,6 @@ const Flow = React.memo(function Flow() {
   const startTour = useCallback(() => setRunTour(true), []);
   const openReadiness = useCallback(() => setReadinessOpen(true), []);
   const openGamePlan = useCallback(() => setGamePlanOpen(true), []);
-  const openAddressPlan = useAddressPlanPanel(state => state.setOpen);
-  const openTraffic = useTrafficPanel(state => state.setOpen);
-  const openTableView = useTableViewPanel(state => state.setOpen);
 
   // Defensive cleanup: strip any scroll locks left behind by Radix dialogs or Joyride
   useEffect(() => {
@@ -516,6 +519,10 @@ const Flow = React.memo(function Flow() {
   const comparingVersions = useBuilderStore(state => !!state.proposalPreview?.comparison);
   const canvasNodes = previewNodes ?? nodes;
   const canvasEdges = previewEdges ?? edges;
+  const drawnEdges = useMemo(
+    () => (simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges),
+    [canvasEdges, simpleMode],
+  );
   const canvasHardware = previewHardware ?? hardwareNodes;
   // The game plan is offered wherever there is something for it to check.
   const showGamePlan = useBuilderStore(
@@ -1521,7 +1528,7 @@ const Flow = React.memo(function Flow() {
         <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           <ReactFlow
             nodes={flowNodes}
-            edges={canvasEdges}
+            edges={drawnEdges}
             onNodesChange={changes => {
               const own = changes.filter(
                 change => !('id' in change) || !String(change.id).startsWith('network-zone-'),
@@ -1606,38 +1613,7 @@ const Flow = React.memo(function Flow() {
                 onStartTour={startTour}
               />
 
-              <Button
-                variant="outline"
-                onClick={() => openAddressPlan(true)}
-                title="Open the address plan"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <Network className="size-4" />
-                <span className="builder-action-label ml-2">Addresses</span>
-              </Button>
-
-              <Button
-                variant="outline"
-                onClick={() => openTraffic(true)}
-                title="Open the traffic matrix"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <ShieldCheck className="size-4" />
-                <span className="builder-action-label ml-2">Traffic</span>
-              </Button>
-
-              <Button
-                variant="outline"
-                onClick={() => openTableView(true)}
-                title="Open the table view"
-                size="sm"
-                className="builder-control-button h-10 px-3"
-              >
-                <Table2 className="size-4" />
-                <span className="builder-action-label ml-2">Table</span>
-              </Button>
+              <AdvancedHeaderButtons />
 
               <PolishMenu />
 
@@ -1655,6 +1631,22 @@ const Flow = React.memo(function Flow() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64">
+                  <DropdownMenuItem
+                    onClick={e => {
+                      e.preventDefault();
+                      void setInterfaceMode(simpleMode ? 'full' : 'simple');
+                    }}
+                    className="flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Full interface</span>
+                    <input
+                      type="checkbox"
+                      checked={!simpleMode}
+                      readOnly
+                      className="pointer-events-none"
+                    />
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuLabel className="text-xs text-muted-foreground uppercase">
                     Network Zones
                   </DropdownMenuLabel>
@@ -1761,6 +1753,8 @@ const Flow = React.memo(function Flow() {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+
+              <HiddenSettingsNotice onShowAll={() => void setInterfaceMode('full')} />
             </Panel>
 
             <Panel position="top-right" className="tour-properties">

@@ -35,11 +35,16 @@ vi.mock('../lib/node-internals', () => ({
 }));
 
 // The builder graph a card reads (the WAN device check walks it).
-const graph = vi.hoisted(() => ({ hardwareNodes: [] as unknown[], edges: [] as unknown[] }));
+const graph = vi.hoisted(() => ({
+  hardwareNodes: [] as unknown[],
+  edges: [] as unknown[],
+  simpleMode: false,
+}));
 
 afterEach(() => {
   graph.hardwareNodes = [];
   graph.edges = [];
+  graph.simpleMode = false;
 });
 
 vi.mock('../store/builder-store', () => ({
@@ -49,6 +54,7 @@ vi.mock('../store/builder-store', () => ({
       proposalPreview: null,
       hardwareNodes: graph.hardwareNodes,
       edges: graph.edges,
+      simpleMode: graph.simpleMode,
     }),
 }));
 
@@ -273,6 +279,13 @@ describe('HardwareNode handles', () => {
 
     expect(handleIds()).toEqual(['target-0', 'eth0', 'pwr-in-0', 'pwr-in-1']);
     expect(screen.getByTitle('PSU 2')).toBeInTheDocument();
+  });
+
+  it('draws no power handle in simple mode', () => {
+    graph.simpleMode = true;
+    render(card({ label: 'Storage', type: 'pc', details: { psu_count: 2 } }));
+
+    expect(handleIds()).toEqual(['target-0', 'eth0']);
   });
 
   it('gives a server with two power supplies two power inputs next to its ports', () => {

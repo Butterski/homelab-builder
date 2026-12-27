@@ -149,6 +149,13 @@ const HOME_PRESETS: PresetItem[] = DEVICE_CATEGORIES.filter(
   },
 }));
 
+/** Tiles and presets simple mode leaves out of the toolbox. */
+const SIMPLE_MODE_HIDDEN_TYPES: Partial<Record<HardwareType, true>> = {
+  pdu: true,
+  power_outlet: true,
+  lan_table: true,
+};
+
 const PRESETS: { category: string; items: PresetItem[] }[] = [
   {
     category: 'Single Board Computers',
@@ -701,6 +708,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       deleteTag: state.deleteTag,
     })),
   );
+  const simpleMode = useBuilderStore(state => state.simpleMode);
   const hasInternet = hardwareNodes.some(node => node.type === 'internet');
   const { data: selectionsData } = useUserSelections();
   const { data: favoritesData } = useHardwareFavorites();
@@ -799,8 +807,12 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       });
     }
 
-    return list;
-  }, [blueprints, favorites]);
+    if (!simpleMode) return list;
+    // Simple mode leaves out the power distribution and LAN table tiles and presets.
+    return list
+      .map(cat => ({ ...cat, items: cat.items.filter(item => !SIMPLE_MODE_HIDDEN_TYPES[item.type]) }))
+      .filter(cat => cat.items.length > 0);
+  }, [blueprints, favorites, simpleMode]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -1000,7 +1012,9 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                   <div className="grid grid-cols-3 gap-2">
                     {HARDWARE_TOOLS.filter(
                       // A LAN table only means something in a LAN party plan.
-                      tool => tool.type !== 'lan_table' || buildKind === 'lan_party',
+                      tool =>
+                        (tool.type !== 'lan_table' || buildKind === 'lan_party') &&
+                        !(simpleMode && SIMPLE_MODE_HIDDEN_TYPES[tool.type]),
                     ).map(tool => {
                       const Icon = tool.icon;
                       // A project has one Internet node.

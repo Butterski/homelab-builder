@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
@@ -31,6 +32,11 @@ type User struct {
 func (u *User) BeforeCreate(*gorm.DB) error {
 	if u.WhatsNewSeen == "" {
 		u.WhatsNewSeen = version.Version
+	}
+	// A new account starts in simple mode; accounts without the key stay full.
+	switch strings.TrimSpace(string(u.Preferences)) {
+	case "", "null", "{}":
+		u.Preferences = json.RawMessage(`{"interface_mode":"simple"}`)
 	}
 	return nil
 }

@@ -74,14 +74,16 @@ func TestAuthService_UpdatePreferences(t *testing.T) {
 		t.Fatalf("Failed to create user: %v", err)
 	}
 
-	// Initial Preferences should be empty JSON "{}"
+	// A new account starts with only the simple interface mode.
 	loadedUser, err := authSvc.GetCurrentUser(user.ID)
 	if err != nil {
 		t.Fatalf("Failed to fetch user: %v", err)
 	}
 
-	if string(loadedUser.Preferences) != "{}" && string(loadedUser.Preferences) != "" && string(loadedUser.Preferences) != "null" {
-		t.Errorf("Expected initial preferences to be empty, got: %v", string(loadedUser.Preferences))
+	var initialPrefs map[string]interface{}
+	if err := json.Unmarshal(loadedUser.Preferences, &initialPrefs); err != nil ||
+		len(initialPrefs) != 1 || initialPrefs["interface_mode"] != "simple" {
+		t.Errorf("Expected initial preferences to hold the simple mode only, got: %v", string(loadedUser.Preferences))
 	}
 
 	// Perform Update

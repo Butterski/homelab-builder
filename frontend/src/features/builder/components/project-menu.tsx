@@ -73,6 +73,7 @@ export const ProjectMenu = memo(function ProjectMenu({
   const openHistory = useHistoryPanel(state => state.setOpen);
   const openBackups = useBackupsPanel(state => state.setOpen);
   const openImport = usePasteImportPanel(state => state.setOpen);
+  const simpleMode = useBuilderStore(state => state.simpleMode);
   const updateBuilds = useUpdateBuilds();
   const [renaming, setRenaming] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -125,12 +126,16 @@ export const ProjectMenu = memo(function ProjectMenu({
           <DropdownMenuItem onClick={() => openHistory(true)}>
             <History className="mr-2 size-4" /> History
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openBackups(true)}>
-            <ArchiveRestore className="mr-2 size-4" /> Backups
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openImport(true)}>
-            <ScanSearch className="mr-2 size-4" /> Import devices…
-          </DropdownMenuItem>
+          {!simpleMode && (
+            <>
+              <DropdownMenuItem onClick={() => openBackups(true)}>
+                <ArchiveRestore className="mr-2 size-4" /> Backups
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => openImport(true)}>
+                <ScanSearch className="mr-2 size-4" /> Import devices…
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem onClick={onOpenReadiness}>
             <ClipboardCheck className="mr-2 size-4" /> Readiness report
             {issues && <span className={cn('ml-auto text-xs', issues.className)}>{issues.text}</span>}

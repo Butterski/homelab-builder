@@ -16,6 +16,7 @@ import {
 import { cn, errorMessage } from '@/lib/utils';
 import { plural } from '@/lib/format';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { useFullInterface, useSetInterfaceMode } from '@/lib/interface-mode';
 import {
   type AppTheme,
   type ThemeSettings,
@@ -53,6 +54,8 @@ export function ThemeSettingsCard() {
   const { updateThemeSettings } = useAuth();
   const { activeTheme, activeThemeId, replaceThemeSettings, themeSettings, themes } = useTheme();
   const [isSaving, setIsSaving] = useState(false);
+  const fullInterface = useFullInterface();
+  const setInterfaceMode = useSetInterfaceMode();
 
   async function persistThemeSettings(nextThemeSettings: ThemeSettings, successMessage?: string) {
     const normalizedSettings = normalizeThemeSettings(nextThemeSettings);
@@ -159,6 +162,27 @@ export function ThemeSettingsCard() {
             </SelectContent>
           </Select>
         </div>
+
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Interface</legend>
+          {(
+            [
+              ['simple', 'Simple: the essentials'],
+              ['full', 'Full: every setting'],
+            ] as const
+          ).map(([mode, label]) => (
+            <label key={mode} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="interface-mode"
+                value={mode}
+                checked={fullInterface === (mode === 'full')}
+                onChange={() => void setInterfaceMode(mode)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
 
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {themes.map(theme => {

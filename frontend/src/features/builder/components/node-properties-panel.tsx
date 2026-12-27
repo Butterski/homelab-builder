@@ -166,6 +166,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
       tags: state.tags,
     })),
   );
+  const simpleMode = useBuilderStore(state => state.simpleMode);
 
   const [name, setName] = useState('');
   const [ip, setIp] = useState('');
@@ -725,11 +726,17 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           <GamingNodeFields node={selectedNode} />
 
-          <PowerFields node={selectedNode} />
+          {!simpleMode && (
+            <>
+              <PowerFields node={selectedNode} />
 
-          <PortSettingsEditor node={selectedNode} />
+              <PortSettingsEditor node={selectedNode} />
 
-          {MULTI_NIC_TYPES.has(selectedNode.type) && <HostInterfacesSection node={selectedNode} />}
+              {MULTI_NIC_TYPES.has(selectedNode.type) && (
+                <HostInterfacesSection node={selectedNode} />
+              )}
+            </>
+          )}
 
           <InternetLineFields node={selectedNode} />
 
@@ -984,7 +991,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           {/* Advanced Network Config Collapsible */}
           {/* The Internet node has no address of its own. */}
-          {isNetworked && selectedNode.type !== 'internet' && (
+          {isNetworked && selectedNode.type !== 'internet' && !simpleMode && (
             <div className="border rounded-md px-3 pt-3 bg-muted/20">
               <button
                 type="button"
@@ -1331,7 +1338,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {!isFloorNode(selectedNode.type) && (
             <InternalComponentManager nodeId={selectedNode.id} />
           )}
-          {selectedNode.internal_components?.some(component => component.type === 'disk') && (
+          {!simpleMode &&
+            selectedNode.internal_components?.some(component => component.type === 'disk') && (
             <StoragePoolsSection nodeId={selectedNode.id} />
           )}
           {nodeHasStorage(selectedNode.type) && <HoldsDataField nodeId={selectedNode.id} />}

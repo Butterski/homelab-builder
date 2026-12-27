@@ -582,6 +582,9 @@ interface BuilderState {
   blastRadius: { nodeId: string } | null;
   startBlastRadius: (nodeId: string) => void;
   endBlastRadius: () => void;
+  /** Simple mode of the account: hides advanced controls. Not saved with the build. */
+  simpleMode: boolean;
+  setSimpleMode: (on: boolean) => void;
 
   // Undo / Redo
   historyPast: Snapshot[];
@@ -1535,6 +1538,8 @@ export const useBuilderStore = create<BuilderState>()(
       blastRadius: null,
       startBlastRadius: nodeId => set({ blastRadius: { nodeId }, pathTool: null }),
       endBlastRadius: () => set({ blastRadius: null }),
+      simpleMode: false,
+      setSimpleMode: on => set(state => (state.simpleMode === on ? state : { simpleMode: on })),
 
       focusProposalNodes: ids =>
         set(state =>

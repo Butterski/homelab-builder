@@ -35,6 +35,7 @@ import {
 import { cn } from '../lib/utils';
 import { useAuth } from '../features/auth/hooks/use-auth';
 import { useBuilderStore } from '../features/builder/store/builder-store';
+import { useFullInterface } from '../lib/interface-mode';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
 import { saveErrorMessage } from '../features/builder/lib/save-state';
@@ -44,6 +45,15 @@ import { useTrafficPanel } from '../features/traffic/store/traffic-panel';
 import { useTableViewPanel } from '../features/table-view/store/table-view-panel';
 import { useBackupsPanel } from '../features/backups/store/backups-panel';
 import { usePasteImportPanel } from '../features/imports/store/paste-import-panel';
+
+/** Entries simple mode leaves out of the palette. */
+const SIMPLE_MODE_HIDDEN: Record<string, true> = {
+  'address-plan': true,
+  'traffic-matrix': true,
+  'backup-plan': true,
+  'table-view': true,
+  'import-devices': true,
+};
 
 type CommandAction = {
   id: string;
@@ -81,6 +91,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const canvasLoaded = useBuilderStore(s => !!s.currentBuildId && s.buildStatus === 'ready');
   const reassignAllIPs = useBuilderStore(s => s.reassignAllIPs);
   const validateNetwork = useBuilderStore(s => s.validateNetwork);
+  const fullInterface = useFullInterface();
   // Arranging the canvas is only offered where it can be watched.
   const onCanvas = canvasLoaded && location.pathname.startsWith('/builder/');
   const openAddressPlan = useAddressPlanPanel(s => s.setOpen);
@@ -385,8 +396,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       ),
     );
 
-    return items;
-  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openBackups, openHistory, openImport, openTableView, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
+    return fullInterface ? items : items.filter(item => !SIMPLE_MODE_HIDDEN[item.id]);
+  }, [canvasLoaded, currentBuildId, fullInterface, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openBackups, openHistory, openImport, openTableView, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
 
   const runCommand = (action: CommandAction) => {
     if (action.disabled) return;

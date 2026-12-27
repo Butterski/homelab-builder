@@ -110,6 +110,8 @@ export interface UserPreferences {
   edgePreferences?: Partial<EdgePreferences>;
   /** Electricity rate per kWh and its ISO currency code, for the power costs. */
   energy?: { rate: number; currency: string };
+  /** Simple hides the advanced controls; new accounts start in it. Absent means full. */
+  interface_mode?: 'simple' | 'full';
 }
 
 export interface User {

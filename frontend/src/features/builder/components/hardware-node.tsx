@@ -467,6 +467,10 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   const isSource = isPowerSource(nodeData.type);
   const powerInputs = powerInputCount(nodeData.type, nodeData.details);
   const powerOutputs = powerOutputCount(nodeData.type, nodeData.details);
+  // Simple mode draws no power handles; the cables on them are hidden too.
+  const simpleMode = useBuilderStore(s => s.simpleMode);
+  const drawnPowerInputs = simpleMode ? 0 : powerInputs;
+  const drawnPowerOutputs = simpleMode ? 0 : powerOutputs;
   const powerLoad = isSource ? details.power_load : undefined;
   const poeBudget = Number(details.poe_budget_w) || 0;
   const poeLoad = poeBudget > 0 ? details.poe_load : undefined;
@@ -576,8 +580,8 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     id,
     numPorts,
     secondaryKey,
-    powerInputs,
-    powerOutputs,
+    drawnPowerInputs,
+    drawnPowerOutputs,
     connectedEdgeCount,
     updateNodeInternals,
     hasVMs,
@@ -690,7 +694,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
       )}
   
       {/* Power inputs (Top), one per power supply */}
-      {Array.from({ length: powerInputs }).map((_, i) => (
+      {Array.from({ length: drawnPowerInputs }).map((_, i) => (
         <Handle
           key={`pwr-in-${i}`}
           id={`${POWER_IN_PREFIX}${i}`}
@@ -708,7 +712,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
       ))}
   
       {/* Sockets (Bottom) of a UPS, PDU or power outlet */}
-      {Array.from({ length: powerOutputs }).map((_, i) => (
+      {Array.from({ length: drawnPowerOutputs }).map((_, i) => (
         <Handle
           key={`pwr-out-${i}`}
           id={`${POWER_OUT_PREFIX}${i}`}

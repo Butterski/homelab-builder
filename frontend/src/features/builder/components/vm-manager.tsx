@@ -134,6 +134,7 @@ interface VMFormFieldsProps {
 /** Shared field set of the add and edit forms. */
 function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsProps) {
   const mode = draft.address_mode ?? 'auto';
+  const simpleMode = useBuilderStore(state => state.simpleMode);
   return (
     <>
       <div className="grid grid-cols-2 gap-2">
@@ -185,7 +186,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           />
         </div>
       </div>
-      {hasNetworkChoice(draft) && (
+      {!simpleMode && hasNetworkChoice(draft) && (
         <div>
           <Label htmlFor="vm-container-network" className="text-[10px]">
             Network
@@ -201,7 +202,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           </select>
         </div>
       )}
-      {pools.length > 0 && (
+      {!simpleMode && pools.length > 0 && (
         <div>
           <Label htmlFor="vm-pool" className="text-[10px]">
             Pool
@@ -221,6 +222,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           </select>
         </div>
       )}
+      {!simpleMode && (
       <label className="flex items-center gap-2 text-[10px]">
         <TickBox
           checked={
@@ -237,6 +239,8 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
         />
         Holds data that needs a backup
       </label>
+      )}
+      {!simpleMode && (
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label className="text-[10px]">Address</Label>
@@ -279,6 +283,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
             : ADDRESS_MODES.find(option => option.value === mode)?.hint}
         </p>
       </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label className="text-[10px]">CPU Cores</Label>
