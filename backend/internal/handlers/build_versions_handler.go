@@ -168,3 +168,21 @@ func (h *BuildHandler) Traffic(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, report)
 }
+
+// Backups answers GET /builds/:id/backups: what holds data, which jobs copy it
+// where, and what the 3-2-1 rule still misses. Owner only, with a session.
+func (h *BuildHandler) Backups(c *gin.Context) {
+	userID, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	id, ok := uuidParam(c, "id")
+	if !ok {
+		return
+	}
+	build, ok := h.ownedBuild(c, id, userID)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, services.BackupReportFor(build))
+}

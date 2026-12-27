@@ -309,6 +309,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.POST("/builds/:id/validate-network", buildHandler.ValidateNetwork)
 			protected.GET("/builds/:id/address-plan", buildHandler.AddressPlan)
 			protected.GET("/builds/:id/traffic", buildHandler.Traffic)
+			protected.GET("/builds/:id/backups", buildHandler.Backups)
 			protected.POST("/builds/:id/import-paste", pasteImportHandler.Import)
 			protected.GET("/builds/:id/versions", buildHandler.ListVersions)
 			protected.POST("/builds/:id/versions", buildHandler.CreateVersion)

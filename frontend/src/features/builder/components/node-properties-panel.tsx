@@ -17,6 +17,7 @@ import { GamingNodeFields } from '../../gaming/components/gaming-node-fields';
 import { PowerFields } from './power-fields';
 import { PortSettingsEditor } from './port-settings-editor';
 import { HostInterfacesSection } from './host-interfaces-section';
+import { HoldsDataField } from '../../backups/components/holds-data-field';
 import { MULTI_NIC_TYPES } from '../lib/host-interfaces';
 import { DeviceKindField, InternetLineFields } from './device-fields';
 import { NodeAssetField } from '../../inventory/components/node-asset-field';
@@ -1308,6 +1309,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           {selectedNode.internal_components?.some(component => component.type === 'disk') && (
             <StoragePoolsSection nodeId={selectedNode.id} />
           )}
+          {nodeHasStorage(selectedNode.type) && <HoldsDataField nodeId={selectedNode.id} />}
 
           {/* VM Manager (servers, PCs, NAS, and the services of a router) */}
           {supportsVMs && (

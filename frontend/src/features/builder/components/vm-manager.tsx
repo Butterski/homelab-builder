@@ -10,6 +10,8 @@ import { Label } from '../../../components/ui/label';
 import { Badge } from '../../../components/ui/badge';
 import { Plus, Trash2, Cpu, Box, Container, Server, Wifi, Pencil, Check, X } from 'lucide-react';
 import { GameServerSettings } from '../../gaming/components/game-server-settings';
+import { guestHoldsData } from '../../backups/lib/holds-data';
+import { TickBox } from '../../../components/ui/tick-box';
 import { randomUUID } from '../../../lib/uuid';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { IconPicker } from '../../icons/components/icon-picker';
@@ -48,9 +50,20 @@ type VMDraft = Partial<VirtualMachine> & {
   macvlan?: boolean;
   /** Id of a storage pool of the host; empty means none. */
   pool?: string;
+  /** Set once the owner ticks or unticks it; unset follows the guest's kind. */
+  holds_data?: boolean;
+  /** The catalog service the guest came from, for the holds-data default. */
+  catalog_service_name?: string;
   /** A game server: it keeps the game's own network rules. */
   game?: boolean;
 };
+
+/** Details with the draft's explicit holds-data choice; unset leaves it to the guest's kind. */
+function withHoldsData(details: Record<string, unknown>, draft: VMDraft) {
+  if (typeof draft.holds_data === 'boolean') details.holds_data = draft.holds_data;
+  else delete details.holds_data;
+  return details;
+}
 
 /** Details with the draft's pool; empty means no pool. */
 function withPool(details: Record<string, unknown>, draft: VMDraft) {
@@ -207,6 +220,22 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           </select>
         </div>
       )}
+      <label className="flex items-center gap-2 text-[10px]">
+        <TickBox
+          checked={
+            draft.holds_data ??
+            guestHoldsData({
+              name: draft.name ?? '',
+              type: draft.type ?? 'container',
+              details: draft.catalog_service_name
+                ? { catalog_service_name: draft.catalog_service_name }
+                : undefined,
+            })
+          }
+          onChange={e => setDraft(p => ({ ...p, holds_data: e.target.checked }))}
+        />
+        Holds data that needs a backup
+      </label>
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label className="text-[10px]">Address</Label>
@@ -337,7 +366,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       type: (newVM.type as VMType) || 'container',
       status: (newVM.status as VirtualMachine['status']) || 'running',
       ip: address.ip,
-      details: withPool(withContainerNetwork(address.details, newVM), newVM),
+      details: withHoldsData(withPool(withContainerNetwork(address.details, newVM), newVM), newVM),
       mac_address: newVM.mac_address || undefined,
       os: newVM.os || undefined,
       cpu_cores: newVM.cpu_cores,
@@ -377,6 +406,11 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       macvlan: vm.details?.container_network === 'macvlan',
       game: Boolean(vm.details?.game),
       pool: typeof vm.details?.pool === 'string' ? vm.details.pool : '',
+      holds_data: typeof vm.details?.holds_data === 'boolean' ? vm.details.holds_data : undefined,
+      catalog_service_name:
+        typeof vm.details?.catalog_service_name === 'string'
+          ? vm.details.catalog_service_name
+          : undefined,
     });
   };
 
@@ -394,6 +428,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
     else delete details.icon;
     withContainerNetwork(details, editVM);
     withPool(details, editVM);
+    withHoldsData(details, editVM);
     updateVM(nodeId, editingVmId, {
       name: editVM.name!,
       type: (editVM.type as VMType) || 'container',

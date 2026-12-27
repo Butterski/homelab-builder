@@ -98,7 +98,7 @@ func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
 		GameCompose:      GameComposeFiles(build),
 		Network:          []NetworkConfigFile{},
 		Monitoring:       monitoringFiles(build, deployments, endpoints, labels, domain),
-		Backups:          []GeneratedFile{},
+		Backups:          backupFiles(build, deployments, labels, plan),
 		Provisioning:     provisioningFiles(build, plan, labels),
 	}
 	for _, dep := range deployments {

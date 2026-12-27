@@ -152,6 +152,8 @@ export interface HardwareSpec {
   icon?: string;
   /** IDs of the custom builder tags assigned to this device. */
   tags?: string[];
+  /** Whether the device holds data that needs a backup; unset falls back to its type. */
+  holds_data?: boolean;
   notes?: string;
   virtual_network?: VirtualNetwork;
   model?: string;

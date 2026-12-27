@@ -124,6 +124,31 @@ describe('ConfigGeneratorPage network files', () => {
     expect(screen.queryByRole('tab', { name: 'Homepage' })).not.toBeInTheDocument();
   });
 
+  it('lists every backup file under its path', async () => {
+    vi.mocked(buildApi.generateConfig).mockResolvedValue({
+      ...bundle,
+      backups: [
+        { path: 'backup/nightly/nas/restic-nightly.timer', title: 'Timer', content: '[Timer]\nOnCalendar=*-*-* 03:00:00\n' },
+        { path: 'backup/nightly/nas/restic-nightly.env.example', title: 'Env', content: 'RESTIC_PASSWORD_FILE=/etc/restic/nightly.password' },
+      ],
+    });
+    await openPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Backups' }));
+    const block = screen.getByText(/==== backup\/nightly\/nas\/restic-nightly\.timer ====/);
+    expect(block.textContent).toBe(
+      '# ==== backup/nightly/nas/restic-nightly.timer ====\n[Timer]\nOnCalendar=*-*-* 03:00:00\n\n' +
+        '# ==== backup/nightly/nas/restic-nightly.env.example ====\nRESTIC_PASSWORD_FILE=/etc/restic/nightly.password\n',
+    );
+  });
+
+  it('says no backup job is planned when the bundle has no backup files', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Backups' }));
+    expect(
+      screen.getByText('# No backup job is planned yet: add one under Backups in the project menu.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows the Traefik labels of the bundle', async () => {
     await openPage();
     fireEvent.click(screen.getByRole('tab', { name: 'Traefik Labels' }));

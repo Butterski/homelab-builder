@@ -23,7 +23,8 @@ type Tab =
   /** A network file from the server: `net-<target>`. */
   | `net-${string}`
   | MonitoringTab
-  | 'provisioning';
+  | 'provisioning'
+  | 'backups';
 
 type MonitoringTab = 'mon-prometheus' | 'mon-gatus' | 'mon-homepage';
 
@@ -505,6 +506,13 @@ export default function ConfigGeneratorPage() {
         '# No Proxmox host with virtual machines or containers is planned. Mark a host as a hypervisor or import it from Proxmox.'
       );
     }
+    if (tab === 'backups') {
+      const files = configBundle?.backups ?? [];
+      if (files.length === 0) {
+        return '# No backup job is planned yet: add one under Backups in the project menu.';
+      }
+      return files.map(file => `# ==== ${file.path} ====\n${file.content.replace(/\n*$/, '\n')}`).join('\n');
+    }
     const monitoring = monitoringTabs.find(entry => entry.id === tab);
     if (monitoring) return monitoring.file.content;
     const file = networkFiles.find(entry => `net-${entry.target}` === tab);
@@ -532,6 +540,7 @@ export default function ConfigGeneratorPage() {
       ext: file.path.split('/').pop() || file.path,
     })),
     { id: 'provisioning', label: 'OpenTofu', ext: 'main.tf' },
+    { id: 'backups', label: 'Backups', ext: 'backups.txt' },
   ];
   const activeTabMeta = tabs.find(t => t.id === activeTab) ?? tabs[0];
   const content = getContent(activeTabMeta.id);

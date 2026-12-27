@@ -52,6 +52,7 @@ import { RACK_WIDTH_PX, rackHeightPx } from '../components/rack-node-constants';
 import { randomUUID } from '../../../lib/uuid';
 import { versionsApi, type VersionComparison, type VersionRef } from '../../versions/api/versions';
 import type { TrafficRule } from '../../traffic/api/traffic';
+import type { BackupJob } from '../../backups/api/backups';
 
 let topologyMutationQueue: Promise<void> = Promise.resolve();
 
@@ -435,6 +436,8 @@ interface BuilderState {
   setTimezone: (tz: string) => void;
   /** Which networks may reach which. Kept in the settings; refused during a review. */
   setTrafficRules: (rules: TrafficRule[]) => void;
+  /** The backup jobs; null deletes settings.backups. Refused during a review. */
+  setBackupJobs: (jobs: BackupJob[] | null) => void;
 
   // Visual Preferences
   edgePreferences: EdgePreferences;
@@ -631,6 +634,17 @@ export const useBuilderStore = create<BuilderState>()(
         set(state =>
           state.proposalPreview ? state : { buildSettings: { ...state.buildSettings, traffic: { rules } } },
         ),
+      setBackupJobs: jobs =>
+        set(state => {
+          if (state.proposalPreview) return state;
+          if (jobs === null) {
+            if (!('backups' in state.buildSettings)) return state;
+            const { backups: _removed, ...rest } = state.buildSettings;
+            void _removed;
+            return { buildSettings: rest };
+          }
+          return { buildSettings: { ...state.buildSettings, backups: { jobs } } };
+        }),
       historyPast: [],
       historyFuture: [],
       edgePreferences: {

@@ -10,6 +10,7 @@ import type {
 } from '../../../types';
 import type { ValidationReport } from './proposals';
 import type { TrafficRule } from '../../traffic/api/traffic';
+import type { BackupJob } from '../../backups/api/backups';
 
 let topologyQueue: Promise<void> = Promise.resolve();
 
@@ -40,6 +41,8 @@ export type BuildSettings = {
   timezone?: string;
   /** Which networks may reach which; absent until the owner sets a rule. */
   traffic?: { rules: TrafficRule[] };
+  /** The backup jobs; their presence turns the backup checks on. */
+  backups?: { jobs: BackupJob[] };
   [key: string]: unknown;
 };
 

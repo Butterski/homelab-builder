@@ -114,6 +114,11 @@ func validateBuildSettings(settings map[string]any) error {
 			return fmt.Errorf("%w: %v", ErrInvalidTopology, err)
 		}
 	}
+	if raw, ok := settings["backups"]; ok {
+		if err := validateBackupSettings(raw); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidTopology, err)
+		}
+	}
 	return nil
 }
 

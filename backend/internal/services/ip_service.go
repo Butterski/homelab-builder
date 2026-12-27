@@ -1096,6 +1096,9 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 		return nil, err
 	}
 	result.Warnings = append(result.Warnings, trafficIssues...)
+	if err := s.appendBackupIssues(buildID, nodes, edges, &result.Errors, &result.Warnings); err != nil {
+		return nil, err
+	}
 	if result.Errors == nil {
 		result.Errors = []validationIssue{}
 	}
