@@ -293,6 +293,8 @@ The same save carries the build's `kind` and `gaming_plan` (`applyKindAndPlan`).
 
 `syncGraph` writes each table in one batched INSERT and `CalculateNetwork` writes the addresses that changed in one `UPDATE ... FROM (VALUES ...)` per thousand rows (`writeAddresses`). Every inserted row gets its own `created_at`, a microsecond apart in input order (`rowClock`), because the topology is read back by `created_at` (pitfall 18 and 47). A save of 1000 devices takes about 0.2 s in the service and 0.33 s over HTTP; `scale_bench_test.go` measures it (see Running Tests).
 
+`writePowerLoads` takes the topology `CalculateNetwork` loaded instead of reading it again, and writes `power_load` and `poe_load` only where they changed, in one batched UPDATE. The PUT handler validates the saved build before it answers: `ValidateNetwork` reads the topology once and hands the same nodes and edges to the wiring, interface, storage, backup and traffic checks. Within one request a node's or guest's `details` is decoded once into `Decoded` (`gorm:"-" json:"-"`); the read-only helpers take that map instead of unmarshalling again. The generators work out labels, deployments and the traffic report once per bundle (`configBundle`, `GenerateCompleteExport`).
+
 `BuildService.ListByUser` returns each build with its nodes and its edges, and without guests: that is what the projects page needs to draw every build in miniature.
 
 ---
@@ -670,6 +672,24 @@ Measured on a production build in a headless Chromium without GPU rasterisation,
 
 What is left on the canvas is React Flow measuring a thousand cards and their handles, and React committing them in one task (zustand updates always render synchronously). A browser that rasterises on the GPU pays far less for the painting.
 
+#### Dialogs and what cards and cables show
+
+- **A dialog loads when it opens.** Every dialog over the canvas (readiness report, address plan, traffic, backups, import, table view, history, game plan, publish, the tour) is `React.lazy` and mounted only while its store says open; `useCloseDialogsOnLeave` closes the panel stores when the builder unmounts. A panel must not close itself in an unmount effect: StrictMode mounts it twice and it would close as it opens.
+- **Worked out per graph, handed through data.** The Internet line and bond badges of the cables (`lib/cable-badges.ts`), the fill and heat of each rack (`rackFills` in `lib/rack-slots.ts`), `simpleMode` and the site outlines (`sitesToOutline`, cached per cables array and a signature of id, type, name and site name) are computed once in `Flow` and reach each card and cable in its data. A card or cable never reads the builder store for them (pitfall 42). The shared and gallery canvases use the same functions (`lib/shared-flow.ts`).
+- **No dialog restyles the whole page** (pitfall 57). Zone labels keep a readable size at any zoom through `--zone-zoom`, written to the zone layer only when the zoom changes.
+
+Measured on 1000 devices in a headless Chromium without GPU rasterisation, against 1.5 (5 rotated rounds with an A/A control) and with devtools traces:
+
+||1.6.0|After|
+|---|---|---|
+|Dragging a far card, 120 moves, against 1.5|+8% (script +28%)|−39%|
+|Idle CPU over 10 s, against 1.5|+20%|−34%|
+|Style work opening the table view / readiness report / project menu|399–457 / 1189–1242 / 443–447 ms|130–154 / 232–236 / 57–95 ms|
+|Address plan open (1862 rows)|2207 ms|681 ms|
+|Builder chunk, gzip|188.7 KB|139.9 KB|
+|Entry script, gzip|224.6 KB|218.2 KB|
+|JS fetched to open the builder|559.7 KB|504.6 KB|
+
 ### Layout Engine (Polish)
 
 `features/builder/lib/layout/` arranges the canvas. It is a pure module: no React, no store, no dependency. A graph library was left out on purpose. The canvas draws every cable itself, as a step line from a port at the bottom of one card to the handle on top of another, so what a library promises about its own routes would not hold here; and a rack whose insides must not move cannot be expressed in one.
@@ -732,6 +752,7 @@ Every screen outside the canvas is built to one contract, `frontend/DESIGN.md`. 
 |---|---|---|
 | `Page`, `PageHeader`, `PageRow` | `components/layout/page.tsx` | The frame of every page. It starts at the same left edge everywhere and is not centred; `PageRow` is a section whose heading stays in a rail at the left (the homelab guide; the landing page is built the same way). |
 | `.app-table`, `.app-filter`, `.app-code`, `.app-link`, `.app-card`, `.app-empty-state` | `index.css`, `@layer components` | Rows that are scanned, a filter that is switched on and off (`aria-pressed`), a command as typed, a link in running text, a bordered object, a box that says what is missing. |
+| `CellInput`, `CellSelect` | `features/table-view/components/cell-input.tsx` | A cell of an editable table (the table view, the address plan): it reads as text, with a hairline on hover and a ring on focus. |
 | `--status-ok`, `--status-warn` | `index.css` | State colours. A theme sets the 31 tokens of `theme-registry.ts`; these two follow only `.dark`, so "saved" is the same green in every theme. Utilities: `text-status-ok`, `bg-status-warn`. |
 | `TickBox` | `components/ui/tick-box.tsx` | The checkbox, drawn from the theme; a real `input` underneath. |
 | `UserAvatar` | `components/ui/user-avatar.tsx`, `lib/avatar.ts` | A picture or initials. The backend gives accounts made without Google the address of a generated cartoon (DiceBear); it is not fetched. |
@@ -750,6 +771,8 @@ Every screen outside the canvas is built to one contract, `frontend/DESIGN.md`. 
 **Service Library** (`features/catalog/pages/service-catalog-page.tsx`). A table, not a grid of cards: one line per service with the least it needs (RAM, cores, disk), sortable by column, with the categories as a rail of filters and their counts. A row opens to the rest: recommended figures, how it runs, players and ports of a game server, tags, links. `lib/service-catalog.ts` holds the filtering, sorting and formatting. A visitor without an account sees the library without favorites and without "Add a service"; the favorites query is not sent for them.
 
 **Projects page**. Each card shows the build in miniature (`LayoutThumbnail` over `pictureOf`, the same drawing as in the sidebar), from the nodes and edges of the list. Card sizes are estimated there, since the list carries no guests.
+
+**Config Generator** (`features/builder/pages/config-generator-page.tsx`). The files of the bundle stand in a rail at the left, grouped by purpose (Deploy, Network, Web, Monitoring, Backups), with the chosen file, its path in the bundle, Copy and Download beside it; below the `lg` breakpoint the rail is a select. Only the chosen file is generated in the browser.
 
 **Homelab Guide** (`features/guides/pages/homelab-guide-page.tsx`, public, `/how-to-build-a-homelab`). One article in `PageRow` sections. The part about Google sign-in is for whoever runs the instance: it is folded away in a `<details>` and opens when a link points at `#google-sso` or `#sso-env`.
 
@@ -968,7 +991,7 @@ What 1.6 added around the plan. User guide of the generated files: `docs/DEPLOYM
 - **Paste imports** (`importers`, `paste_import.go`): skip what matches a known address or MAC, leave addresses inside a DHCP pool to the plan (pitfall 38), at most `MaxTopologyOps` changes. An import proposal may set `port_config` (`ApplyOptions.OwnerOps`, true only for source `import`); an LLM operation may not.
 - **OpenTofu** (`provisioning.go`): guests of type `vm` and `lxc` on Proxmox hosts (the `proxmox_hosts` rule of the Ansible inventory). A guest with `proxmox_vmid` gets an `import` block and `lifecycle { prevent_destroy = true, ignore_changes = all }`, so it is adopted and never replaced or changed.
 - **Drift** (`RecordDrift`): after every reading, per build with a node whose `proxmox_node` names a host of the snapshot: matched guests that differ, missing VMs and LXC containers, running guests the plan lacks, paired hosts whose size differs. Stored in `integrations.drift`.
-- **Gallery** (`gallery_service.go`): a submitted build becomes a sanitised snapshot (pitfall 52); an admin approves it; a fork remaps every id (`remapSyncInput`) and saves through `SaveAndCalculateTx`. An instance without login has no admin (`GetOrCreateLocalAdmin` sets no `IsAdmin`), so nothing is approved there.
+- **Gallery** (`gallery_service.go`): a submitted build becomes a sanitised snapshot (pitfall 52) and a thumbnail diagram (`gallery_entries.diagram`, filled at submit; the list never reads `snapshot`); an admin approves it; a fork remaps every id (`remapSyncInput`) and saves through `SaveAndCalculateTx`. A share preview checks its cache and ETag with an `id, revision` read and loads the build only to draw a new picture. An instance without login has no admin (`GetOrCreateLocalAdmin` sets no `IsAdmin`), so nothing is approved there.
 - **Simple mode**: `preferences.interface_mode` (`simple` for accounts made from 1.6 on, set in `User.BeforeCreate`; absent means full). The builder store's `simpleMode` mirrors it for canvas components and is not saved; simple mode hides controls and power cables, never data.
 
 ### Rules that exist in more than one place
@@ -1150,6 +1173,7 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/features/backups/**/*.test.ts(x)` | - | The backup panel on the real store, nothing writable during a review; the holds-data rule and the registry's stateful services (reads `stacks/data.go`) |
 | `frontend/src/features/table-view/**/*.test.ts(x)` | - | Rows (parallel cables, power handles), CSV round trip, renaming and a CSV import as one undo step on the real store |
 | `frontend/src/features/imports/**/*.test.tsx`, `features/gallery/gallery.test.tsx` | - | A paste becomes a proposal on the canvas, notes, an error; the gallery list, fork, a visitor, the publish dialog, admin route |
+| `frontend/src/features/builder/lib/cable-badges.test.ts`, `lib/rack-slots.test.ts`, `hooks/use-close-dialogs-on-leave.store.test.ts`, `features/gallery/lib/gallery-picture.test.ts` | - | One badge per bond and per Internet line, worked out per graph; rack slots and fills; dialogs closed when the builder unmounts; a rack's height in a gallery miniature |
 | `frontend/e2e/*.spec.ts` | - | Browser tests on the whole stack (`make test-e2e`): a project saves and reloads, a proposal over MCP is applied, a version brings a deleted device back, the Config Generator writes the per-host compose file and downloads the bundle, an nmap scan is imported through a proposal, a shared link carries its preview image |
 
 ### Test Database
@@ -1360,7 +1384,7 @@ The pool on a gateway and the subnets of its ports are written by the IP calcula
 
 ### 18. Read a topology in a fixed order
 
-`syncGraph` deletes and recreates every node, guest and edge row on each save. Anything that depends on the order of nodes or edges, the hlbIPAM request above all, must read through `loadTopology` (`ip_service.go`), which orders by `created_at` and then by ids that survive a save. Without it, saving an unchanged graph twice could swap the addresses of two equal devices.
+`syncGraph` deletes and recreates every node, guest and edge row on each save. Anything that depends on the order of nodes or edges, the hlbIPAM request above all, must read through `loadTopology` (`ip_service.go`), which orders by `created_at` and then by ids that survive a save. Without it, saving an unchanged graph twice could swap the addresses of two equal devices. `GetByID` and the reads behind the generators and the export use the same order (`preloadGraph`, `byCreation`, `byEndpoints` in `build_service.go`), so a file comes out the same however Postgres stored the rows.
 
 ### 19. Share links and the gaming plan
 
@@ -1524,6 +1548,14 @@ hlbIPAM numbers each connected part of the topology on its own (`connectedParts`
 
 One `blastRadius` per candidate is a full walk per device. `singlePointsOfFailure` builds the dominator tree of the network walk with nothing failed (`walkDominators`, two vertices per node: reached and forwarding) and reads what each node cuts off from it; only a node that feeds power, or a build where something is already unpowered, gets a full `blastRadius`. A change to what the walk follows (edge types, secondary handles, the Internet node, PoE) must be made in `buildGraph`, which both use. `blast-radius.test.ts` checks the ranking against one `blastRadius` per device and the 300 ms budget for 1000 devices.
 
+### 57. One rule can restyle the whole page
+
+Opening a dialog or a menu over a canvas of 1000 devices cost up to 1.2 s of style work, because every element of the page was styled again. Two causes, both fixed in `index.css`:
+- Radix locks scrolling through `react-remove-scroll-bar`, which sets `--removed-body-scroll-bar-size` on `<body>`. An unregistered custom property inherits, so adding it changes the computed style of every element, and removing it on close does it again. `@property` registers it as not inherited; nothing of ours reads it.
+- A universal sibling rule (`.assistant-markdown > * + *`) makes Chromium restyle the page whenever an element is added to `<body>`, which every dialog portal is. It is written `> :where(:not(:first-child))`, which keeps the old specificity.
+
+Before adding a rule with a universal selector beside a combinator, or a custom property on `html`/`body`, trace a dialog open on a large canvas (devtools Performance, "Recalculate style" over the element count).
+
 ## Fixed Bugs (Historical)
 
 These bugs were diagnosed and fixed; tests guard against regression.
@@ -1571,6 +1603,12 @@ These bugs were diagnosed and fixed; tests guard against regression.
 | 39 | `index.css`, `canvas-grid.tsx`, `custom-edge.tsx` | Panning and zooming painted the whole canvas again for each frame, under a blur behind every floating panel and an SVG dot pattern; blur filters on cables and zone outlines made each of those paintings dear | Solid panels, `CanvasGrid`, a compositor layer while the view moves, glows drawn as paths or dropped |
 | 40 | `gaming-plan-dialog.tsx` | The closed game plan dialog compared the build with the server on every change of the store, a drag included | Asked only while the dialog is open |
 | 41 | `services/legacy_power_cables.go` | Builds saved before power wiring could not be saved at all ("UPS is a ups and has no network port"): their UPS cables were ethernet edges on handles a UPS no longer has, so the canvas did not draw them and nothing could remove them | Converted into power cables at startup |
+| 42 | `network_names.go`, `config_service.go`, `traffic.go` | The Config Generator of a 1000-device build took twice as long as in 1.5: labels were worked out four times and deployments twice per call, and `uniqueLabels` was quadratic in the number of devices sharing a name (145 ms for 1000 "New server") | Computed once per bundle; a next-suffix counter per base name (1.3 ms) |
+| 43 | `ip_service.go`, `power_service.go` | Every autosave of a large build validated it with four reads of the whole topology and wrote every UPS and PoE switch again | One read shared by every check; loads written only when they changed, in one UPDATE |
+| 44 | `gallery_service.go` | One page of the public gallery decoded every entry's full snapshot to draw its thumbnail (590 ms with 24 large entries) | The thumbnail diagram is stored when a build is submitted |
+| 45 | `build_service.go` | The build answer, the generated files and the export followed Postgres's storage order, so an unchanged build could produce files in another order after a save | Every build read orders like `loadTopology` (pitfall 18) |
+| 46 | `index.css` | Every dialog or menu opened over a large canvas restyled the whole page | Pitfall 57 |
+| 47 | `sidebar.tsx` | At 800 px of height the sidebar cut off Gallery and Homelab Guide | The middle of the sidebar scrolls (`min-h-0`) |
 
 ---
 

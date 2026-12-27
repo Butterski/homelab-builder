@@ -14,7 +14,8 @@ it.
 - [Backups](#backups)
 - [macvlan and its limits](#macvlan-and-its-limits)
 
-Open the project, then *Config Generator* in the sidebar. Each file has a tab to read and copy it;
+Open the project, then *Config Generator* in the sidebar. The files are listed at the left, grouped
+by what they are for (on a phone, in the *File* menu); open one to read, copy or download it.
 *Download the complete bundle* gives all of them as one ZIP file. The files follow the saved
 project: save first, and download again after a change.
 
@@ -231,7 +232,7 @@ copy of the matching file in its stack folder already (`prometheus.yml`, `gatus/
 Backup jobs are planned under *Backups* in the project menu (the project's name above the
 canvas): what is copied, where to, with which tool, how often and how many copies are kept. The
 plan checks every device and guest that holds data against three copies on two machines with one
-off site. The Config Generator's *Backups* tab and the `backup/<job>/` folders of the bundle hold
+off site. The Config Generator's *Backup jobs* file and the `backup/<job>/` folders of the bundle hold
 the jobs:
 
 - **restic.** One folder per machine the job runs on: the device itself, the host of a Docker

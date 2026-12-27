@@ -167,7 +167,7 @@ CS2, Rust and most others) gets the same port inside and outside the container; 
 Terraria keep their default port inside.
 7 Days to Die and V Rising have no suggested container image and are listed for a manual install.
 
-The Config Generator also shows these compose files in a *Game Servers* tab, and the Setup Guide
+The Config Generator also shows these compose files as *Game servers* in its file list, and the Setup Guide
 adds steps for bringing the servers online and preparing the room.
 
 ## With an LLM
