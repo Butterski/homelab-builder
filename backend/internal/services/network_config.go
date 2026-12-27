@@ -68,7 +68,7 @@ func (n *netConfig) fqdn(host networkHost) string { return host.Label + "." + n.
 
 func (n *netConfig) header(comment string) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s %s · revision %d · domain %s\n", comment, n.build.Name, n.build.Revision, n.domain)
+	fmt.Fprintf(&out, "%s %s · revision %d · domain %s\n", comment, oneLine(n.build.Name), n.build.Revision, n.domain)
 	fmt.Fprintf(&out, "%s %s\n", comment, networkConfigNotice)
 	return out.String()
 }

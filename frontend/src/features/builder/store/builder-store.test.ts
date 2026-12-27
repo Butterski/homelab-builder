@@ -685,6 +685,14 @@ describe('duplicateHardware', () => {
     expect(copy.internal_components).toHaveLength(1);
     expect(copy.internal_components![0].id).not.toBe(original.internal_components![0].id);
   });
+
+  it('never copies the Internet node, which a build has once', () => {
+    useBuilderStore.getState().addHardware({ ...makeRouter('net-1'), type: 'internet', name: 'Internet' });
+
+    useBuilderStore.getState().duplicateHardware('net-1');
+
+    expect(useBuilderStore.getState().hardwareNodes).toHaveLength(1);
+  });
 });
 
 describe('addHardware - must NOT trigger reassignAllIPs', () => {

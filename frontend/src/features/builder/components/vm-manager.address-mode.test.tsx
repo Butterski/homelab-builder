@@ -103,3 +103,15 @@ it('gives a container its own LAN address with macvlan, and takes it back', () =
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(guest().details).toEqual({ disk_gb: 24 });
 });
+
+it('drops macvlan when a container becomes a virtual machine', () => {
+  act(() => useBuilderStore.getState().updateVM('host', 'guest', {
+    details: { disk_gb: 24, container_network: 'macvlan' },
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Media' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Type' }), { target: { value: 'vm' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  expect(guest().type).toBe('vm');
+  expect(guest().details).toEqual({ disk_gb: 24 });
+});

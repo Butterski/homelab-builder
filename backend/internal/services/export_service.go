@@ -124,6 +124,10 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 		"implementation-checklist.md":      []byte(exportChecklist(build)),
 	}
 	for _, dep := range configs.Deployment {
+		if dep.Services == 0 {
+			// Nothing to start there; its skipped containers are in the warnings.
+			continue
+		}
 		files["deployment/"+dep.Folder+"/docker-compose.yml"] = []byte(dep.Compose)
 		files["deployment/"+dep.Folder+"/.env.example"] = []byte(dep.Env)
 		for _, extra := range dep.Extra {
@@ -273,12 +277,12 @@ func exportChecklist(build models.Build) string {
 `)
 	for _, node := range build.Nodes {
 		if node.IP != "" {
-			output.WriteString(fmt.Sprintf("- [ ] Configure %s (%s) at %s\n", node.Name, node.Type, node.IP))
+			output.WriteString(fmt.Sprintf("- [ ] Configure %s (%s) at %s\n", oneLine(node.Name), node.Type, node.IP))
 		}
 	}
 	output.WriteString(`
 ## Deploy and verify
-- [ ] Replace every CHANGE_ME value
+- [ ] Copy each deployment/<host>/.env.example to .env and fill in its empty values
 - [ ] Review image tags, volumes, and ports
 - [ ] Test service health, DNS, gateway, and remote access
 - [ ] Test a backup restore

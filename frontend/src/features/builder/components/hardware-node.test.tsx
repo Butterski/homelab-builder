@@ -34,11 +34,21 @@ vi.mock('../lib/node-internals', () => ({
   connectionCount: () => 0,
 }));
 
+// The builder graph a card reads (the WAN device check walks it).
+const graph = vi.hoisted(() => ({ hardwareNodes: [] as unknown[], edges: [] as unknown[] }));
+
+afterEach(() => {
+  graph.hardwareNodes = [];
+  graph.edges = [];
+});
+
 vi.mock('../store/builder-store', () => ({
-  useBuilderStore: (selector: (state: { validationIssues: never[]; edges: never[] }) => unknown) =>
+  useBuilderStore: (selector: (state: unknown) => unknown) =>
     selector({
       validationIssues: [],
-      edges: [],
+      proposalPreview: null,
+      hardwareNodes: graph.hardwareNodes,
+      edges: graph.edges,
     }),
 }));
 
@@ -404,5 +414,23 @@ describe('HardwareNode power telemetry', () => {
     unmount();
     render(card({ label: 'Cam', type: 'device', details: { category: 'camera', poe_powered: true } }));
     expect(screen.getByText('PoE')).toBeInTheDocument();
+  });
+
+  it('shows the line speed only while the node is the WAN device', () => {
+    const details = { uplink_down_mbps: 300, uplink_up_mbps: 50 };
+    graph.hardwareNodes = [
+      { id: 'net', type: 'internet', name: 'Internet', x: 0, y: 0 },
+      { id: 'node-1', type: 'router', name: 'Router', x: 0, y: 0, details },
+    ];
+    graph.edges = [{ id: 'e', source: 'net', target: 'node-1', data: { connection_type: 'ethernet' } }];
+    const { unmount } = render(card({ label: 'Router', type: 'router', details }));
+    expect(screen.getByText('Line:')).toBeInTheDocument();
+    unmount();
+
+    // The cable to the Internet now ends on a modem: the router keeps stale speeds.
+    graph.hardwareNodes.push({ id: 'modem', type: 'modem', name: 'Modem', x: 0, y: 0 });
+    graph.edges = [{ id: 'e', source: 'net', target: 'modem', data: { connection_type: 'ethernet' } }];
+    render(card({ label: 'Router', type: 'router', details }));
+    expect(screen.queryByText('Line:')).not.toBeInTheDocument();
   });
 });

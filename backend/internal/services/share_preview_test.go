@@ -63,3 +63,27 @@ func TestSharedPNGUsesRevisionETag(t *testing.T) {
 		t.Fatal("an unknown token must not render")
 	}
 }
+
+// A rack is as large as its card on the canvas and is drawn behind the devices
+// it holds, even when it comes last.
+func TestPictureOf_RackSizeAndOrder(t *testing.T) {
+	rack := uuid.NewString()
+	p := pictureOf("Lab", SyncGraphInput{Nodes: []NodeDTO{
+		{ID: uuid.NewString(), Type: "server", X: 28, Y: 40, ParentID: &rack},
+		{ID: rack, Type: "rack", X: 100, Y: 200, Details: map[string]any{"rack_size": 12.0}},
+		{ID: uuid.NewString(), Type: "rack", X: 600, Y: 200, Details: map[string]any{}},
+	}})
+	if len(p.Boxes) != 3 {
+		t.Fatalf("boxes: %+v", p.Boxes)
+	}
+	first, second, server := p.Boxes[0], p.Boxes[1], p.Boxes[2]
+	if first.W != 280 || first.H != 40+12*90+8 || first.X != 100 {
+		t.Fatalf("a 12U rack is 280×1128 at its place, got %+v", first)
+	}
+	if second.H != 40+24*90+8 {
+		t.Fatalf("a rack of unknown size has 24U, got %+v", second)
+	}
+	if server.X != 128 || server.Y != 240 || server.W != 200 {
+		t.Fatalf("the server is drawn after the racks, got %+v", server)
+	}
+}

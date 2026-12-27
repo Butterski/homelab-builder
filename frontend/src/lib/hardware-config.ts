@@ -75,7 +75,7 @@ export const hasNetworkPorts = (type: HardwareType | string | undefined | null) 
 const WIFI_CLIENT_TYPES = new Set<HardwareType>(['pc', 'minipc', 'sbc', 'console', 'device']);
 
 /** Devices that stand on a desk or the floor and cannot be mounted in a rack. */
-const FLOOR_TYPES = new Set<HardwareType>(['console', 'lan_table', 'power_outlet', 'device']);
+const FLOOR_TYPES = new Set<HardwareType>(['console', 'lan_table', 'power_outlet', 'device', 'internet']);
 
 export const isFloorNode = (type: HardwareType) => FLOOR_TYPES.has(type);
 

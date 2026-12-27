@@ -186,3 +186,17 @@ describe('the Internet node', () => {
     expect(requiredConnectionType('internet', 'modem')).toBe('ethernet');
   });
 });
+
+describe('loops through the Internet node', () => {
+  const sites = [...nodes, node('net', 'internet'), node('modem', 'modem'), node('modem-2', 'modem'), node('router-2', 'router')];
+
+  it('allows a VPN between two sites behind one Internet node', () => {
+    const edges = [link('net', 'router'), link('net', 'router-2', 'eth1')];
+    expect(checkConnection(link('router', 'router-2', 'eth3', 'eth3'), sites, edges)).toEqual({ ok: true });
+  });
+
+  it('allows two modems on one router', () => {
+    const edges = [link('net', 'modem'), link('net', 'modem-2', 'eth1'), link('modem', 'router')];
+    expect(checkConnection(link('modem-2', 'router', 'eth0', 'eth5'), sites, edges)).toEqual({ ok: true });
+  });
+});

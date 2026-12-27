@@ -13,6 +13,9 @@ const DEFAULT_DYNAMIC_PORTS: Partial<Record<HardwareType, number>> = {
 
 export const getDefaultPortCount = (type: HardwareType) => DEFAULT_DYNAMIC_PORTS[type] ?? 1;
 
+/** The most ports a device may have; the save refuses more (topology_ports.go). */
+export const maxPortCount = (type: HardwareType) => (type === 'internet' ? 16 : 96);
+
 export function parsePortCount(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value > 0 ? value : undefined;

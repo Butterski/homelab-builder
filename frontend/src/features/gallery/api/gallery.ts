@@ -138,6 +138,16 @@ export function useAdminGallery(status: GalleryStatus | 'all') {
   });
 }
 
+/** Any entry, whatever its status, for a moderator (GET /api/admin/gallery/:id). */
+export function useAdminGalleryEntry(id: string | null) {
+  return useQuery({
+    queryKey: ['admin-gallery-entry', id],
+    queryFn: () => api.get<GalleryView>(`/api/admin/gallery/${id}`),
+    enabled: !!id,
+    retry: false,
+  });
+}
+
 export function useModerateGalleryEntry() {
   const queryClient = useQueryClient();
   return useMutation({

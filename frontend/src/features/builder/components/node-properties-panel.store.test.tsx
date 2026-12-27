@@ -145,4 +145,15 @@ describe('NodePropertiesPanel on the builder store', () => {
     expect(screen.queryByLabelText('Address mode')).toBeNull();
     expect(screen.getByLabelText('IP Address')).not.toHaveAttribute('readonly');
   });
+
+  it('gives the Internet node no address and at most 16 ports', () => {
+    act(() => {
+      useBuilderStore.getState().addHardware({ id: 'net', type: 'internet', name: 'Internet', x: 0, y: 0, details: { ports: 2 } });
+      useBuilderStore.getState().selectNode('net');
+    });
+
+    expect(screen.queryByLabelText('IP Address')).toBeNull();
+    expect(screen.queryByText('Advanced Network Settings')).toBeNull();
+    expect(screen.getByLabelText('Number of Ports')).toHaveAttribute('max', '16');
+  });
 });

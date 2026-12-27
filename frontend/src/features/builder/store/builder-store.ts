@@ -989,6 +989,8 @@ export const useBuilderStore = create<BuilderState>()(
         if (!orig) return;
         // Don't duplicate racks (too complex with children)
         if (orig.type === 'rack') return;
+        // A build has one Internet node: a copy would make every save fail.
+        if (orig.type === 'internet') return;
         const newId = randomUUID();
         // A copy cannot be the same physical machine, nor hold the same parts:
         // the links to the owner's inventory stay with the original.

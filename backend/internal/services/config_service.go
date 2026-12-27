@@ -161,7 +161,7 @@ func traefikLabels(build *models.Build, deployments []HostDeployment, labels map
 				continue
 			}
 			if !hostWritten {
-				fmt.Fprintf(&out, "\n# %s\n", dep.Host)
+				fmt.Fprintf(&out, "\n# %s\n", oneLine(dep.Host))
 				hostWritten = true
 			}
 			key := guest.Key
@@ -216,7 +216,7 @@ func ansibleInventory(build *models.Build, deployments []HostDeployment, labels 
 		}
 	}
 	for _, dep := range deployments {
-		if isIPv4(dep.IP) {
+		if len(dep.Guests) > 0 && isIPv4(dep.IP) {
 			groups[1].members = append(groups[1].members, line(dep.HostID, dep.IP))
 		}
 	}
@@ -261,18 +261,43 @@ func ansiblePlaybook(deployments []HostDeployment, labels map[string]string) str
 	var out strings.Builder
 	out.WriteString("# Ansible playbook of the build: installs Docker, then copies and starts the containers of each host.\n")
 	out.WriteString("# Fill in each deployment/<host>/.env first, then run: ansible-playbook -i ansible-inventory.ini playbook.yml\n")
-	if len(deployments) == 0 {
+	// A host whose containers are all unknown has nothing to start.
+	running := make([]HostDeployment, 0, len(deployments))
+	for _, dep := range deployments {
+		if len(dep.Guests) > 0 {
+			running = append(running, dep)
+		}
+	}
+	if len(running) == 0 {
 		out.WriteString("# No host runs containers yet.\n[]\n")
 		return out.String()
 	}
+	// docker-compose-plugin is only in Docker's own apt repository.
 	out.WriteString(`- name: Install Docker
   hosts: docker_hosts
   become: true
   tasks:
+    - name: Create the keyring folder
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+    - name: Add Docker's signing key
+      ansible.builtin.get_url:
+        url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+    - name: Add Docker's apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} stable"
+        filename: docker
+        state: present
     - name: Install Docker
       ansible.builtin.apt:
         name:
-          - docker.io
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
           - docker-compose-plugin
         state: present
         update_cache: true
@@ -282,7 +307,7 @@ func ansiblePlaybook(deployments []HostDeployment, labels map[string]string) str
         state: started
         enabled: true
 `)
-	for _, dep := range deployments {
+	for _, dep := range running {
 		fmt.Fprintf(&out, `- name: %s
   hosts: %s
   become: true
@@ -295,7 +320,7 @@ func ansiblePlaybook(deployments []HostDeployment, labels map[string]string) str
       community.docker.docker_compose_v2:
         project_src: /opt/hlbuilder/%s
         state: present
-`, composeValue("Containers on "+dep.Host), labels[dep.HostID], dep.Folder, dep.Folder, dep.Folder)
+`, composeValue("Containers on "+oneLine(dep.Host)), labels[dep.HostID], dep.Folder, dep.Folder, dep.Folder)
 	}
 	return out.String()
 }

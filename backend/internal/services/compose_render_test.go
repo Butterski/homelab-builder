@@ -64,7 +64,7 @@ services:
       MYSQL_PASSWORD: ${NEXTCLOUD_DB_PASSWORD}
       MYSQL_DATABASE: nextcloud
       MYSQL_USER: nextcloud
-      MARIADB_AUTO_UPGRADE: 1
+      MARIADB_AUTO_UPGRADE: "1"
   nextcloud-redis:
     image: redis:8.12.2-alpine
     container_name: nextcloud-redis
@@ -133,7 +133,7 @@ func TestRenderHostCompose_Macvlan(t *testing.T) {
 	build := &models.Build{Name: "Lab", Nodes: []models.Node{host}}
 	compose, env := renderFirstHost(build, plan)
 	for _, want := range []string{
-		"    networks:\n      default: {}\n      lan: {ipv4_address: 192.168.1.60}\n    mac_address: \"02:42:c0:a8:01:3c\"\n",
+		"    networks:\n      default: {}\n      lan: {ipv4_address: 192.168.1.60, mac_address: \"02:42:c0:a8:01:3c\"}\n",
 		"networks:\n  lan:\n    driver: macvlan\n    driver_opts:\n      parent: ${LAN_INTERFACE}\n    ipam:\n      config:\n" +
 			"        - subnet: 192.168.1.0/24\n          gateway: 192.168.1.1\n",
 		`JELLYFIN_PublishedServerUrl: "http://jellyfin.home.arpa:8096"`,

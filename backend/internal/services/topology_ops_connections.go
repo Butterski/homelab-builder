@@ -472,10 +472,19 @@ func (ed *topologyEditor) pickHandles(source, target NodeDTO, wantSource, wantTa
 // physicalPathExists reports whether two nodes already reach each other over
 // network cables. Power feeds and VPN overlays are not part of that graph, and
 // neither are a host's extra interfaces: a host does not forward between them.
+// The Internet node is not walked either: two lines to the provider, or two
+// sites behind it, are not a loop of the LAN.
 func (ed *topologyEditor) physicalPathExists(from, to string) bool {
+	internet := map[string]bool{}
+	for _, node := range ed.graph.Nodes {
+		if node.Type == "internet" {
+			internet[node.ID] = true
+		}
+	}
 	adjacency := map[string][]string{}
 	for _, edge := range ed.graph.Edges {
-		if edge.Type == "vpn" || edge.Type == wiring.EdgeTypePower || secondaryHandle(edge) != "" {
+		if edge.Type == "vpn" || edge.Type == wiring.EdgeTypePower || secondaryHandle(edge) != "" ||
+			internet[edge.Source] || internet[edge.Target] {
 			continue
 		}
 		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)

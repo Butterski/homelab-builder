@@ -638,6 +638,7 @@ const Flow = React.memo(function Flow() {
       !!node &&
       (node.type === 'router' ||
         node.type === 'modem' ||
+        node.type === 'internet' ||
         node.details?.public_ip ||
         node.details?.network_zone === 'wan' ||
         node.details?.network_zone === 'cloud');
@@ -1209,7 +1210,8 @@ const Flow = React.memo(function Flow() {
           console.error('Failed to parse drop data', e);
         }
       } else if (type) {
-        data = { type, name: `New ${type}` };
+        // A build has one Internet: it is the Internet, not a new one.
+        data = { type, name: type === 'internet' ? 'Internet' : `New ${type}` };
       }
 
       if (!data?.type) return;

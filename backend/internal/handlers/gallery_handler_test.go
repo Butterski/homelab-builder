@@ -15,7 +15,17 @@ func TestGalleryAdminRoute_RefusesNonAdmins(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tx := testutil.Tx(t)
 	builds := services.NewBuildService(tx)
-	handler := NewGalleryHandler(services.NewGalleryService(tx, builds, services.NewIPService(tx)))
+	gallery := services.NewGalleryService(tx, builds, services.NewIPService(tx))
+	handler := NewGalleryHandler(gallery)
+	owner := testutil.User(t, tx)
+	build, err := builds.Create(owner.ID, services.SyncGraphInput{Name: "Lab"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	entry, err := gallery.Submit(build.ID, owner.ID, services.GallerySubmitInput{Title: "Pending lab"})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
 
 	for _, tc := range []struct {
 		admin bool
@@ -30,11 +40,23 @@ func TestGalleryAdminRoute_RefusesNonAdmins(t *testing.T) {
 		})
 		admin := router.Group("/api/admin", middleware.AdminRequired())
 		admin.GET("/gallery", handler.AdminList)
+		admin.GET("/gallery/:id", handler.AdminGet)
 
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/admin/gallery", nil))
 		if recorder.Code != tc.want {
 			t.Fatalf("admin=%v: status %d, want %d", tc.admin, recorder.Code, tc.want)
+		}
+
+		// An admin reads a pending entry; anyone else is refused before the lookup.
+		entryWant := http.StatusForbidden
+		if tc.admin {
+			entryWant = http.StatusOK
+		}
+		recorder = httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/admin/gallery/"+entry.ID.String(), nil))
+		if recorder.Code != entryWant {
+			t.Fatalf("admin=%v: entry status %d, want %d: %s", tc.admin, recorder.Code, entryWant, recorder.Body)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 import { useReducer, useMemo, useEffect, useEffectEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useBuilderStore } from '../store/builder-store';
+import { BuildConflictError, useBuilderStore } from '../store/builder-store';
 import { buildApi, type Build, type ConfigBundle } from '../api/builds';
 import { ApiError } from '../../../lib/api';
 import { gameServersContent } from '../../gaming/lib/game-compose';
@@ -50,6 +50,23 @@ const TABS: TabMeta[] = [
   { id: 'ip-plan', label: 'IP Address Plan', ext: 'ip-plan.txt' },
   { id: 'game-servers', label: 'Game Servers', ext: 'game-servers.yml' },
 ];
+
+/**
+ * After a refused settings save, puts back only the one key the user changed,
+ * so settings saved elsewhere meanwhile stay. On a conflict the store already
+ * holds the server's build, so nothing is put back. Returns the key's value now.
+ */
+function restoreSetting(key: 'local_domain' | 'timezone', before: string | undefined, error: unknown) {
+  if (!(error instanceof BuildConflictError)) {
+    useBuilderStore.setState(state => {
+      const settings = { ...state.buildSettings };
+      if (before === undefined) delete settings[key];
+      else settings[key] = before;
+      return { buildSettings: settings };
+    });
+  }
+  return useBuilderStore.getState().buildSettings[key];
+}
 
 // ─── Code Block ───────────────────────────────────────────────────────────────
 function CodeBlock({ content, filename }: { content: string; filename: string }) {
@@ -361,7 +378,7 @@ export default function ConfigGeneratorPage() {
       return;
     }
     const store = useBuilderStore.getState();
-    const before = store.buildSettings;
+    const before = store.buildSettings.local_domain;
     setDomainError(null);
     store.setLocalDomain(next);
     try {
@@ -369,8 +386,7 @@ export default function ConfigGeneratorPage() {
       await loadConfigBundle(selectedBuildId);
     } catch (error) {
       // Refused: the build keeps the domain it had.
-      useBuilderStore.setState({ buildSettings: before });
-      setDomainDraft(localDomain);
+      setDomainDraft(restoreSetting('local_domain', before, error) ?? '');
       setDomainError(
         error instanceof ApiError && error.status === 422
           ? error.message
@@ -386,7 +402,7 @@ export default function ConfigGeneratorPage() {
       return;
     }
     const store = useBuilderStore.getState();
-    const before = store.buildSettings;
+    const before = store.buildSettings.timezone;
     setTimezoneError(null);
     store.setTimezone(next);
     try {
@@ -394,8 +410,7 @@ export default function ConfigGeneratorPage() {
       await loadConfigBundle(selectedBuildId);
     } catch (error) {
       // Refused: the build keeps the time zone it had.
-      useBuilderStore.setState({ buildSettings: before });
-      setTimezoneDraft(storedTimezone);
+      setTimezoneDraft(restoreSetting('timezone', before, error) ?? '');
       setTimezoneError(
         error instanceof ApiError && error.status === 422
           ? error.message

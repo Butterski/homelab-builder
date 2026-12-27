@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
@@ -33,12 +34,48 @@ type GallerySubmitInput struct {
 	Description string `json:"description"`
 }
 
-// GalleryCard is an entry as the gallery lists it, with enough of its diagram
-// to draw a thumbnail.
-type GalleryCard struct {
-	models.GalleryEntry
+// GalleryPublicEntry is an entry as anyone may read it. The build it came from
+// and the moderator's note stay with the owner and the admins.
+type GalleryPublicEntry struct {
+	ID          uuid.UUID  `json:"id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Kind        string     `json:"kind"`
+	Devices     int        `json:"devices"`
+	Connections int        `json:"connections"`
+	Guests      int        `json:"guests"`
+	Status      string     `json:"status"`
+	ReviewedAt  *time.Time `json:"reviewed_at,omitempty"`
+	Forks       int        `json:"forks"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+func publicGalleryEntry(e *models.GalleryEntry) GalleryPublicEntry {
+	return GalleryPublicEntry{
+		ID: e.ID, Title: e.Title, Description: e.Description, Kind: e.Kind,
+		Devices: e.Devices, Connections: e.Connections, Guests: e.Guests,
+		Status: e.Status, ReviewedAt: e.ReviewedAt, Forks: e.Forks,
+		CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+	}
+}
+
+// GalleryDiagram is enough of an entry's diagram to draw a thumbnail.
+type GalleryDiagram struct {
 	Nodes []GalleryNode `json:"nodes"`
 	Edges []GalleryEdge `json:"edges"`
+}
+
+// GalleryCard is a published entry as the gallery lists it.
+type GalleryCard struct {
+	GalleryPublicEntry
+	GalleryDiagram
+}
+
+// GalleryReviewCard is an entry as the admins' review queue lists it.
+type GalleryReviewCard struct {
+	models.GalleryEntry
+	GalleryDiagram
 }
 
 type GalleryNode struct {
@@ -55,10 +92,11 @@ type GalleryEdge struct {
 	Type   string `json:"type"`
 }
 
-// GalleryView is a published entry with its snapshot as a read-only build.
-type GalleryView struct {
-	Entry models.GalleryEntry `json:"entry"`
-	Build *models.Build       `json:"build"`
+// GalleryView is an entry with its snapshot as a read-only build: the public
+// view of a published entry, or the admins' view of an entry in any status.
+type GalleryView[E GalleryPublicEntry | models.GalleryEntry] struct {
+	Entry E             `json:"entry"`
+	Build *models.Build `json:"build"`
 }
 
 type GalleryService struct {
@@ -80,21 +118,34 @@ func GalleryInputReason(err error) string {
 	return strings.TrimPrefix(err.Error(), ErrGalleryInput.Error()+": ")
 }
 
-func validGalleryText(s string, min, max int) bool {
+// validGalleryText holds min to max characters of valid UTF-8 without control
+// characters or Unicode line breaks; multiline text may hold newlines.
+func validGalleryText(s string, min, max int, multiline bool) bool {
 	n := utf8.RuneCountInString(s)
-	return n >= min && n <= max && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+	if n < min || n > max || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r == '\n' && multiline {
+			continue
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return false
+		}
+	}
+	return true
 }
 
 // Submit puts the owner's build up for review. A build has one entry: a second
 // submit replaces its snapshot and sends it back to review.
 func (s *GalleryService) Submit(buildID, userID uuid.UUID, in GallerySubmitInput) (*models.GalleryEntry, error) {
 	title := strings.TrimSpace(in.Title)
-	description := strings.TrimSpace(in.Description)
-	if !validGalleryText(title, 3, 80) {
-		return nil, galleryInputError("the title must be 3 to 80 characters")
+	description := strings.TrimSpace(strings.ReplaceAll(in.Description, "\r\n", "\n"))
+	if !validGalleryText(title, 3, 80, false) {
+		return nil, galleryInputError("the title must be 3 to 80 characters on one line")
 	}
-	if !validGalleryText(description, 0, 600) {
-		return nil, galleryInputError("the description must be at most 600 characters")
+	if !validGalleryText(description, 0, 600, true) {
+		return nil, galleryInputError("the description must be at most 600 characters of text")
 	}
 	build, err := s.builds.GetOwned(buildID, userID)
 	if err != nil {
@@ -175,8 +226,15 @@ func (s *GalleryService) ListApproved(kind string, limit, offset int) ([]Gallery
 	if err := query.Order("reviewed_at desc, id").Limit(limit).Offset(offset).Find(&entries).Error; err != nil {
 		return nil, 0, err
 	}
-	cards, err := galleryCards(entries)
-	return cards, total, err
+	cards := make([]GalleryCard, 0, len(entries))
+	for i := range entries {
+		diagram, err := galleryDiagram(&entries[i])
+		if err != nil {
+			return nil, 0, err
+		}
+		cards = append(cards, GalleryCard{GalleryPublicEntry: publicGalleryEntry(&entries[i]), GalleryDiagram: diagram})
+	}
+	return cards, total, nil
 }
 
 func (s *GalleryService) approved(entryID uuid.UUID) (*models.GalleryEntry, error) {
@@ -197,11 +255,36 @@ func gallerySnapshot(entry *models.GalleryEntry) (SyncGraphInput, error) {
 }
 
 // Get is a published entry with its build, for the entry page.
-func (s *GalleryService) Get(entryID uuid.UUID) (*GalleryView, error) {
+func (s *GalleryService) Get(entryID uuid.UUID) (*GalleryView[GalleryPublicEntry], error) {
 	entry, err := s.approved(entryID)
 	if err != nil {
 		return nil, err
 	}
+	build, err := galleryBuild(entry)
+	if err != nil {
+		return nil, err
+	}
+	return &GalleryView[GalleryPublicEntry]{Entry: publicGalleryEntry(entry), Build: build}, nil
+}
+
+// AdminGet is an entry in any status with its build, for the admins' review.
+func (s *GalleryService) AdminGet(entryID uuid.UUID) (*GalleryView[models.GalleryEntry], error) {
+	var entry models.GalleryEntry
+	if err := s.db.First(&entry, "id = ?", entryID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrGalleryNotFound
+		}
+		return nil, err
+	}
+	build, err := galleryBuild(&entry)
+	if err != nil {
+		return nil, err
+	}
+	return &GalleryView[models.GalleryEntry]{Entry: entry, Build: build}, nil
+}
+
+// galleryBuild is an entry's snapshot as a read-only build.
+func galleryBuild(entry *models.GalleryEntry) (*models.Build, error) {
 	input, err := gallerySnapshot(entry)
 	if err != nil {
 		return nil, err
@@ -210,14 +293,10 @@ func (s *GalleryService) Get(entryID uuid.UUID) (*GalleryView, error) {
 	if err != nil {
 		return nil, err
 	}
-	build, err := SyncInputAsBuild(&models.Build{
+	return SyncInputAsBuild(&models.Build{
 		ID: entry.ID, Name: entry.Title, Kind: entry.Kind, Settings: settings,
 		GamingPlan: json.RawMessage("{}"), CreatedAt: entry.CreatedAt, UpdatedAt: entry.UpdatedAt,
 	}, input)
-	if err != nil {
-		return nil, err
-	}
-	return &GalleryView{Entry: *entry, Build: build}, nil
 }
 
 // Fork copies a published entry into the user's projects, with fresh ids.
@@ -257,7 +336,7 @@ func (s *GalleryService) Fork(entryID, userID uuid.UUID) (*models.Build, error) 
 }
 
 // ModerationQueue lists entries for review: pending by default, or "all".
-func (s *GalleryService) ModerationQueue(status string) ([]GalleryCard, error) {
+func (s *GalleryService) ModerationQueue(status string) ([]GalleryReviewCard, error) {
 	query := s.db.Model(&models.GalleryEntry{})
 	switch status {
 	case "all":
@@ -270,13 +349,21 @@ func (s *GalleryService) ModerationQueue(status string) ([]GalleryCard, error) {
 	if err := query.Order("updated_at desc, id").Find(&entries).Error; err != nil {
 		return nil, err
 	}
-	return galleryCards(entries)
+	cards := make([]GalleryReviewCard, 0, len(entries))
+	for i := range entries {
+		diagram, err := galleryDiagram(&entries[i])
+		if err != nil {
+			return nil, err
+		}
+		cards = append(cards, GalleryReviewCard{GalleryEntry: entries[i], GalleryDiagram: diagram})
+	}
+	return cards, nil
 }
 
 // Moderate approves or rejects an entry.
 func (s *GalleryService) Moderate(entryID, reviewerID uuid.UUID, action, note string) (*models.GalleryEntry, error) {
-	note = strings.TrimSpace(note)
-	if !validGalleryText(note, 0, 500) {
+	note = strings.TrimSpace(strings.ReplaceAll(note, "\r\n", "\n"))
+	if !validGalleryText(note, 0, 500, true) {
 		return nil, galleryInputError("the note must be at most 500 characters")
 	}
 	var status string
@@ -306,27 +393,22 @@ func (s *GalleryService) Moderate(entryID, reviewerID uuid.UUID, action, note st
 	return &entry, nil
 }
 
-func galleryCards(entries []models.GalleryEntry) ([]GalleryCard, error) {
-	cards := make([]GalleryCard, 0, len(entries))
-	for i := range entries {
-		input, err := gallerySnapshot(&entries[i])
-		if err != nil {
-			return nil, err
-		}
-		card := GalleryCard{
-			GalleryEntry: entries[i],
-			Nodes:        make([]GalleryNode, 0, len(input.Nodes)),
-			Edges:        make([]GalleryEdge, 0, len(input.Edges)),
-		}
-		for _, n := range input.Nodes {
-			card.Nodes = append(card.Nodes, GalleryNode{ID: n.ID, Type: n.Type, X: n.X, Y: n.Y, ParentID: n.ParentID})
-		}
-		for _, e := range input.Edges {
-			card.Edges = append(card.Edges, GalleryEdge{Source: e.Source, Target: e.Target, Type: e.Type})
-		}
-		cards = append(cards, card)
+func galleryDiagram(entry *models.GalleryEntry) (GalleryDiagram, error) {
+	input, err := gallerySnapshot(entry)
+	if err != nil {
+		return GalleryDiagram{}, err
 	}
-	return cards, nil
+	diagram := GalleryDiagram{
+		Nodes: make([]GalleryNode, 0, len(input.Nodes)),
+		Edges: make([]GalleryEdge, 0, len(input.Edges)),
+	}
+	for _, n := range input.Nodes {
+		diagram.Nodes = append(diagram.Nodes, GalleryNode{ID: n.ID, Type: n.Type, X: n.X, Y: n.Y, ParentID: n.ParentID})
+	}
+	for _, e := range input.Edges {
+		diagram.Edges = append(diagram.Edges, GalleryEdge{Source: e.Source, Target: e.Target, Type: e.Type})
+	}
+	return diagram, nil
 }
 
 // graphCounts gives the devices, the connections other than power cables and
@@ -344,10 +426,14 @@ func graphCounts(input SyncGraphInput) (devices, connections, guests int) {
 }
 
 var (
-	galleryDroppedNodeKeys  = []string{inventory.DetailItemID, inventory.DetailLabel, inventory.DetailQuantity, "proxmox_node", "notes"}
+	galleryDroppedNodeKeys  = []string{inventory.DetailItemID, inventory.DetailLabel, inventory.DetailQuantity, "proxmox_node", "notes", "public_ip", "wan_ip"}
 	galleryDroppedGuestKeys = []string{"proxmox_vmid", "notes"}
 	galleryKeptSettings     = []string{"local_domain", "tags"}
 )
+
+// galleryReservationLabel replaces the label of every address reservation in
+// a gallery snapshot: a reservation needs a label to be saved by a fork.
+const galleryReservationLabel = "Reserved"
 
 // sanitizeForGallery strips what identifies the owner or their inventory from
 // a build before anyone else may see it.
@@ -361,10 +447,20 @@ func sanitizeForGallery(input SyncGraphInput, title string) SyncGraphInput {
 		for _, key := range galleryDroppedNodeKeys {
 			delete(node.Details, key)
 		}
-		if ifaces, ok := node.Details["host_ifaces"].(map[string]any); ok {
-			for _, iface := range ifaces {
-				if fields, ok := iface.(map[string]any); ok {
-					delete(fields, "mac")
+		dropEntryKeys(node.Details, "host_ifaces", "mac", "comment")
+		dropEntryKeys(node.Details, "port_config", "comment")
+		// Reservations keep their addresses; their labels name the owner's things.
+		if plans, ok := node.Details["address_plan"].(map[string]any); ok {
+			for _, plan := range plans {
+				fields, ok := plan.(map[string]any)
+				if !ok {
+					continue
+				}
+				reservations, _ := fields["reservations"].([]any)
+				for _, reservation := range reservations {
+					if entry, ok := reservation.(map[string]any); ok {
+						entry["label"] = galleryReservationLabel
+					}
 				}
 			}
 		}
@@ -393,6 +489,31 @@ func sanitizeForGallery(input SyncGraphInput, title string) SyncGraphInput {
 	}
 	input.Settings = settings
 	return input
+}
+
+// dropEntryKeys deletes keys from every entry of the map details[name] (port
+// settings or host interfaces by handle). An entry left empty goes, and so
+// does the map.
+func dropEntryKeys(details map[string]any, name string, keys ...string) {
+	entries, ok := details[name].(map[string]any)
+	if !ok {
+		return
+	}
+	for handle, entry := range entries {
+		fields, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range keys {
+			delete(fields, key)
+		}
+		if len(fields) == 0 {
+			delete(entries, handle)
+		}
+	}
+	if len(entries) == 0 {
+		delete(details, name)
+	}
 }
 
 // remapSyncInput gives every node, guest and component a fresh id and rewrites

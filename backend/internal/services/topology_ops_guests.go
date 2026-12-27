@@ -171,6 +171,10 @@ func applyVMFields(vm *VMDTO, op TopologyOp) error {
 			return err
 		}
 		vm.Type = vmType
+		// Only a container takes the macvlan choice; a VM or LXC has its own address anyway.
+		if vmType != "container" {
+			delete(vm.Details, "container_network")
+		}
 	}
 	if op.Name != nil {
 		name, err := cleanName(*op.Name, "")

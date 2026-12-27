@@ -1,5 +1,6 @@
-import type { HardwareSpec, PoEClass, PortRole, PortSettings, VlanDef } from '../../../types';
+import type { HardwareSpec, HardwareType, PoEClass, PortRole, PortSettings, VlanDef } from '../../../types';
 import { isPowerHandle } from './power-ports';
+import { maxPortCount } from './port-count';
 
 // Port settings of routers, firewalls and switches: roles, addresses and
 // VLANs. The backend applies the same rules on save
@@ -27,8 +28,6 @@ export interface CableEnds {
 const PORT_ROLES: Record<string, true> = { wan: true, lan: true, dmz: true, vpn: true, unused: true };
 const VLAN_TYPES: Record<string, true> = { router: true, firewall: true, switch: true };
 const POE_CLASSES: Record<string, true> = { off: true, af: true, at: true, bt: true };
-
-const MAX_PORTS = 96;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -154,7 +153,7 @@ export function withPortCount(
 ): { details: HardwareSpec; count: number; clamped: boolean } {
   const min = Math.max(1, highestCabledPort(node.id, edges) + 1);
   const wanted = Number.isFinite(requested) ? Math.trunc(requested) : min;
-  const count = Math.min(MAX_PORTS, Math.max(min, wanted));
+  const count = Math.min(maxPortCount(node.type as HardwareType), Math.max(min, wanted));
   const details: HardwareSpec = { ...(asRecord(node.details) as HardwareSpec | undefined), ports: count };
 
   const config = asRecord(details.port_config);

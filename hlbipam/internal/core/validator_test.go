@@ -6,6 +6,40 @@ import (
 	"github.com/Butterski/hlbipam/internal/models"
 )
 
+// Two sites behind one Internet node with equal subnets are valid; two
+// routers on one LAN with the same gateway are not.
+func TestValidate_SharedGatewayOnlyConflictsInsideASite(t *testing.T) {
+	routers := []models.RouterDTO{
+		{ID: "ra", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+		{ID: "rb", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+	}
+	sites := Validate(models.AllocateRequest{
+		Routers: routers,
+		Nodes: []models.NodeDTO{
+			{ID: "ra", Type: "router", Connections: []string{"swa", "inet"}},
+			{ID: "swa", Type: "switch", Connections: []string{"ra"}},
+			{ID: "inet", Type: "internet", Connections: []string{"ra", "rb"}},
+			{ID: "rb", Type: "router", Connections: []string{"inet", "swb"}},
+			{ID: "swb", Type: "switch", Connections: []string{"rb"}},
+		},
+	})
+	if !sites.Valid || len(sites.Errors) != 0 {
+		t.Fatalf("two sites may share a subnet, got %v", sites.Errors)
+	}
+
+	oneLAN := Validate(models.AllocateRequest{
+		Routers: routers,
+		Nodes: []models.NodeDTO{
+			{ID: "ra", Type: "router", Connections: []string{"sw"}},
+			{ID: "sw", Type: "switch", Connections: []string{"ra", "rb"}},
+			{ID: "rb", Type: "router", Connections: []string{"sw"}},
+		},
+	})
+	if oneLAN.Valid {
+		t.Fatal("two routers on one LAN with the same gateway must conflict")
+	}
+}
+
 func TestValidate_ValidTopology(t *testing.T) {
 	req := models.AllocateRequest{
 		Routers: []models.RouterDTO{

@@ -128,6 +128,21 @@ func (h *GalleryHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, view)
 }
 
+// AdminGet is an entry in any status with its build, so an admin can look at
+// what they are about to approve.
+func (h *GalleryHandler) AdminGet(c *gin.Context) {
+	entryID, ok := uuidParam(c, "id")
+	if !ok {
+		return
+	}
+	view, err := h.svc.AdminGet(entryID)
+	if err != nil {
+		respondGalleryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
 func (h *GalleryHandler) AdminList(c *gin.Context) {
 	cards, err := h.svc.ModerationQueue(c.Query("status"))
 	if err != nil {

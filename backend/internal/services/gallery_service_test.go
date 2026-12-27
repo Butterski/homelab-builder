@@ -31,12 +31,18 @@ func newGalleryFixture(t *testing.T) galleryFixture {
 		Name:     "My lab",
 		Settings: map[string]any{"local_domain": "home.arpa", "setupDone": true, "boughtItems": []any{"x"}},
 		Nodes: []NodeDTO{
-			{ID: router, Type: "router", Name: "Router", MacAddress: "aa:bb:cc:dd:ee:01", Details: map[string]any{}},
+			{ID: router, Type: "router", Name: "Router", IP: "192.168.1.1", MacAddress: "aa:bb:cc:dd:ee:01", Details: map[string]any{
+				"public_ip": "203.0.113.77", "subnet_mask": "255.255.255.0",
+				"port_config": map[string]any{"eth0": map[string]any{"comment": "to the attic"}},
+				"address_plan": map[string]any{"lan": map[string]any{
+					"reservations": []any{map[string]any{"ip": "192.168.1.240", "label": "Grandma's printer"}},
+				}},
+			}},
 			{ID: server, Type: "server", Name: "Server", X: 300, MacAddress: "aa:bb:cc:dd:ee:02",
 				Details: map[string]any{
 					"inventory_item_id": uuid.NewString(), "inventory_label": "My R730", "inventory_quantity": 1,
 					"proxmox_node": "pve", "notes": "under the stairs", "bmc": true,
-					"host_ifaces": map[string]any{"bmc": map[string]any{"mac": "aa:bb:cc:dd:ee:03", "mode": "dhcp"}},
+					"host_ifaces": map[string]any{"bmc": map[string]any{"mac": "aa:bb:cc:dd:ee:03", "mode": "dhcp", "comment": "behind the boiler"}},
 					"virtual_network": map[string]any{
 						"switches":  []any{map[string]any{"id": "bridge-0", "name": "vmbr0", "x": 1.0, "y": 1.0}},
 						"positions": map[string]any{guest: map[string]any{"x": 10.0, "y": 20.0}},
@@ -78,17 +84,31 @@ func TestGallerySubmit_SnapshotIsSanitised(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	raw := string(entry.Snapshot)
-	for _, leak := range []string{"inventory_", "aa:bb:cc", "setupDone", "boughtItems", "proxmox_node", "proxmox_vmid", "under the stairs", "secret", "My lab"} {
+	for _, leak := range []string{"inventory_", "aa:bb:cc", "setupDone", "boughtItems", "proxmox_node", "proxmox_vmid", "under the stairs", "secret", "My lab",
+		"203.0.113.77", "public_ip", "to the attic", "behind the boiler", "Grandma"} {
 		if strings.Contains(raw, leak) {
 			t.Fatalf("snapshot leaks %q: %s", leak, raw)
 		}
 	}
-	if !strings.Contains(raw, "home.arpa") || entry.Status != GalleryStatusPending ||
+	if !strings.Contains(raw, "home.arpa") || !strings.Contains(raw, `"ip":"192.168.1.240"`) || entry.Status != GalleryStatusPending ||
 		entry.Devices != 2 || entry.Connections != 1 || entry.Guests != 1 {
 		t.Fatalf("snapshot or counts wrong: %+v %s", entry, raw)
 	}
-	if _, err := f.gallery.Submit(f.build.ID, f.owner.ID, GallerySubmitInput{Title: "ab"}); !errors.Is(err, ErrGalleryInput) {
-		t.Fatalf("short title must be refused, got %v", err)
+	for _, in := range []GallerySubmitInput{
+		{Title: "ab"},
+		{Title: "Lab\n  backdoor:"},
+		{Title: "Lab\u2028two"},
+		{Title: "Lab\x1b[31m"},
+		{Title: "Lab", Description: "one\x00two"},
+		{Title: "Lab", Description: "bell\a"},
+	} {
+		if _, err := f.gallery.Submit(f.build.ID, f.owner.ID, in); !errors.Is(err, ErrGalleryInput) {
+			t.Fatalf("%q must be refused, got %v", in, err)
+		}
+	}
+	multiline, err := f.gallery.Submit(f.build.ID, f.owner.ID, GallerySubmitInput{Title: "Shared lab", Description: "Two boxes\r\nand a switch"})
+	if err != nil || multiline.Description != "Two boxes\nand a switch" {
+		t.Fatalf("a description may hold newlines: %+v %v", multiline, err)
 	}
 	stranger := models.User{Email: uuid.NewString() + "@x.test", GoogleID: uuid.NewString()}
 	f.db.Create(&stranger)
@@ -139,6 +159,75 @@ func TestGallery_ModerationAndListing(t *testing.T) {
 	if err != nil || len(view.Build.Nodes) != 2 || view.Build.UserID != uuid.Nil {
 		t.Fatalf("view: %v", err)
 	}
+
+	// The public answers name neither the build nor the moderator's note; the
+	// owner's and the admin's do.
+	if _, err := f.gallery.Moderate(entry.ID, admin.ID, "approve", "Nice rack"); err != nil {
+		t.Fatalf("approve with a note: %v", err)
+	}
+	cards, _, _ = f.gallery.ListApproved("", 0, 0)
+	view, _ = f.gallery.Get(entry.ID)
+	// The read-only build's nodes carry the entry's own id as build_id.
+	for name, public := range map[string]any{"list": cards, "entry": view.Entry} {
+		raw, _ := json.Marshal(public)
+		if strings.Contains(string(raw), "build_id") || strings.Contains(string(raw), "moderation_note") ||
+			strings.Contains(string(raw), "Nice rack") || strings.Contains(string(raw), f.build.ID.String()) {
+			t.Fatalf("public %s leaks the build or the note: %s", name, raw)
+		}
+		if !strings.Contains(string(raw), `"title":"Shared lab"`) {
+			t.Fatalf("public %s lost the entry: %s", name, raw)
+		}
+	}
+	if raw, _ := json.Marshal(view); strings.Contains(string(raw), f.build.ID.String()) || strings.Contains(string(raw), "Nice rack") {
+		t.Fatalf("public entry view leaks the build or the note: %s", raw)
+	}
+	owned, _ := f.gallery.ForBuild(f.build.ID, f.owner.ID)
+	queue, _ = f.gallery.ModerationQueue("all")
+	for name, private := range map[string]any{"owner": owned, "queue": queue} {
+		raw, _ := json.Marshal(private)
+		if !strings.Contains(string(raw), `"moderation_note":"Nice rack"`) || !strings.Contains(string(raw), f.build.ID.String()) {
+			t.Fatalf("%s answer must keep the build and the note: %s", name, raw)
+		}
+	}
+}
+
+// An admin reads an entry in any status, with its build.
+func TestGalleryAdminGet_AnyStatus(t *testing.T) {
+	f := newGalleryFixture(t)
+	entry, err := f.gallery.Submit(f.build.ID, f.owner.ID, GallerySubmitInput{Title: "Shared lab"})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	view, err := f.gallery.AdminGet(entry.ID)
+	if err != nil || view.Entry.Status != GalleryStatusPending || view.Entry.BuildID == nil || len(view.Build.Nodes) != 2 {
+		t.Fatalf("a pending entry must be readable by an admin: %+v %v", view, err)
+	}
+	if _, err := f.gallery.AdminGet(uuid.New()); !errors.Is(err, ErrGalleryNotFound) {
+		t.Fatalf("unknown entry: %v", err)
+	}
+}
+
+// Deleting a build takes its gallery entry with it.
+func TestGallery_DeletedWithItsBuild(t *testing.T) {
+	f := newGalleryFixture(t)
+	entry, err := f.gallery.Submit(f.build.ID, f.owner.ID, GallerySubmitInput{Title: "Shared lab"})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if _, err := f.gallery.Moderate(entry.ID, f.admin(t).ID, "approve", ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if err := f.builds.Delete(f.build.ID, f.owner.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var left int64
+	f.db.Model(&models.GalleryEntry{}).Where("id = ?", entry.ID).Count(&left)
+	if left != 0 {
+		t.Fatal("the gallery entry outlived its build")
+	}
+	if _, err := f.gallery.Get(entry.ID); !errors.Is(err, ErrGalleryNotFound) {
+		t.Fatalf("a deleted build's entry must be gone, got %v", err)
+	}
 }
 
 func TestGalleryFork_FreshIdsAndRemappedLinks(t *testing.T) {
@@ -166,14 +255,20 @@ func TestGalleryFork_FreshIdsAndRemappedLinks(t *testing.T) {
 	for _, n := range f.build.Nodes {
 		old[n.ID.String()] = true
 	}
-	var server models.Node
+	var server, router models.Node
 	for _, n := range fork.Nodes {
 		if old[n.ID.String()] {
 			t.Fatalf("fork reuses node id %s", n.ID)
 		}
-		if n.Type == "server" {
+		switch n.Type {
+		case "server":
 			server = n
+		case "router":
+			router = n
 		}
+	}
+	if raw := string(router.Details); !strings.Contains(raw, `"ip": "192.168.1.240"`) && !strings.Contains(raw, `"ip":"192.168.1.240"`) {
+		t.Fatalf("the fork lost the reservation's address: %s", raw)
 	}
 	if len(server.VirtualMachines) != 1 || len(server.InternalComponents) != 1 {
 		t.Fatalf("server lost guests or disks: %+v", server)

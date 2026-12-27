@@ -73,6 +73,11 @@ describe('withPortCount', () => {
     expect(result.details.ports).toBe(6);
   });
 
+  it('gives the Internet node at most 16 ports, other devices 96', () => {
+    expect(withPortCount({ id: 'net', type: 'internet', details: { ports: 2 } }, [], 40).count).toBe(16);
+    expect(withPortCount(router, [], 120).count).toBe(96);
+  });
+
   it('prunes settings of removed ports', () => {
     const result = withPortCount(router, [], 3);
     expect(result).toEqual({

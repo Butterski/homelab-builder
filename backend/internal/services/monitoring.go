@@ -117,7 +117,7 @@ func stackExtraFiles(dep HostDeployment, monitoring []GeneratedFile) []Generated
 
 func prometheusConfig(build *models.Build, guests []monitoredGuest, published map[string][]PublishedPort, labels map[string]string) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "# Prometheus targets of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(build.Name), build.Revision)
+	fmt.Fprintf(&out, "# Prometheus targets of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(oneLine(build.Name)), build.Revision)
 	out.WriteString("# Install node_exporter (port 9100) on every machine of the job \"node\".\n")
 	out.WriteString("global:\n  scrape_interval: 30s\n")
 
@@ -234,7 +234,7 @@ func gatusConfig(build *models.Build, guests []monitoredGuest, published map[str
 	}
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "# Gatus checks of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(build.Name), build.Revision)
+	fmt.Fprintf(&out, "# Gatus checks of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(oneLine(build.Name)), build.Revision)
 	if len(devices)+len(services)+len(dns) == 0 {
 		out.WriteString("endpoints: []\n")
 		return out.String()
@@ -319,7 +319,7 @@ func homepageServices(build *models.Build, endpoints []ServiceEndpoint) string {
 	order = append(order, others...)
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "# Homepage services of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(build.Name), build.Revision)
+	fmt.Fprintf(&out, "# Homepage services of the HLBuilder project %s, revision %d.\n", gaming.YAMLQuote(oneLine(build.Name)), build.Revision)
 	written := false
 	for _, category := range order {
 		entries := groups[category]

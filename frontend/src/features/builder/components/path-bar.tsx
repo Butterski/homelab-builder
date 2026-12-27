@@ -57,6 +57,10 @@ export function PathBar() {
             aria-label="Path target"
             value={toId ?? ''}
             onChange={event => setPathTarget(event.target.value || null)}
+            // The canvas ignores keys typed in a select, so the bar closes itself.
+            onKeyDown={event => {
+              if (event.key === 'Escape') endPath();
+            }}
             className="h-8 rounded-md border border-input bg-background px-2 text-xs"
           >
             <option value="">Choose a device…</option>

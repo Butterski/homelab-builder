@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
@@ -389,22 +390,32 @@ func vpnSubnetOverlaps(edges []models.Edge, networks []AddressNetwork, siteByNod
 			continue
 		}
 		for _, left := range networks {
-			if left.Subnet == "" || siteByNode[left.NodeID] != a {
+			if siteByNode[left.NodeID] != a {
+				continue
+			}
+			leftPrefix, err := netip.ParsePrefix(left.Subnet)
+			if err != nil {
 				continue
 			}
 			for _, right := range networks {
-				if right.Subnet != left.Subnet || siteByNode[right.NodeID] != b {
+				if siteByNode[right.NodeID] != b {
 					continue
 				}
-				key := min(a.ID, b.ID) + "\x00" + max(a.ID, b.ID) + "\x00" + left.Subnet
+				rightPrefix, err := netip.ParsePrefix(right.Subnet)
+				if err != nil || !leftPrefix.Masked().Overlaps(rightPrefix.Masked()) {
+					continue
+				}
+				l, r := leftPrefix.Masked().String(), rightPrefix.Masked().String()
+				key := min(a.ID+"\x00"+l, b.ID+"\x00"+r) + "\x00" + max(a.ID+"\x00"+l, b.ID+"\x00"+r)
 				if seen[key] {
 					continue
 				}
 				seen[key] = true
-				issues = append(issues, TrafficIssue{
-					Code: "vpn_subnet_overlap", Level: "warning",
-					Message: fmt.Sprintf("%s and %s both use %s; traffic over the VPN between them cannot be routed.", a.Name, b.Name, left.Subnet),
-				})
+				message := fmt.Sprintf("%s and %s both use %s; traffic over the VPN between them cannot be routed.", a.Name, b.Name, l)
+				if l != r {
+					message = fmt.Sprintf("%s uses %s and %s uses %s, which overlap; traffic over the VPN between them cannot be routed.", a.Name, l, b.Name, r)
+				}
+				issues = append(issues, TrafficIssue{Code: "vpn_subnet_overlap", Level: "warning", Message: message})
 			}
 		}
 	}

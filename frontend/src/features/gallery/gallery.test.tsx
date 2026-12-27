@@ -26,6 +26,7 @@ vi.mock('../builder/components/read-only-canvas', () => ({
 import GalleryPage from './pages/gallery-page';
 import GalleryEntryPage from './pages/gallery-entry-page';
 import { PublishDialog } from './components/publish-dialog';
+import { GalleryModerationManager } from './components/gallery-moderation-manager';
 
 const ENTRY = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -136,5 +137,21 @@ describe('publish dialog', () => {
 
     expect(await screen.findByText('Not accepted: Empty canvas')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit again' })).toBeInTheDocument();
+  });
+});
+
+describe('gallery moderation', () => {
+  it('opens a pending entry through the admin route', async () => {
+    mocks.get.mockImplementation(async (url: string) =>
+      url.startsWith('/api/admin/gallery?')
+        ? { data: [{ ...ENTRY, status: 'pending', nodes: [], edges: [] }] }
+        : { entry: { ...ENTRY, status: 'pending' }, build: { name: 'Rack in the attic' } },
+    );
+    renderAt('/gallery', <GalleryModerationManager />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the canvas' }));
+
+    expect(await screen.findByText('Canvas of Rack in the attic')).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledWith(`/api/admin/gallery/${ENTRY.id}`);
   });
 });

@@ -296,6 +296,9 @@ func cleanName(value, fallback string) (string, error) {
 	if len([]rune(name)) > maxNameLength {
 		return "", fmt.Errorf("name is too long (%d characters at most)", maxNameLength)
 	}
+	if hasControlChars(name) {
+		return "", errors.New("name contains a control character")
+	}
 	return name, nil
 }
 

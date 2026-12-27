@@ -34,6 +34,30 @@ type DeployedGuest struct {
 	Macvlan            bool
 	IP                 string // planned address; used only when Macvlan
 	MAC                string
+	// SharesService: an earlier guest of the host runs the same service, so
+	// this one's volumes and stack-folder binds carry its key (guestVolumes).
+	SharesService bool
+}
+
+// guestVolumes gives the volumes of a guest as its compose file mounts them:
+// a guest that shares its service with an earlier one on the host gets its
+// named volumes as "<key>_<name>" and its stack-folder binds under "./<key>/",
+// so two instances never share data. The backup paths use the same names.
+func guestVolumes(guest DeployedGuest, volumes []stacks.Volume) []stacks.Volume {
+	if !guest.SharesService {
+		return volumes
+	}
+	out := make([]stacks.Volume, len(volumes))
+	for i, volume := range volumes {
+		switch {
+		case volume.Name != "":
+			volume.Name = guest.Key + "_" + volume.Name
+		case strings.HasPrefix(volume.Bind, "./"):
+			volume.Bind = "./" + guest.Key + "/" + strings.TrimPrefix(volume.Bind, "./")
+		}
+		out[i] = volume
+	}
+	return out
 }
 
 // HostDeployment is the compose file of one host.
@@ -142,6 +166,7 @@ func PlanDeployments(build *models.Build, plan *AddressPlan) []HostDeployment {
 			dep.Network = &network
 		}
 		keys := map[string]bool{}
+		servicesSeen := map[string]bool{}
 		for _, vm := range guestsByName(node.VirtualMachines) {
 			if vm.Type != "container" || isGameGuest(vm) {
 				continue
@@ -160,7 +185,9 @@ func PlanDeployments(build *models.Build, plan *AddressPlan) []HostDeployment {
 			guest := DeployedGuest{
 				GuestID: vm.ID.String(), Name: vm.Name, Key: key, Service: service,
 				Macvlan: isMacvlanGuest(vm), MAC: strings.TrimSpace(vm.MacAddress),
+				SharesService: servicesSeen[service.Name],
 			}
+			servicesSeen[service.Name] = true
 			if guest.Macvlan {
 				guest.IP = vm.IP
 			}

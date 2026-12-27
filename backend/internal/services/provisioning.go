@@ -109,7 +109,7 @@ variable "ssh_public_keys" {
   type    = list(string)
   default = []
 }
-`, build.Name, build.Revision, provisioningProviderVersion)
+`, oneLine(build.Name), build.Revision, provisioningProviderVersion)
 
 	var imports strings.Builder
 	for _, g := range guests {

@@ -29,6 +29,11 @@ export function wanDevices(nodes: readonly HardwareNode[], edges: readonly Edge[
   return [...lines].sort(byName);
 }
 
+/** Whether a node is one of wanDevices. */
+export function isWanDevice(nodeId: string, nodes: readonly HardwareNode[], edges: readonly Edge[]): boolean {
+  return wanDevices(nodes, edges).some(node => node.id === nodeId);
+}
+
 /** "<down>/<up> Mbps · <Kind>", "<down>/<up> Mbps" or "Internet line" for a cable to the Internet. */
 export function lineLabel(...ends: ({ type?: string; details?: HardwareNode['details'] } | undefined)[]): string {
   const device = ends.find(end => end && end.type !== 'internet');

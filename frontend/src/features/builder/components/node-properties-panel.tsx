@@ -32,7 +32,7 @@ import {
   isComputeNode,
 } from '../../../lib/hardware-config';
 import { getHostLoad } from '../lib/resource-usage';
-import { getNodePortCount, parsePortCount } from '../lib/port-count';
+import { getNodePortCount, maxPortCount, parsePortCount } from '../lib/port-count';
 import { withPortCount } from '../lib/port-config';
 import { DEFAULT_DEVICE_U } from './rack-node-constants';
 import { useHardware } from '../../catalog/api/use-hardware';
@@ -959,7 +959,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           )}
 
           {/* Advanced Network Config Collapsible */}
-          {isNetworked && (
+          {/* The Internet node has no address of its own. */}
+          {isNetworked && selectedNode.type !== 'internet' && (
             <div className="border rounded-md px-3 pt-3 bg-muted/20">
               <button
                 type="button"
@@ -1131,7 +1132,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                   id="ports"
                   type="number"
                   min={1}
-                  max={96}
+                  max={maxPortCount(selectedNode.type)}
                   value={ports}
                   onChange={e => setPorts(e.target.value)}
                   onBlur={e => commitPorts(parsePortCount(e.target.value))}

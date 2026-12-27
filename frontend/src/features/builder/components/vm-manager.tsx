@@ -150,6 +150,7 @@ function VMFormFields({ draft, setDraft, namePlaceholder, pools }: VMFormFieldsP
           <Label className="text-[10px]">Type</Label>
           <select
             className="w-full h-7 text-xs rounded-md border bg-background px-2"
+            aria-label="Type"
             value={draft.type}
             onChange={e => setDraft(p => ({ ...p, type: e.target.value as VMType }))}
           >

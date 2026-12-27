@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Butterski/hlbipam/internal/models"
@@ -433,6 +434,78 @@ func TestAllocate_InternetNodeEndsTheWalk(t *testing.T) {
 	}
 	if ip := findNodeIP(resp, "mb"); ip != "" {
 		assertPrefix(t, ip, "10.0.0.")
+	}
+}
+
+// Two homes behind one Internet node may both use 192.168.1.0/24 with the
+// gateway 192.168.1.1: each site is numbered on its own and nothing conflicts.
+// The routers come back in the order they were sent.
+func TestAllocate_SitesMayShareASubnet(t *testing.T) {
+	req := models.AllocateRequest{
+		Routers: []models.RouterDTO{
+			{ID: "rb", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+			{ID: "ra", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+		},
+		Nodes: []models.NodeDTO{
+			{ID: "ra", Type: "router", Connections: []string{"swa", "ma"}},
+			{ID: "swa", Type: "switch", Connections: []string{"ra", "pca"}},
+			{ID: "pca", Type: "pc", Connections: []string{"swa"}},
+			{ID: "ma", Type: "modem", Connections: []string{"ra", "inet"}},
+			{ID: "inet", Type: "internet", Connections: []string{"ma", "mb"}},
+			{ID: "mb", Type: "modem", Connections: []string{"inet", "rb"}},
+			{ID: "rb", Type: "router", Connections: []string{"mb", "swb"}},
+			{ID: "swb", Type: "switch", Connections: []string{"rb", "pcb"}},
+			{ID: "pcb", Type: "pc", Connections: []string{"swb"}},
+		},
+	}
+
+	resp := Allocate(req)
+
+	if len(resp.Conflicts) != 0 {
+		t.Fatalf("two sites with the same subnet do not conflict, got %v", resp.Conflicts)
+	}
+	for i, router := range req.Routers {
+		if resp.Routers[i].ID != router.ID {
+			t.Fatalf("router %d: expected %s in request order, got %s", i, router.ID, resp.Routers[i].ID)
+		}
+	}
+	for _, router := range resp.Routers {
+		if router.GatewayIP != "192.168.1.1" || router.Subnet != "192.168.1.0/24" {
+			t.Fatalf("each site keeps its gateway, got %+v", router)
+		}
+	}
+	for _, id := range []string{"swa", "swb"} {
+		assertIP(t, resp, id, "192.168.1.10")
+	}
+	if a, b := findNodeIP(resp, "pca"), findNodeIP(resp, "pcb"); a == "" || a != b {
+		t.Fatalf("each site numbers its PC on its own, got %q and %q", a, b)
+	}
+	if a, b := findNodeIP(resp, "ma"), findNodeIP(resp, "mb"); a == "" || a != b {
+		t.Fatalf("each site numbers its modem on its own, got %q and %q", a, b)
+	}
+	for _, router := range resp.Routers {
+		if router.Assigned != resp.Routers[0].Assigned {
+			t.Fatalf("each site counts only its own addresses, got %+v", resp.Routers)
+		}
+	}
+}
+
+// Two routers on one LAN with the same gateway still conflict.
+func TestAllocate_SameGatewayOnOneLANConflicts(t *testing.T) {
+	resp := Allocate(models.AllocateRequest{
+		Routers: []models.RouterDTO{
+			{ID: "ra", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+			{ID: "rb", GatewayIP: "192.168.1.1", Subnet: "192.168.1.0/24"},
+		},
+		Nodes: []models.NodeDTO{
+			{ID: "ra", Type: "router", Connections: []string{"sw"}},
+			{ID: "sw", Type: "switch", Connections: []string{"ra", "rb"}},
+			{ID: "rb", Type: "router", Connections: []string{"sw"}},
+		},
+	})
+
+	if messages := conflictsFor(resp, "rb"); len(messages) == 0 || !strings.Contains(messages[0], "gateway IP 192.168.1.1 conflicts with ra") {
+		t.Fatalf("expected the shared gateway to conflict, got %v", resp.Conflicts)
 	}
 }
 

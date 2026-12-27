@@ -24,10 +24,19 @@ var (
 // composeValue writes a value bare when YAML reads it back as the same
 // string, and double-quoted otherwise.
 func composeValue(value string) string {
-	if (composeBarePattern.MatchString(value) || composeVarPattern.MatchString(value)) && !yamlKeywords[strings.ToLower(value)] {
+	if (composeBarePattern.MatchString(value) || composeVarPattern.MatchString(value)) && !yamlKeywords[strings.ToLower(value)] && !yamlNumber(value) {
 		return value
 	}
 	return gaming.YAMLQuote(value)
+}
+
+// yamlNumber reports a value YAML reads as a number ("101", "0x1F", "1_000", "1e3").
+func yamlNumber(value string) bool {
+	if _, err := strconv.ParseInt(value, 0, 64); err == nil {
+		return true
+	}
+	_, err := strconv.ParseFloat(value, 64)
+	return err == nil
 }
 
 func composeFlow(values []string) string {
@@ -116,10 +125,15 @@ func (c composeContext) resolve(value string) (string, string) {
 			}
 			return fmt.Sprintf("%s://%s:%d", scheme, c.fqdn(), number)
 		case name == "host_ip":
-			if c.dep.IP == "" {
+			// A guest with its own LAN address answers there, not on the host's.
+			address := c.dep.IP
+			if c.guest.Macvlan && c.dep.Network != nil {
+				address = c.guest.IP
+			}
+			if address == "" {
 				reason = "the host has no address yet"
 			}
-			return c.dep.IP
+			return address
 		case kind == "companion":
 			return c.guest.Key + "-" + arg
 		case kind == "find":
@@ -217,7 +231,7 @@ func (c composeContext) writeContainer(out *strings.Builder, svc composeContaine
 			switch {
 			case port.Dropped:
 				dropped = append(dropped, fmt.Sprintf("# - \"%d:%d%s\"  left out: %s already publishes it on this host",
-					port.Container, port.Container, protoSuffix(port.Proto), port.heldBy))
+					port.Container, port.Container, protoSuffix(port.Proto), oneLine(port.heldBy)))
 			case port.Host > 0:
 				lines = append(lines, fmt.Sprintf("- \"%d:%d%s\"", port.Host, port.Container, protoSuffix(port.Proto)))
 			}
@@ -242,7 +256,7 @@ func (c composeContext) writeContainer(out *strings.Builder, svc composeContaine
 	for _, e := range svc.Env {
 		value, reason := c.resolve(e.Value)
 		if reason != "" {
-			envOmitted = append(envOmitted, fmt.Sprintf("# %s left out: %s", e.Key, reason))
+			envOmitted = append(envOmitted, fmt.Sprintf("# %s left out: %s", e.Key, oneLine(reason)))
 			continue
 		}
 		envLines = append(envLines, fmt.Sprintf("%s: %s", e.Key, composeValue(value)))
@@ -274,9 +288,12 @@ func (c composeContext) writeContainer(out *strings.Builder, svc composeContaine
 			composeFlow(hc.Test), hc.Interval, hc.Timeout, hc.Retries)
 	}
 	if svc.Macvlan {
-		fmt.Fprintf(out, "    networks:\n      default: {}\n      lan: {ipv4_address: %s}\n", svc.IP)
+		// The MAC belongs to the LAN interface; at service level it would go
+		// to Docker's default bridge.
 		if svc.MAC != "" {
-			fmt.Fprintf(out, "    mac_address: %s\n", composeValue(svc.MAC))
+			fmt.Fprintf(out, "    networks:\n      default: {}\n      lan: {ipv4_address: %s, mac_address: %s}\n", svc.IP, composeValue(svc.MAC))
+		} else {
+			fmt.Fprintf(out, "    networks:\n      default: {}\n      lan: {ipv4_address: %s}\n", svc.IP)
 		}
 	}
 }
@@ -324,18 +341,18 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 		return published
 	}
 
-	fmt.Fprintf(&out, "# %s (%s): containers of the HLBuilder project %q, revision %d.\n", dep.Host, address, build.Name, build.Revision)
+	fmt.Fprintf(&out, "# %s (%s): containers of the HLBuilder project \"%s\", revision %d.\n", oneLine(dep.Host), address, oneLine(build.Name), build.Revision)
 	fmt.Fprintf(&out, "# Copy this folder to /opt/hlbuilder/%s on the host, fill in .env, then run: docker compose up -d\n", dep.Folder)
 	macvlan := false
 	for _, guest := range dep.Guests {
 		if guest.Macvlan && dep.Network == nil {
-			fmt.Fprintf(&out, "# %s: own address skipped: the address plan could not be calculated\n", guest.Name)
+			fmt.Fprintf(&out, "# %s: own address skipped: the address plan could not be calculated\n", oneLine(guest.Name))
 		}
 		macvlan = macvlan || (guest.Macvlan && dep.Network != nil)
 	}
-	fmt.Fprintf(&out, "name: %s\n", dep.Folder)
+	fmt.Fprintf(&out, "name: %s\n", composeValue(dep.Folder))
 	if len(dep.Guests) == 0 {
-		out.WriteString("services: {}\n")
+		out.WriteString("# Nothing runs on this host: none of its containers is in the service library.\nservices: {}\n")
 	} else {
 		out.WriteString("services:\n")
 	}
@@ -350,7 +367,7 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 		service := guest.Service
 		group := secretGroup{guest: guest.Name}
 		ctx := composeContext{build: build, dep: dep, guest: guest, labels: labels, domain: domain, published: publishedPorts, secrets: &group.variables}
-		fmt.Fprintf(&out, "  # %s (%s)\n", guest.Name, service.Name)
+		fmt.Fprintf(&out, "  # %s (%s)\n", oneLine(guest.Name), service.Name)
 		for _, note := range service.Notes {
 			fmt.Fprintf(&out, "  # %s\n", note)
 		}
@@ -362,25 +379,32 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 		}
 		sort.Strings(depends)
 		ownNetwork := guest.Macvlan && dep.Network != nil
+		networkMode := service.NetworkMode
+		if ownNetwork {
+			// network_mode and networks exclude each other; the LAN address wins.
+			networkMode = ""
+		}
+		serviceVolumes := guestVolumes(guest, service.Volumes)
 		ctx.writeContainer(&out, composeContainer{
-			Key: guest.Key, Image: service.Image, NetworkMode: service.NetworkMode, Pid: service.Pid,
+			Key: guest.Key, Image: service.Image, NetworkMode: networkMode, Pid: service.Pid,
 			Command: service.Command, DependsOn: depends, Ports: guest.Ports, PublishesPorts: !guest.Macvlan && service.NetworkMode != "host",
-			Volumes: service.Volumes, Env: service.Env, CapAdd: service.CapAdd, SecurityOpt: service.SecurityOpt,
+			Volumes: serviceVolumes, Env: service.Env, CapAdd: service.CapAdd, SecurityOpt: service.SecurityOpt,
 			Sysctls: service.Sysctls, ShmSize: service.ShmSize, Healthcheck: service.Healthcheck,
 			Macvlan: ownNetwork, IP: guest.IP, MAC: guest.MAC,
 		})
 		for _, companion := range service.Companions {
+			companionVolumes := guestVolumes(guest, companion.Volumes)
 			ctx.writeContainer(&out, composeContainer{
 				Key: guest.Key + "-" + companion.Name, Image: companion.Image, Command: companion.Command, Entrypoint: companion.Entrypoint,
-				Volumes: companion.Volumes, Env: companion.Env, ShmSize: companion.ShmSize, Healthcheck: companion.Healthcheck,
+				Volumes: companionVolumes, Env: companion.Env, ShmSize: companion.ShmSize, Healthcheck: companion.Healthcheck,
 			})
-			for _, volume := range companion.Volumes {
+			for _, volume := range companionVolumes {
 				if volume.Name != "" {
 					volumes[volume.Name] = true
 				}
 			}
 		}
-		for _, volume := range service.Volumes {
+		for _, volume := range serviceVolumes {
 			if volume.Name != "" {
 				volumes[volume.Name] = true
 			}
@@ -406,7 +430,7 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 	}
 
 	var envOut strings.Builder
-	fmt.Fprintf(&envOut, "# .env for %s (%s). Copy it to .env beside docker-compose.yml.\n", dep.Host, address)
+	fmt.Fprintf(&envOut, "# .env for %s (%s). Copy it to .env beside docker-compose.yml.\n", oneLine(dep.Host), address)
 	envOut.WriteString("# Give every empty value a long random string, for example: openssl rand -hex 24\n")
 	fmt.Fprintf(&envOut, "TZ=%s\nPUID=1000\nPGID=1000\n", timezone)
 	if macvlan {
@@ -414,7 +438,7 @@ func renderHostCompose(build *models.Build, dep HostDeployment, labels map[strin
 	}
 	seen := map[string]bool{}
 	for _, group := range groups {
-		fmt.Fprintf(&envOut, "# %s\n", group.guest)
+		fmt.Fprintf(&envOut, "# %s\n", oneLine(group.guest))
 		for _, variable := range group.variables {
 			if !seen[variable] {
 				seen[variable] = true

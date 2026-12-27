@@ -176,8 +176,26 @@ func previewSubtitle(input SyncGraphInput) string {
 	return fmt.Sprintf("%d devices · %d connections · %d services", devices, connections, guests)
 }
 
+// The rack card of the canvas (frontend rack-node-constants.ts): a header,
+// 90 px per unit and a footer, 24 units when the size is unknown.
+const (
+	previewRackWidth   = 280.0
+	previewRackHeader  = 40.0
+	previewRackUnit    = 90.0
+	previewRackFooter  = 8.0
+	previewRackDefault = 24.0
+)
+
+func previewRackHeight(details map[string]any) float64 {
+	units := previewRackDefault
+	if v, ok := asNumber(details["rack_size"]); ok && v > 0 {
+		units = v
+	}
+	return previewRackHeader + units*previewRackUnit + previewRackFooter
+}
+
 // pictureOf lays a graph out as the canvas has it: rack children are placed
-// relative to their rack.
+// relative to their rack, and racks are drawn first, behind what they hold.
 func pictureOf(title string, input SyncGraphInput) preview.Picture {
 	p := preview.Picture{Title: title, Subtitle: previewSubtitle(input)}
 	byID := make(map[string]*NodeDTO, len(input.Nodes))
@@ -185,6 +203,7 @@ func pictureOf(title string, input SyncGraphInput) preview.Picture {
 		byID[input.Nodes[i].ID] = &input.Nodes[i]
 	}
 	centres := make(map[string][2]float64, len(input.Nodes))
+	var others []preview.Box
 	for _, n := range input.Nodes {
 		x, y := n.X, n.Y
 		if n.ParentID != nil {
@@ -195,19 +214,21 @@ func pictureOf(title string, input SyncGraphInput) preview.Picture {
 		}
 		w, h := 200.0, 80.0
 		if n.Type == "rack" {
-			units := 42.0
-			if v, ok := asNumber(n.Details["rack_units"]); ok && v >= 1 {
-				units = v
-			}
-			w, h = 260, units*20
+			w, h = previewRackWidth, previewRackHeight(n.Details)
 		}
 		c, ok := typeColors[n.Type]
 		if !ok {
 			c = defaultTypeColor
 		}
-		p.Boxes = append(p.Boxes, preview.Box{X: x, Y: y, W: w, H: h, Color: hexColor(c)})
+		box := preview.Box{X: x, Y: y, W: w, H: h, Color: hexColor(c)}
+		if n.Type == "rack" {
+			p.Boxes = append(p.Boxes, box)
+		} else {
+			others = append(others, box)
+		}
 		centres[n.ID] = [2]float64{x + w/2, y + h/2}
 	}
+	p.Boxes = append(p.Boxes, others...)
 	for _, e := range input.Edges {
 		if e.Type == "power" {
 			continue

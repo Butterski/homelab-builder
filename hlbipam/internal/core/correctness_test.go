@@ -51,7 +51,7 @@ func TestAllocate_RoutersSharingSubnetShareReservations(t *testing.T) {
 			{ID: "router-b", GatewayIP: "192.168.50.2", Subnet: "192.168.50.0/24"},
 		},
 		Nodes: []models.NodeDTO{
-			{ID: "switch-a", Type: "switch", Connections: []string{"router-a"}},
+			{ID: "switch-a", Type: "switch", Connections: []string{"router-a", "switch-b"}},
 			{ID: "switch-b", Type: "switch", Connections: []string{"router-b"}},
 		},
 	}

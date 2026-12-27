@@ -170,4 +170,33 @@ describe('ConfigGeneratorPage network files', () => {
     );
     expect(vi.mocked(buildApi.updateTopology).mock.calls[0][1].settings?.timezone).toBe('Europe/Berlin');
   });
+
+  it('puts back only the time zone when the server refuses it', async () => {
+    vi.mocked(buildApi.updateTopology).mockImplementation(async () => {
+      // Traffic rules saved from the canvas while this save was on its way.
+      useBuilderStore.setState(state => ({ buildSettings: { ...state.buildSettings, traffic: { rules: [] } } }));
+      throw new ApiError(422, '', 'invalid topology: settings.timezone is not a known time zone');
+    });
+    await openPage();
+    const input = screen.getByLabelText('Time zone');
+    fireEvent.change(input, { target: { value: 'Mars/Base' } });
+    fireEvent.blur(input);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('settings.timezone is not a known time zone');
+    expect(useBuilderStore.getState().buildSettings).toEqual({ traffic: { rules: [] } });
+    expect(input).toHaveValue('');
+  });
+
+  it('keeps the build the server sent after a conflict', async () => {
+    const latest = { ...build, revision: 5, settings: { timezone: 'Asia/Tokyo', traffic: { rules: [] } } } as Build;
+    vi.mocked(buildApi.updateTopology).mockRejectedValue(new ApiError(409, '', 'conflict', { build: latest }));
+    await openPage();
+    const input = screen.getByLabelText('Time zone');
+    fireEvent.change(input, { target: { value: 'Europe/Berlin' } });
+    fireEvent.blur(input);
+
+    await screen.findByRole('alert');
+    expect(useBuilderStore.getState().buildSettings).toEqual(latest.settings);
+    expect(input).toHaveValue('Asia/Tokyo');
+  });
 });

@@ -125,7 +125,7 @@ Type=oneshot
 EnvironmentFile=/etc/restic/%s.env
 ExecStart=/usr/bin/restic backup %s
 ExecStart=/usr/bin/restic forget --prune %s
-`, job.Name, loc.name, folder, strings.Join(paths, " "), resticKeep(job.Keep))
+`, oneLine(job.Name), oneLine(loc.name), folder, strings.Join(paths, " "), resticKeep(job.Keep))
 		timer := fmt.Sprintf(`[Unit]
 Description=Run %s.service
 
@@ -154,9 +154,9 @@ func containerBackupPaths(guestID string, deployments []HostDeployment) []string
 				continue
 			}
 			paths := []string{"/opt/hlbuilder/" + dep.Folder}
-			volumes := guest.Service.Volumes
+			volumes := guestVolumes(guest, guest.Service.Volumes)
 			for _, companion := range guest.Service.Companions {
-				volumes = append(volumes[:len(volumes):len(volumes)], companion.Volumes...)
+				volumes = append(volumes[:len(volumes):len(volumes)], guestVolumes(guest, companion.Volumes)...)
 			}
 			for _, volume := range volumes {
 				if volume.Name != "" {
@@ -189,7 +189,7 @@ func resticEnvExample(job BackupJob, folder string, items map[string]backupItem,
 	var b strings.Builder
 	b.WriteString("RESTIC_PASSWORD_FILE=/etc/restic/" + folder + ".password\n")
 	if job.Target.Kind == "external" {
-		fmt.Fprintf(&b, "# the repository of %s, e.g. s3:…, b2:<bucket>:<path>, rest:https://…\nRESTIC_REPOSITORY=\n", job.Target.Label)
+		fmt.Fprintf(&b, "# the repository of %s, e.g. s3:…, b2:<bucket>:<path>, rest:https://…\nRESTIC_REPOSITORY=\n", oneLine(job.Target.Label))
 		return b.String()
 	}
 	item, found := items[job.Target.ID]
@@ -202,7 +202,7 @@ func resticEnvExample(job BackupJob, folder string, items map[string]backupItem,
 		if found {
 			name = item.name()
 		}
-		fmt.Fprintf(&b, "# %s has no address yet\nRESTIC_REPOSITORY=\n", name)
+		fmt.Fprintf(&b, "# %s has no address yet\nRESTIC_REPOSITORY=\n", oneLine(name))
 		return b.String()
 	}
 	fmt.Fprintf(&b, "RESTIC_REPOSITORY=sftp:backup@%s:/srv/restic/%s\n", address, folder)
@@ -235,9 +235,9 @@ func pbsFile(build *models.Build, job BackupJob, folder string, items map[string
 	}
 	sort.Ints(ids)
 	var b strings.Builder
-	fmt.Fprintf(&b, "#!/bin/sh\n# Proxmox Backup Server job %q. Run it once on one node of the cluster.\n", job.Name)
+	fmt.Fprintf(&b, "#!/bin/sh\n# Proxmox Backup Server job \"%s\". Run it once on one node of the cluster.\n", oneLine(job.Name))
 	b.WriteString("# Replace <FINGERPRINT> with the fingerprint on the PBS dashboard; the first command asks for the password.\n")
-	fmt.Fprintf(&b, "pvesm add pbs pbs-%s --server %s --datastore store1 --username backup@pbs --fingerprint <FINGERPRINT> --password\n", storage, server)
+	fmt.Fprintf(&b, "pvesm add pbs pbs-%s --server %s --datastore store1 --username backup@pbs --fingerprint <FINGERPRINT> --password\n", storage, shellWord(server))
 	if len(ids) == 0 {
 		b.WriteString("# No virtual machine or container is covered by this job.\n")
 	} else {
@@ -249,6 +249,15 @@ func pbsFile(build *models.Build, job BackupJob, folder string, items map[string
 			pbsSchedule[job.Schedule], storage, strings.Join(list, ","), pbsKeep(job.Keep))
 	}
 	return GeneratedFile{Path: "backup/" + folder + "/pbs-" + folder + ".sh", Title: job.Name, Content: b.String()}
+}
+
+// shellWord writes an address or a label as one shell word: bare when it is
+// plainly safe, quoted otherwise.
+func shellWord(value string) string {
+	if value != "" && strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_") == "" {
+		return value
+	}
+	return shellQuote(oneLine(value))
 }
 
 func pbsKeep(keep BackupKeep) string {
@@ -282,5 +291,5 @@ func otherBackupReadme(job BackupJob, items map[string]backupItem) string {
 		}
 	}
 	return fmt.Sprintf("%s: %s to %s, %s, keeping %d daily, %d weekly and %d monthly copies.\n",
-		job.Name, strings.Join(sources, ", "), target, job.Schedule, int(job.Keep.Daily), int(job.Keep.Weekly), int(job.Keep.Monthly))
+		oneLine(job.Name), oneLine(strings.Join(sources, ", ")), oneLine(target), job.Schedule, int(job.Keep.Daily), int(job.Keep.Weekly), int(job.Keep.Monthly))
 }

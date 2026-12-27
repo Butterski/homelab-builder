@@ -2,17 +2,38 @@ import { useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
+import { ReadOnlyCanvas } from '../../builder/components/read-only-canvas';
 import { plural } from '../../../lib/format';
-import { useAdminGallery, useModerateGalleryEntry, type GalleryCard, type GalleryStatus } from '../api/gallery';
+import {
+  useAdminGallery,
+  useAdminGalleryEntry,
+  useModerateGalleryEntry,
+  type GalleryCard,
+  type GalleryStatus,
+} from '../api/gallery';
 import { GalleryThumbnail } from './gallery-thumbnail';
 
 const STATUS_OPTIONS = ['pending', 'approved', 'rejected', 'all'] as const satisfies ReadonlyArray<GalleryStatus | 'all'>;
 
 const KIND_LABELS: Record<string, string> = { homelab: 'Homelab', lan_party: 'LAN party', game_server: 'Game server' };
 
+/** The submitted canvas of any entry, pending and rejected ones too. */
+function EntryPreview({ id }: { id: string }) {
+  const { data, isLoading, isError } = useAdminGalleryEntry(id);
+  if (isLoading) return <p className="p-6 text-sm text-muted-foreground">Loading the canvas…</p>;
+  if (isError || !data) return <p className="p-6 text-sm text-destructive" role="alert">The canvas could not be loaded.</p>;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ReadOnlyCanvas build={data.build} />
+    </div>
+  );
+}
+
 export function GalleryModerationManager() {
   const [status, setStatus] = useState<(typeof STATUS_OPTIONS)[number]>('pending');
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [openEntry, setOpenEntry] = useState<GalleryCard | null>(null);
   const { data, isLoading } = useAdminGallery(status);
   const moderate = useModerateGalleryEntry();
   const entries = data?.data ?? [];
@@ -63,9 +84,9 @@ export function GalleryModerationManager() {
                     {plural(entry.devices, 'device')}, {plural(entry.connections, 'connection')},{' '}
                     {plural(entry.guests, 'service')}
                   </p>
-                  <a href={`/gallery/${entry.id}`} className="app-link text-xs" target="_blank" rel="noreferrer">
+                  <button type="button" className="app-link text-xs" onClick={() => setOpenEntry(entry)}>
                     Open the canvas
-                  </a>
+                  </button>
                 </div>
                 <div className="w-full space-y-2 lg:w-72">
                   <textarea
@@ -92,6 +113,16 @@ export function GalleryModerationManager() {
           ))}
         </div>
       )}
+
+      <Dialog open={openEntry !== null} onOpenChange={open => !open && setOpenEntry(null)}>
+        <DialogContent className="flex h-[85vh] max-w-[90vw] flex-col gap-0 p-0">
+          <DialogHeader className="border-b p-4">
+            <DialogTitle>{openEntry?.title}</DialogTitle>
+            <DialogDescription>The canvas as submitted, read-only.</DialogDescription>
+          </DialogHeader>
+          {openEntry && <EntryPreview id={openEntry.id} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

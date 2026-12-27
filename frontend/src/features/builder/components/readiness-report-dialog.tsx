@@ -30,7 +30,7 @@ import type { HardwareNode, HardwareNodeValidationIssue } from '../../../types';
 import { isComputeNode, isNetworkNode } from '../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
-import { isSecondaryHandle } from '../lib/host-interfaces';
+import { networkHasLoop } from '../lib/network-loop';
 
 type ReadinessReportDialogProps = {
   open: boolean;
@@ -139,34 +139,6 @@ function reachableFromGateways(gatewayIds: string[], adjacency: Map<string, Set<
   return reachable;
 }
 
-function graphHasCycle(nodeIds: Set<string>, edges: Edge[]) {
-  const parent = new Map<string, string>();
-  nodeIds.forEach(id => parent.set(id, id));
-
-  const find = (id: string): string => {
-    const current = parent.get(id);
-    if (!current || current === id) return id;
-    const root = find(current);
-    parent.set(id, root);
-    return root;
-  };
-
-  const union = (a: string, b: string) => {
-    const rootA = find(a);
-    const rootB = find(b);
-    if (rootA === rootB) return false;
-    parent.set(rootB, rootA);
-    return true;
-  };
-
-  for (const edge of edges) {
-    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue;
-    if (!union(edge.source, edge.target)) return true;
-  }
-
-  return false;
-}
-
 function clampScore(value: number) {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
@@ -218,11 +190,7 @@ function computeReadinessReport(
       node.type !== 'internet' &&
       (node.type === 'router' || addressModeLabel(addressModeOf(node.details)) === null),
   );
-  // A host's extra NIC or BMC port does not forward, so it closes no loop.
-  const hasCycle = graphHasCycle(
-    networkNodeIds,
-    networkEdges.filter(edge => !isSecondaryHandle(edge.sourceHandle) && !isSecondaryHandle(edge.targetHandle)),
-  );
+  const hasCycle = networkHasLoop(networkNodes, networkEdges);
   const vmCount = hardwareNodes.reduce((count, node) => count + (node.vms?.length || 0), 0);
   const hasPowerProtection = hardwareNodes.some(node => node.type === 'ups' || node.type === 'pdu');
 

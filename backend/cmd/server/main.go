@@ -415,6 +415,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			admin.GET("/hardware-blueprints", hardwareBlueprintHandler.AdminListPending)
 			admin.PATCH("/hardware-blueprints/:id/moderate", hardwareBlueprintHandler.AdminModerate)
 			admin.GET("/gallery", galleryHandler.AdminList)
+			admin.GET("/gallery/:id", galleryHandler.AdminGet)
 			admin.PATCH("/gallery/:id/moderate", galleryHandler.AdminModerate)
 
 			// Catalog Components (Mass Planner)

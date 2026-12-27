@@ -108,6 +108,8 @@ export function checkConnection(
     const adjacency = new Map<string, Set<string>>();
     for (const edge of edges) {
       if (!edge.source || !edge.target || isPowerEdge(edge) || isSecondaryEdge(edge)) continue;
+      // The Internet is not a LAN: two lines or a VPN between sites close no loop through it.
+      if (types.get(edge.source) === 'internet' || types.get(edge.target) === 'internet') continue;
       if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
       if (!adjacency.has(edge.target)) adjacency.set(edge.target, new Set());
       adjacency.get(edge.source)!.add(edge.target);

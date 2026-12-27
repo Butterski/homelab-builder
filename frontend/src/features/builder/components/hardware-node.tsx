@@ -29,6 +29,7 @@ import {
   Earth,
 } from 'lucide-react';
 import { deviceCategoryOf } from '../lib/device-categories';
+import { isWanDevice } from '../lib/wan';
 import { Card } from '../../../components/ui/card';
 import { cn } from '../../../lib/utils';
 import type {
@@ -553,6 +554,14 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
   // Count edges connected to this node so updateNodeInternals re-fires when
   // a new connection is made (otherwise new edges render at center-bottom).
   const connectedEdgeCount = useBuilderStore(s => connectionCount(s.proposalPreview?.edges ?? s.edges, id));
+  // The line row shows only while this node is the WAN device: a boolean, so
+  // the card re-renders only when that changes. Cards without speeds skip the walk.
+  const hasLine = Boolean(lineDown || lineUp);
+  const isLine = useBuilderStore(s =>
+    hasLine
+      ? isWanDevice(id, s.proposalPreview?.hardwareNodes ?? s.hardwareNodes, s.proposalPreview?.edges ?? s.edges)
+      : false,
+  );
 
   // Double-rAF defers the call past ReactFlow's own internal render cycle.
   // useLayoutEffect fires before ReactFlow re-processes its node graph, so it
@@ -609,6 +618,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
     nodeData.details?.notes ||
     Number(nodeData.details?.poe_budget_w) > 0 ||
     nodeData.details?.poe_powered === true ||
+    isLine ||
     (isNetworkNode(nodeData.type) && (!!nodeData.ip || !!addressLabel));
 
   const hasSpecs = !!(
@@ -971,7 +981,7 @@ export const HardwareNode = memo(({ id, data, selected }: NodeProps) => {
               </div>
             )}
 
-            {(lineDown || lineUp) && (
+            {isLine && (
               <div className="node-telemetry-grid">
                 <div className="node-telemetry-cell">
                   <span className="node-telemetry-label">Line:</span>

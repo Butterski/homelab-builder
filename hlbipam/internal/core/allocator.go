@@ -106,6 +106,7 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 	}
 
 	zones := mergeZones(req.CustomZones)
+	part := connectedParts(req)
 	routerIndex := make(map[string]int, len(req.Routers))
 	routerDomain := make([]string, len(req.Routers))
 	domainDHCP := make(map[string]bool)
@@ -135,7 +136,10 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 			network, _, mask, _ = parseCIDR(r.Subnet)
 		}
 
-		key := fmt.Sprintf("%08x/%08x", network, mask)
+		// Two sites may use the same subnet: routers share one address space
+		// only inside one connected part of the topology.
+		site := part(r.ID)
+		key := fmt.Sprintf("%s|%08x/%08x", site, network, mask)
 		routerDomain[i] = key
 		domainDHCP[key] = domainDHCP[key] || r.DHCPEnabled
 		if _, set := domainPlan[key]; !set && r.Plan != nil {
@@ -144,10 +148,11 @@ func Allocate(req models.AllocateRequest) models.AllocateResponse {
 		routerIndex[r.ID] = i
 		resp.Routers[i] = models.RouterResult{ID: r.ID, GatewayIP: r.GatewayIP, Subnet: r.Subnet}
 
-		if owner, exists := globalGateways[r.GatewayIP]; exists {
+		gatewayKey := site + "|" + r.GatewayIP
+		if owner, exists := globalGateways[gatewayKey]; exists {
 			resp.Conflicts = append(resp.Conflicts, models.Issue{NodeID: r.ID, Message: fmt.Sprintf("gateway IP %s conflicts with %s", r.GatewayIP, owner)})
 		} else {
-			globalGateways[r.GatewayIP] = r.ID
+			globalGateways[gatewayKey] = r.ID
 		}
 	}
 
@@ -742,6 +747,60 @@ func appendUnique(values []string, value string) []string {
 		}
 	}
 	return append(values, value)
+}
+
+// connectedParts returns the connected part of the topology an id belongs to.
+// A connection joins its two ends unless one of them is a non-network device
+// (the Internet node ends every walk, so two sites behind it stay apart), and
+// a synthetic id ("<node>:lan", "<node>:eth2", "<host>:nic-1") belongs with
+// its node.
+func connectedParts(req models.AllocateRequest) func(id string) string {
+	parent := make(map[string]string)
+	var find func(id string) string
+	find = func(id string) string {
+		p, ok := parent[id]
+		if !ok || p == id {
+			return id
+		}
+		root := find(p)
+		parent[id] = root
+		return root
+	}
+	union := func(a, b string) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[rb] = ra
+		}
+	}
+	nonNetwork := make(map[string]bool)
+	for i := range req.Nodes {
+		if NonNetworkTypes[req.Nodes[i].Type] {
+			nonNetwork[req.Nodes[i].ID] = true
+		}
+	}
+	known := make(map[string]bool, len(req.Nodes)+len(req.Routers))
+	for i := range req.Routers {
+		known[req.Routers[i].ID] = true
+	}
+	for i := range req.Nodes {
+		n := &req.Nodes[i]
+		known[n.ID] = true
+		if nonNetwork[n.ID] {
+			continue
+		}
+		for _, neighbor := range n.Connections {
+			known[neighbor] = true
+			if !nonNetwork[neighbor] {
+				union(n.ID, neighbor)
+			}
+		}
+	}
+	for id := range known {
+		if base, _, synthetic := strings.Cut(id, ":"); synthetic && known[base] && !nonNetwork[base] {
+			union(base, id)
+		}
+	}
+	return find
 }
 
 // skipNATBoundary keeps a synthetic gateway ("<node>:lan", "<node>:eth2")

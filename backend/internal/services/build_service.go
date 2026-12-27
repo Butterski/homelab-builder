@@ -33,6 +33,9 @@ func (s *BuildService) Create(userID uuid.UUID, input SyncGraphInput) (*models.B
 	if err := validateBuildSettings(input.Settings); err != nil {
 		return nil, err
 	}
+	if err := validateGraphNames(input); err != nil {
+		return nil, err
+	}
 	settingsJSON, _ := json.Marshal(input.Settings)
 
 	build := &models.Build{
@@ -64,6 +67,9 @@ func (s *BuildService) Rename(buildID, userID uuid.UUID, name string, revision u
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("build name is required")
+	}
+	if hasControlChars(name) {
+		return nil, fmt.Errorf("%w: the project name contains a control character", ErrInvalidTopology)
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var build models.Build
@@ -118,6 +124,9 @@ func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input Sy
 		return fmt.Errorf("%w: expected %d, received %d", ErrBuildRevisionConflict, build.Revision, input.Revision)
 	}
 	if err := validateBuildSettings(input.Settings); err != nil {
+		return err
+	}
+	if err := validateGraphNames(input); err != nil {
 		return err
 	}
 	// The build as it was before this save, at most every few minutes.
@@ -900,6 +909,11 @@ func (s *BuildService) Delete(buildID uuid.UUID, userID uuid.UUID) error {
 		}
 		// The nodes foreign key does not cascade, so clear the topology first.
 		if err := deleteGraph(tx, buildID); err != nil {
+			return err
+		}
+		// Its gallery entry goes too: nothing stays published that the owner
+		// can no longer withdraw.
+		if err := tx.Where("build_id = ?", buildID).Delete(&models.GalleryEntry{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("id = ? AND user_id = ?", buildID, userID).Delete(&models.Build{}).Error
