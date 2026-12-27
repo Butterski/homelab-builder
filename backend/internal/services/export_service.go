@@ -126,6 +126,9 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 	for _, dep := range configs.Deployment {
 		files["deployment/"+dep.Folder+"/docker-compose.yml"] = []byte(dep.Compose)
 		files["deployment/"+dep.Folder+"/.env.example"] = []byte(dep.Env)
+		for _, extra := range dep.Extra {
+			files["deployment/"+dep.Folder+"/"+extra.Path] = []byte(extra.Content)
+		}
 	}
 	for _, group := range [][]GeneratedFile{configs.Monitoring, configs.Backups, configs.Provisioning} {
 		for _, file := range group {

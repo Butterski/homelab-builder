@@ -35,6 +35,8 @@ type DeploymentFile struct {
 	Services int      `json:"services"`
 	Warnings []string `json:"warnings"`
 	Skipped  []string `json:"skipped"`
+	// Extra holds the files the host's services read, relative to the stack folder.
+	Extra []GeneratedFile `json:"extra"`
 }
 
 // GeneratedFile is one generated file at its path in the export.
@@ -95,15 +97,16 @@ func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
 		Traefik:          traefikLabels(build, deployments, labels, domain),
 		GameCompose:      GameComposeFiles(build),
 		Network:          []NetworkConfigFile{},
-		Monitoring:       []GeneratedFile{},
+		Monitoring:       monitoringFiles(build, deployments, endpoints, labels, domain),
 		Backups:          []GeneratedFile{},
-		Provisioning:     []GeneratedFile{},
+		Provisioning:     provisioningFiles(build, plan, labels),
 	}
 	for _, dep := range deployments {
 		compose, env := renderHostCompose(build, dep, labels, domain, timezone)
 		bundle.Deployment = append(bundle.Deployment, DeploymentFile{
 			HostID: dep.HostID, Host: dep.Host, Folder: dep.Folder, Compose: compose, Env: env,
 			Services: len(dep.Guests), Warnings: dep.Warnings, Skipped: dep.Skipped,
+			Extra: stackExtraFiles(dep, bundle.Monitoring),
 		})
 	}
 	if plan != nil {

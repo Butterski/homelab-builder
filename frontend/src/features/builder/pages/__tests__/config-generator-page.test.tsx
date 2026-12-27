@@ -32,8 +32,8 @@ const build: Build = {
 
 const bundle: ConfigBundle = {
   deployment: [
-    { host_id: 'nas', host: 'NAS', folder: 'nas', compose: 'name: nas\n', env: 'TZ=Etc/UTC\n', services: 2, warnings: [], skipped: ['My App: not in the service library, so its image and ports are unknown'] },
-    { host_id: 'pi', host: 'Pi', folder: 'pi', compose: 'name: pi\n', env: '', services: 1, warnings: null, skipped: null },
+    { host_id: 'nas', host: 'NAS', folder: 'nas', compose: 'name: nas\n', env: 'TZ=Etc/UTC\n', services: 2, warnings: [], skipped: ['My App: not in the service library, so its image and ports are unknown'], extra: [] },
+    { host_id: 'pi', host: 'Pi', folder: 'pi', compose: 'name: pi\n', env: '', services: 1, warnings: null, skipped: null, extra: null },
   ],
   ansible_inventory: '',
   ansible_playbook: '',
@@ -46,6 +46,10 @@ const bundle: ConfigBundle = {
       path: 'network/mikrotik.rsc',
       content: '/ip dns static\nadd name=nas.home.arpa address=192.168.1.100 comment="hlbuilder"\n',
     },
+  ],
+  monitoring: [
+    { path: 'monitoring/prometheus.yml', title: 'Prometheus', content: 'global:\n  scrape_interval: 30s\n' },
+    { path: 'monitoring/gatus.yaml', title: 'Gatus', content: 'endpoints:\n  - name: NAS\n' },
   ],
 };
 
@@ -110,6 +114,14 @@ describe('ConfigGeneratorPage network files', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Host' }), { target: { value: 'pi' } });
     expect(screen.getByText(/name: pi/)).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'NAS (2 containers)' })).toBeInTheDocument();
+  });
+
+  it('shows a monitoring file in its own tab', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Gatus' }));
+    expect(screen.getByText(/- name: NAS/)).toBeInTheDocument();
+    expect(screen.getAllByText('gatus.yaml').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('tab', { name: 'Homepage' })).not.toBeInTheDocument();
   });
 
   it('shows the Traefik labels of the bundle', async () => {

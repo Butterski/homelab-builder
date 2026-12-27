@@ -21,7 +21,18 @@ type Tab =
   | 'ip-plan'
   | 'game-servers'
   /** A network file from the server: `net-<target>`. */
-  | `net-${string}`;
+  | `net-${string}`
+  | MonitoringTab
+  | 'provisioning';
+
+type MonitoringTab = 'mon-prometheus' | 'mon-gatus' | 'mon-homepage';
+
+/** The monitoring files of the bundle, by their path. */
+const MONITORING_TABS: { id: MonitoringTab; path: string }[] = [
+  { id: 'mon-prometheus', path: 'monitoring/prometheus.yml' },
+  { id: 'mon-gatus', path: 'monitoring/gatus.yaml' },
+  { id: 'mon-homepage', path: 'dashboard/services.yaml' },
+];
 
 type TabMeta = { id: Tab; label: string; ext: string };
 
@@ -487,9 +498,24 @@ export default function ConfigGeneratorPage() {
       case 'game-servers':
         return gameServersContent(configBundle?.game_compose ?? undefined);
     }
+    if (tab === 'provisioning') {
+      return (
+        configBundle?.provisioning?.find(entry => entry.path === 'provisioning/proxmox/main.tf')
+          ?.content ??
+        '# No Proxmox host with virtual machines or containers is planned. Mark a host as a hypervisor or import it from Proxmox.'
+      );
+    }
+    const monitoring = monitoringTabs.find(entry => entry.id === tab);
+    if (monitoring) return monitoring.file.content;
     const file = networkFiles.find(entry => `net-${entry.target}` === tab);
     return file?.content ?? '';
   }
+
+  const monitoringFiles = configBundle?.monitoring ?? [];
+  const monitoringTabs = MONITORING_TABS.flatMap(tab => {
+    const file = monitoringFiles.find(entry => entry.path === tab.path);
+    return file ? [{ id: tab.id, file }] : [];
+  });
 
   // The game server tab only appears for builds that have game servers.
   const hasGameServers = (configBundle?.game_compose?.length ?? 0) > 0;
@@ -500,6 +526,12 @@ export default function ConfigGeneratorPage() {
       label: file.title,
       ext: file.path.split('/').pop() || file.path,
     })),
+    ...monitoringTabs.map(({ id, file }) => ({
+      id,
+      label: file.title,
+      ext: file.path.split('/').pop() || file.path,
+    })),
+    { id: 'provisioning', label: 'OpenTofu', ext: 'main.tf' },
   ];
   const activeTabMeta = tabs.find(t => t.id === activeTab) ?? tabs[0];
   const content = getContent(activeTabMeta.id);

@@ -168,6 +168,8 @@ export type DeploymentFile = {
   services: number;
   warnings: string[] | null;
   skipped: string[] | null;
+  /** Files the host's services read, relative to its stack folder. */
+  extra: GeneratedFile[] | null;
 };
 
 /** A generated file with its path in the export. */
