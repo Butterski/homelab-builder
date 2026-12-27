@@ -317,7 +317,7 @@ describe('buildSetupPlan', () => {
       to: '/generate',
     });
     expect(texts(services)).toContain(
-      'Copy both files to Mini PC (192.168.10.186), start the containers and check that they stay up.',
+      'Copy the files for Mini PC to /opt/hlbuilder on it (192.168.10.186), fill in .env, run docker compose up -d and check that the containers stay up.',
     );
     // A container answers on its host, so that is the DNS server to hand out.
     expect(texts(services)).toContain(

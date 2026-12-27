@@ -41,7 +41,8 @@ func composeServiceName(name string, used map[string]bool) string {
 	return key
 }
 
-func yamlQuote(value string) string {
+// YAMLQuote writes a value as a double-quoted YAML string.
+func YAMLQuote(value string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
@@ -120,7 +121,7 @@ func BuildHostCompose(hostName string, servers []ComposeServer) HostCompose {
 		if len(order) > 0 {
 			compose.WriteString("    environment:\n")
 			for _, name := range order {
-				fmt.Fprintf(&compose, "      %s: %s\n", name, yamlQuote(variables[name]))
+				fmt.Fprintf(&compose, "      %s: %s\n", name, YAMLQuote(variables[name]))
 			}
 		}
 

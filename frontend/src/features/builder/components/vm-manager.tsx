@@ -43,7 +43,21 @@ type VMDraft = Partial<VirtualMachine> & {
   notes?: string;
   icon?: string;
   address_mode?: AddressMode;
+  /** A container's own LAN address (macvlan) instead of ports on its host. */
+  macvlan?: boolean;
+  /** A game server: it keeps the game's own network rules. */
+  game?: boolean;
 };
+
+/** Whether a draft may choose its container network. */
+const hasNetworkChoice = (draft: VMDraft) => draft.type === 'container' && !draft.game;
+
+/** Details with the draft's container network; only a container may be macvlan. */
+function withContainerNetwork(details: Record<string, unknown>, draft: VMDraft) {
+  if (hasNetworkChoice(draft) && draft.macvlan) details.container_network = 'macvlan';
+  else delete details.container_network;
+  return details;
+}
 
 const EMPTY_VM_DRAFT: VMDraft = {
   type: 'container',
@@ -146,6 +160,22 @@ function VMFormFields({ draft, setDraft, namePlaceholder }: VMFormFieldsProps) {
           />
         </div>
       </div>
+      {hasNetworkChoice(draft) && (
+        <div>
+          <Label htmlFor="vm-container-network" className="text-[10px]">
+            Network
+          </Label>
+          <select
+            id="vm-container-network"
+            className="w-full h-7 text-xs rounded-md border bg-background px-2"
+            value={draft.macvlan ? 'macvlan' : 'host'}
+            onChange={e => setDraft(p => ({ ...p, macvlan: e.target.value === 'macvlan' }))}
+          >
+            <option value="host">Ports on the host</option>
+            <option value="macvlan">Own address on the LAN (macvlan)</option>
+          </select>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label className="text-[10px]">Address</Label>
@@ -275,7 +305,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       type: (newVM.type as VMType) || 'container',
       status: (newVM.status as VirtualMachine['status']) || 'running',
       ip: address.ip,
-      details: address.details,
+      details: withContainerNetwork(address.details, newVM),
       mac_address: newVM.mac_address || undefined,
       os: newVM.os || undefined,
       cpu_cores: newVM.cpu_cores,
@@ -312,6 +342,8 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
       disk_gb: Number(vm.details?.disk_gb) > 0 ? String(vm.details?.disk_gb) : '',
       notes: typeof vm.details?.notes === 'string' ? vm.details.notes : '',
       icon: typeof vm.details?.icon === 'string' ? vm.details.icon : undefined,
+      macvlan: vm.details?.container_network === 'macvlan',
+      game: Boolean(vm.details?.game),
     });
   };
 
@@ -327,6 +359,7 @@ export const VMManager = React.memo(function VMManager({ nodeId }: Props) {
     else delete details.notes;
     if (editVM.icon) details.icon = editVM.icon;
     else delete details.icon;
+    withContainerNetwork(details, editVM);
     updateVM(nodeId, editingVmId, {
       name: editVM.name!,
       type: (editVM.type as VMType) || 'container',

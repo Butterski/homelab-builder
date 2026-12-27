@@ -36,6 +36,8 @@ export type BuildSettings = {
   tags?: BuilderTag[];
   /** DNS domain of the network files ("home.arpa" when unset). */
   local_domain?: string;
+  /** IANA time zone of the generated .env files ("Etc/UTC" when unset). */
+  timezone?: string;
   /** Which networks may reach which; absent until the owner sets a rule. */
   traffic?: { rules: TrafficRule[] };
   [key: string]: unknown;
@@ -156,14 +158,37 @@ export type NetworkConfigFile = {
   content: string;
 };
 
-export type ConfigBundle = {
-  docker_compose: string;
+/** The compose stack of one host: its folder under deployment/ in the export. */
+export type DeploymentFile = {
+  host_id: string;
+  host: string;
+  folder: string;
+  compose: string;
   env: string;
+  services: number;
+  warnings: string[] | null;
+  skipped: string[] | null;
+};
+
+/** A generated file with its path in the export. */
+export type GeneratedFile = {
+  path: string;
+  title: string;
+  content: string;
+};
+
+export type ConfigBundle = {
+  deployment: DeploymentFile[] | null;
   ansible_inventory: string;
+  ansible_playbook: string;
   nginx: string;
-  game_compose?: GameComposeFile[];
+  traefik: string;
+  game_compose?: GameComposeFile[] | null;
   /** Empty when the address plan could not be calculated. */
-  network?: NetworkConfigFile[];
+  network?: NetworkConfigFile[] | null;
+  monitoring?: GeneratedFile[] | null;
+  backups?: GeneratedFile[] | null;
+  provisioning?: GeneratedFile[] | null;
 };
 
 export type TopologyUpdateResponse = {

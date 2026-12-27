@@ -31,10 +31,14 @@ const build: Build = {
 } as Build;
 
 const bundle: ConfigBundle = {
-  docker_compose: 'services: {}',
-  env: '',
+  deployment: [
+    { host_id: 'nas', host: 'NAS', folder: 'nas', compose: 'name: nas\n', env: 'TZ=Etc/UTC\n', services: 2, warnings: [], skipped: ['My App: not in the service library, so its image and ports are unknown'] },
+    { host_id: 'pi', host: 'Pi', folder: 'pi', compose: 'name: pi\n', env: '', services: 1, warnings: null, skipped: null },
+  ],
   ansible_inventory: '',
+  ansible_playbook: '',
   nginx: '',
+  traefik: '# Labels for containers on the host that runs Traefik',
   network: [
     {
       target: 'mikrotik',
@@ -98,5 +102,35 @@ describe('ConfigGeneratorPage network files', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('settings.local_domain is not a valid domain');
     expect(input).toHaveValue('home.arpa');
     expect(useBuilderStore.getState().buildSettings.local_domain).toBeUndefined();
+  });
+
+  it('shows the compose file of the host chosen in the Host select', async () => {
+    await openPage();
+    expect(screen.getByText(/name: nas/)).toHaveTextContent('# My App: not in the service library');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Host' }), { target: { value: 'pi' } });
+    expect(screen.getByText(/name: pi/)).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'NAS (2 containers)' })).toBeInTheDocument();
+  });
+
+  it('shows the Traefik labels of the bundle', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Traefik Labels' }));
+    expect(screen.getByText(/Labels for containers on the host that runs Traefik/)).toBeInTheDocument();
+  });
+
+  it('saves a new time zone through setTimezone, then the save', async () => {
+    vi.mocked(buildApi.updateTopology).mockResolvedValue({ build: { ...build, revision: 4, settings: { timezone: 'Europe/Berlin' } } });
+    await openPage();
+    const setTimezone = vi.spyOn(useBuilderStore.getState(), 'setTimezone');
+    const input = screen.getByLabelText('Time zone');
+    fireEvent.change(input, { target: { value: ' Europe/Berlin ' } });
+    fireEvent.blur(input);
+
+    await waitFor(() => expect(buildApi.updateTopology).toHaveBeenCalledTimes(1));
+    expect(setTimezone).toHaveBeenCalledWith('Europe/Berlin');
+    expect(setTimezone.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(buildApi.updateTopology).mock.invocationCallOrder[0],
+    );
+    expect(vi.mocked(buildApi.updateTopology).mock.calls[0][1].settings?.timezone).toBe('Europe/Berlin');
   });
 });

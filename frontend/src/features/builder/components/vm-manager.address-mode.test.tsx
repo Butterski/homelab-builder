@@ -86,3 +86,20 @@ it('adds a guest without an address of its own', () => {
   expect(added?.ip).toBeUndefined();
   expect(added?.details).toEqual({ address_mode: 'none' });
 });
+
+it('gives a container its own LAN address with macvlan, and takes it back', () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Media' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Network' }), {
+    target: { value: 'macvlan' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(guest().details).toEqual({ disk_gb: 24, container_network: 'macvlan' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Media' }));
+  expect(screen.getByRole('combobox', { name: 'Network' })).toHaveValue('macvlan');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Network' }), {
+    target: { value: 'host' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(guest().details).toEqual({ disk_gb: 24 });
+});

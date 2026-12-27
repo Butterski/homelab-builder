@@ -43,22 +43,22 @@ func TestConfigService_GenerateDockerCompose_DuplicateKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateAll failed: %v", err)
 	}
-	composeStr := bundle.DockerCompose
+	if len(bundle.Deployment) != 1 {
+		t.Fatalf("expected one host stack, got %+v", bundle.Deployment)
+	}
+	composeStr, envStr := bundle.Deployment[0].Compose, bundle.Deployment[0].Env
 
-	// Verify both unique service keys exist in the generated YAML
-	if !strings.Contains(composeStr, "  pi-hole:") {
-		t.Errorf("expected service pi-hole key to exist in compose")
+	// Container keys are DNS labels, unique within the host.
+	for _, want := range []string{"  pi-hole:\n", "  pi-hole-2:\n", "    container_name: pi-hole\n", "    container_name: pi-hole-2\n",
+		"      FTLCONF_webserver_api_password: ${PI_HOLE_WEB_PASSWORD}\n"} {
+		if !strings.Contains(composeStr, want) {
+			t.Errorf("compose lacks %q:\n%s", want, composeStr)
+		}
 	}
-	if !strings.Contains(composeStr, "  pi-hole_2:") {
-		t.Errorf("expected uniquely suffixed service pi-hole_2 key to exist in compose")
-	}
-
-	// Verify container names are also unique
-	if !strings.Contains(composeStr, "    container_name: pi-hole\n") {
-		t.Errorf("expected container_name: pi-hole")
-	}
-	if !strings.Contains(composeStr, "    container_name: pi-hole_2\n") {
-		t.Errorf("expected container_name: pi-hole_2")
+	for _, want := range []string{"PI_HOLE_WEB_PASSWORD=\n", "PI_HOLE_2_WEB_PASSWORD=\n"} {
+		if !strings.Contains(envStr, want) {
+			t.Errorf(".env lacks %q:\n%s", want, envStr)
+		}
 	}
 }
 
@@ -149,35 +149,43 @@ func TestConfigService_GenerateCompleteExport(t *testing.T) {
 	for _, required := range []string{
 		"manifest.json", "topology.json", "network/ip-plan.csv", "network/port-map.csv",
 		"hardware/rack-plan.csv", "hardware/power-budget.csv", "hardware/shopping-list.csv",
-		"deployment/docker-compose.yml", "deployment/.env.example", "implementation-checklist.md",
+		"deployment/server/docker-compose.yml", "deployment/server/.env.example", "automation/playbook.yml",
+		"automation/ansible-inventory.ini", "implementation-checklist.md",
 	} {
 		if _, exists := entries[required]; !exists {
 			t.Errorf("missing export entry %s", required)
 		}
 	}
-	if strings.Contains(entries["deployment/docker-compose.yml"], "unverified-service") {
+	if _, exists := entries["deployment/docker-compose.yml"]; exists {
+		t.Error("the single build-wide compose file is gone: each host has its own")
+	}
+	compose := entries["deployment/server/docker-compose.yml"]
+	if strings.Contains(compose, "unverified-service") {
 		t.Error("unverified service must not receive an invented image")
 	}
-	if !strings.Contains(entries["deployment/.env.example"], "WEBPASSWORD=CHANGE_ME_WEBPASSWORD") {
-		t.Error("secret template is missing a CHANGE_ME placeholder")
+	if !strings.Contains(entries["deployment/server/.env.example"], "PI_HOLE_WEB_PASSWORD=\n") {
+		t.Error("the secret is missing from .env.example")
 	}
-	if !strings.Contains(entries["manifest.json"], "no verified image metadata") {
+	if !strings.Contains(entries["manifest.json"], "Unverified Service on Server is not in the service library") {
 		t.Error("manifest should explain why an unverified service was omitted")
 	}
-	if strings.Contains(entries["deployment/docker-compose.yml"], "changeme") {
+	if strings.Contains(compose, "changeme") {
 		t.Error("Docker Compose must not contain a hard-coded default secret")
 	}
-	if !strings.Contains(entries["deployment/docker-compose.yml"], "WEBPASSWORD=${WEBPASSWORD}") {
-		t.Error("Docker Compose must reference the explicit environment placeholder")
+	if !strings.Contains(compose, "FTLCONF_webserver_api_password: ${PI_HOLE_WEB_PASSWORD}") {
+		t.Error("Docker Compose must reference the environment variable")
 	}
-	if !strings.Contains(entries["proxy/nginx.conf"], "CHANGE_ME_pi-hole_DOMAIN") {
-		t.Error("Nginx config must expose an explicit domain placeholder")
+	if !strings.Contains(entries["proxy/nginx.conf"], "server_name pi-hole.home.arpa;") {
+		t.Errorf("nginx config lacks the service's name:\n%s", entries["proxy/nginx.conf"])
+	}
+	if !strings.Contains(entries["automation/playbook.yml"], "src: ../deployment/server/") {
+		t.Errorf("the playbook does not copy the host's stack:\n%s", entries["automation/playbook.yml"])
 	}
 }
 
 // A router runs its services as packages on its own address: they are not
 // containers, so no compose file carries them and the export does not ask for
-// an address of their own. Ansible keeps listing what has an address.
+// an address of their own. Ansible lists machines, never packages.
 func TestConfigService_RouterPackagesStayOutOfCompose(t *testing.T) {
 	tx := testTx(t)
 	buildSvc := NewBuildService(tx)
@@ -209,20 +217,21 @@ func TestConfigService_RouterPackagesStayOutOfCompose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	if !strings.Contains(bundle.DockerCompose, "  uptime_kuma:\n") {
-		t.Fatalf("the server's container is missing:\n%s", bundle.DockerCompose)
+	if len(bundle.Deployment) != 1 || bundle.Deployment[0].Host != "Server" {
+		t.Fatalf("only the server gets a stack: %+v", bundle.Deployment)
 	}
-	if strings.Contains(bundle.DockerCompose, "adguard_home:") || strings.Contains(bundle.DockerCompose, "ipv4_address: 192.168.1.1\n") {
-		t.Fatalf("a router package became a container:\n%s", bundle.DockerCompose)
+	compose := bundle.Deployment[0].Compose
+	if !strings.Contains(compose, "  uptime-kuma:\n") {
+		t.Fatalf("the server's container is missing:\n%s", compose)
 	}
-	if !strings.Contains(bundle.DockerCompose, "# AdGuard Home runs as a package on Router") {
-		t.Fatalf("the compose file should say where the package went:\n%s", bundle.DockerCompose)
+	if strings.Contains(compose, "adguard") {
+		t.Fatalf("a router package became a container:\n%s", compose)
 	}
 	if len(bundle.GameCompose) != 0 {
 		t.Fatalf("a router gets no game compose file: %+v", bundle.GameCompose)
 	}
-	if !strings.Contains(bundle.AnsibleInventory, "AdGuard Home ansible_host=192.168.1.1") {
-		t.Fatalf("the inventory still lists the package:\n%s", bundle.AnsibleInventory)
+	if strings.Contains(bundle.AnsibleInventory, "adguard") || !strings.Contains(bundle.AnsibleInventory, "server ansible_host=192.168.1.150") {
+		t.Fatalf("the inventory lists machines only:\n%s", bundle.AnsibleInventory)
 	}
 
 	archive, _, err := configSvc.GenerateCompleteExport(build.ID, user.ID)

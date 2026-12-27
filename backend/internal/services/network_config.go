@@ -159,7 +159,21 @@ func newNetConfig(build *models.Build, plan *AddressPlan) *netConfig {
 		aliasByZone: map[string]zoneAlias{},
 	}
 	networks := networkByID(plan)
+	hostIP := map[string]string{}
+	for _, entry := range plan.Entries {
+		if entry.Kind == "node" {
+			hostIP[entry.ID] = entry.IP
+		}
+	}
 	for _, host := range collectHosts(plan, build) {
+		if host.Container {
+			// A container answers on its host's address and gets no reservation.
+			host.IP = hostIP[host.HostID]
+			if host.IP != "" {
+				n.records = append(n.records, host)
+			}
+			continue
+		}
 		if host.IP == "" {
 			continue
 		}

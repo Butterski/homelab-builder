@@ -1,6 +1,7 @@
 package services
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -65,17 +66,51 @@ type networkHost struct {
 	HostID                                                string
 }
 
+// buildLabels gives every node, guest and host interface of a build its DNS label: DNSLabel of its name,
+// unique across the build with -2, -3 in this order: nodes by (created_at, id), each followed by its
+// guests by (created_at, id).
+func buildLabels(build *models.Build) map[string]string {
+	nodes := append([]models.Node(nil), build.Nodes...)
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if !nodes[i].CreatedAt.Equal(nodes[j].CreatedAt) {
+			return nodes[i].CreatedAt.Before(nodes[j].CreatedAt)
+		}
+		return nodes[i].ID.String() < nodes[j].ID.String()
+	})
+	var ids, names, fallbacks []string
+	for _, node := range nodes {
+		ids, names, fallbacks = append(ids, node.ID.String()), append(names, node.Name), append(fallbacks, node.Type)
+		vms := append([]models.VirtualMachine(nil), node.VirtualMachines...)
+		sort.SliceStable(vms, func(i, j int) bool {
+			if !vms[i].CreatedAt.Equal(vms[j].CreatedAt) {
+				return vms[i].CreatedAt.Before(vms[j].CreatedAt)
+			}
+			return vms[i].ID.String() < vms[j].ID.String()
+		})
+		for _, vm := range vms {
+			ids, names, fallbacks = append(ids, vm.ID.String()), append(names, vm.Name), append(fallbacks, vm.Type)
+		}
+	}
+	labels := make(map[string]string, len(ids))
+	for i, label := range uniqueLabels(names, fallbacks) {
+		labels[ids[i]] = label
+	}
+	return labels
+}
+
 // collectHosts lists the entries of an address plan in their order, with
-// MAC addresses from the build and a unique DNS label each. A guest the
-// address manager placed in no network takes its host's.
+// MAC addresses from the build and the DNS label of buildLabels. A guest the
+// address manager placed in no network takes its host's. Container marks a
+// container that answers on its host's address (every one but macvlan).
 func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
+	labels := buildLabels(build)
 	macByID := map[string]string{}
 	containers := map[string]bool{}
 	for _, node := range build.Nodes {
 		macByID[node.ID.String()] = node.MacAddress
 		for _, vm := range node.VirtualMachines {
 			macByID[vm.ID.String()] = vm.MacAddress
-			containers[vm.ID.String()] = vm.Type == "container"
+			containers[vm.ID.String()] = vm.Type == "container" && !isMacvlanGuest(vm)
 		}
 	}
 	networkOf := map[string]string{}
@@ -85,13 +120,14 @@ func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
 		}
 	}
 	hosts := make([]networkHost, 0, len(plan.Entries))
-	names := make([]string, 0, len(plan.Entries))
-	fallbacks := make([]string, 0, len(plan.Entries))
 	for _, entry := range plan.Entries {
 		host := networkHost{
 			ID: entry.ID, Kind: entry.Kind, Name: entry.Name, Type: entry.Type, IP: entry.IP,
 			MAC: strings.TrimSpace(macByID[entry.ID]), Mode: entry.Mode, HostID: entry.HostID,
-			Container: containers[entry.ID],
+			Container: containers[entry.ID], Label: labels[entry.ID],
+		}
+		if host.Label == "" {
+			host.Label = DNSLabel(entry.Name, entry.Type)
 		}
 		if host.Mode == "" {
 			host.Mode = addressModeAuto
@@ -102,11 +138,6 @@ func collectHosts(plan *AddressPlan, build *models.Build) []networkHost {
 			host.NetworkID = networkOf[entry.HostID]
 		}
 		hosts = append(hosts, host)
-		names = append(names, entry.Name)
-		fallbacks = append(fallbacks, entry.Type)
-	}
-	for i, label := range uniqueLabels(names, fallbacks) {
-		hosts[i].Label = label
 	}
 	return hosts
 }

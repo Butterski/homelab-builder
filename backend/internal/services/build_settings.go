@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+	_ "time/tzdata" // the runtime image has no zoneinfo
 	"unicode/utf8"
 )
 
@@ -64,6 +66,23 @@ func ReadNetworkSettings(raw json.RawMessage) (string, *TrafficSettings) {
 	return domain, settings.Traffic
 }
 
+// DefaultTimezone is the time zone of a build that names none.
+const DefaultTimezone = "Etc/UTC"
+
+// ReadDeploySettings reads the time zone the deployment files use.
+func ReadDeploySettings(raw json.RawMessage) (timezone string) {
+	var settings struct {
+		Timezone string `json:"timezone"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &settings)
+	}
+	if timezone = strings.TrimSpace(settings.Timezone); timezone == "" {
+		return DefaultTimezone
+	}
+	return timezone
+}
+
 // validateBuildSettings checks the keys of build settings that have a meaning
 // on the server. Other keys are the client's and pass untouched.
 func validateBuildSettings(settings map[string]any) error {
@@ -74,6 +93,12 @@ func validateBuildSettings(settings map[string]any) error {
 		domain, isString := raw.(string)
 		if !isString || !validLocalDomain(strings.ToLower(strings.TrimSpace(domain))) {
 			return fmt.Errorf("%w: settings.local_domain is not a valid domain", ErrInvalidTopology)
+		}
+	}
+	if raw, ok := settings["timezone"]; ok {
+		timezone, isString := raw.(string)
+		if !isString || !validTimezone(timezone) {
+			return fmt.Errorf("%w: settings.timezone is not a known time zone", ErrInvalidTopology)
 		}
 	}
 	if raw, ok := settings["traffic"]; ok {
@@ -90,6 +115,17 @@ func validateBuildSettings(settings map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func validTimezone(timezone string) bool {
+	if timezone == "" {
+		return true // unset: Etc/UTC
+	}
+	if timezone != strings.TrimSpace(timezone) || strings.EqualFold(timezone, "local") {
+		return false
+	}
+	_, err := time.LoadLocation(timezone)
+	return err == nil
 }
 
 func validLocalDomain(domain string) bool {

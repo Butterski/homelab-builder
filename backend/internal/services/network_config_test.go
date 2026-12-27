@@ -110,6 +110,34 @@ func TestNetworkConfigs_RecordsAndReservations(t *testing.T) {
 	}
 }
 
+// A container answers on its host's address: its name points there and it
+// gets no reservation of its own. An LXC guest keeps its own address.
+func TestNetworkConfigs_ContainerAnswersOnItsHost(t *testing.T) {
+	f := newNetworkFixture(t, nil)
+	input, err := BuildToSyncInput(f.build)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	for i := range input.Nodes {
+		if input.Nodes[i].Name == "Backup NAS" {
+			input.Nodes[i].VMs = append(input.Nodes[i].VMs, VMDTO{ID: uuid.NewString(), Name: "Jellyfin", Type: "container", MacAddress: "aa:bb:cc:dd:ee:09", Details: map[string]any{}})
+		}
+	}
+	if f.build, err = f.builds.UpdateAndCalculate(f.build.ID, f.userID, input, f.ip); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	files := f.files(t)
+	if !strings.Contains(files["hosts"], f.nasIP+"\tjellyfin.home.arpa jellyfin\n") {
+		t.Fatalf("the container's name points at its host:\n%s", files["hosts"])
+	}
+	if !strings.Contains(files["hosts"], "192.168.1.53\tpi-hole.home.arpa pi-hole\n") {
+		t.Fatalf("the LXC guest keeps its own address:\n%s", files["hosts"])
+	}
+	if strings.Contains(files["openwrt"], "aa:bb:cc:dd:ee:09") {
+		t.Fatalf("a container gets no DHCP reservation:\n%s", files["openwrt"])
+	}
+}
+
 func TestNetworkConfigs_LocalDomain(t *testing.T) {
 	f := newNetworkFixture(t, func(string) map[string]any { return map[string]any{"local_domain": "lab.example"} })
 	for target, content := range f.files(t) {

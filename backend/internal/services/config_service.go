@@ -18,78 +18,6 @@ func NewConfigService(db *gorm.DB) *ConfigService {
 	return &ConfigService{db: db}
 }
 
-type ServiceConfig struct {
-	Image   string
-	Ports   []string
-	Volumes []string
-	Env     []string
-}
-
-// Hardcoded library mirroring the frontend typescript map
-var serviceImages = map[string]ServiceConfig{
-	"Plex":                {Image: "plexinc/pms-docker:latest", Ports: []string{"32400:32400"}, Volumes: []string{"plex_config:/config", "plex_media:/media"}, Env: []string{"PLEX_CLAIM="}},
-	"Jellyfin":            {Image: "jellyfin/jellyfin:latest", Ports: []string{"8096:8096"}, Volumes: []string{"jellyfin_config:/config", "jellyfin_media:/media"}, Env: []string{}},
-	"Sonarr":              {Image: "linuxserver/sonarr:latest", Ports: []string{"8989:8989"}, Volumes: []string{"sonarr_config:/config", "media:/tv"}, Env: []string{"PUID=1000", "PGID=1000"}},
-	"Radarr":              {Image: "linuxserver/radarr:latest", Ports: []string{"7878:7878"}, Volumes: []string{"radarr_config:/config", "media:/movies"}, Env: []string{"PUID=1000", "PGID=1000"}},
-	"Prowlarr":            {Image: "linuxserver/prowlarr:latest", Ports: []string{"9696:9696"}, Volumes: []string{"prowlarr_config:/config"}, Env: []string{"PUID=1000", "PGID=1000"}},
-	"qBittorrent":         {Image: "linuxserver/qbittorrent:latest", Ports: []string{"8080:8080", "6881:6881"}, Volumes: []string{"qbt_config:/config", "downloads:/downloads"}, Env: []string{"PUID=1000", "PGID=1000"}},
-	"Portainer":           {Image: "portainer/portainer-ce:latest", Ports: []string{"9000:9000", "9443:9443"}, Volumes: []string{"/var/run/docker.sock:/var/run/docker.sock", "portainer_data:/data"}, Env: []string{}},
-	"Nginx Proxy Manager": {Image: "jc21/nginx-proxy-manager:latest", Ports: []string{"80:80", "443:443", "81:81"}, Volumes: []string{"npm_data:/data", "npm_letsencrypt:/etc/letsencrypt"}, Env: []string{}},
-	"Traefik":             {Image: "traefik:v3.0", Ports: []string{"80:80", "443:443", "8080:8080"}, Volumes: []string{"/var/run/docker.sock:/var/run/docker.sock", "traefik_certs:/certs"}, Env: []string{}},
-	"Grafana":             {Image: "grafana/grafana:latest", Ports: []string{"3000:3000"}, Volumes: []string{"grafana_data:/var/lib/grafana"}, Env: []string{"GF_SECURITY_ADMIN_PASSWORD=changeme"}},
-	"Prometheus":          {Image: "prom/prometheus:latest", Ports: []string{"9090:9090"}, Volumes: []string{"prometheus_data:/prometheus", "./prometheus.yml:/etc/prometheus/prometheus.yml:ro"}, Env: []string{}},
-	"Home Assistant":      {Image: "ghcr.io/home-assistant/home-assistant:stable", Ports: []string{"8123:8123"}, Volumes: []string{"ha_config:/config"}, Env: []string{}},
-	"Nextcloud":           {Image: "nextcloud:latest", Ports: []string{"8080:80"}, Volumes: []string{"nextcloud_data:/var/www/html"}, Env: []string{"MYSQL_HOST=db", "MYSQL_DATABASE=nextcloud", "MYSQL_USER=nextcloud", "MYSQL_PASSWORD=changeme"}},
-	"Vaultwarden":         {Image: "vaultwarden/server:latest", Ports: []string{"8080:80"}, Volumes: []string{"vaultwarden_data:/data"}, Env: []string{"ADMIN_TOKEN=changeme"}},
-	"Gitea":               {Image: "gitea/gitea:latest", Ports: []string{"3000:3000", "2222:22"}, Volumes: []string{"gitea_data:/data"}, Env: []string{}},
-	"Pi-hole":             {Image: "pihole/pihole:latest", Ports: []string{"53:53/tcp", "53:53/udp", "80:80"}, Volumes: []string{"pihole_etc:/etc/pihole", "pihole_dnsmasq:/etc/dnsmasq.d"}, Env: []string{"WEBPASSWORD=changeme"}},
-	"AdGuard Home":        {Image: "adguard/adguardhome:latest", Ports: []string{"53:53/tcp", "53:53/udp", "3000:3000", "80:80"}, Volumes: []string{"adguard_work:/opt/adguardhome/work", "adguard_conf:/opt/adguardhome/conf"}, Env: []string{}},
-	"Uptime Kuma":         {Image: "louislam/uptime-kuma:latest", Ports: []string{"3001:3001"}, Volumes: []string{"uptime_kuma_data:/app/data"}, Env: []string{}},
-	"Immich":              {Image: "ghcr.io/immich-app/immich-server:release", Ports: []string{"2283:3001"}, Volumes: []string{"immich_upload:/usr/src/app/upload"}, Env: []string{"DB_PASSWORD=changeme", "REDIS_HOSTNAME=redis"}},
-	"Paperless-ngx":       {Image: "ghcr.io/paperless-ngx/paperless-ngx:latest", Ports: []string{"8000:8000"}, Volumes: []string{"paperless_data:/usr/src/paperless/data", "paperless_media:/usr/src/paperless/media"}, Env: []string{"PAPERLESS_SECRET_KEY=changeme"}},
-}
-
-func getServiceConfig(name string) (ServiceConfig, bool) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ServiceConfig{}, false
-	}
-	for knownName, cfg := range serviceImages {
-		if strings.EqualFold(name, knownName) {
-			return cfg, true
-		}
-	}
-	return ServiceConfig{}, false
-}
-
-func envEntryKey(entry string) string {
-	return strings.TrimSpace(strings.SplitN(entry, "=", 2)[0])
-}
-
-func isSecretEnvKey(key string) bool {
-	upper := strings.ToUpper(key)
-	for _, marker := range []string{"PASSWORD", "SECRET", "TOKEN", "KEY", "CLAIM"} {
-		if strings.Contains(upper, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-func renderComposeEnvEntry(entry string) string {
-	key := envEntryKey(entry)
-	if isSecretEnvKey(key) {
-		return fmt.Sprintf("%s=${%s}", key, key)
-	}
-	return entry
-}
-
-func mappedContainerPort(mapping string) string {
-	withoutProtocol := strings.SplitN(mapping, "/", 2)[0]
-	parts := strings.Split(withoutProtocol, ":")
-	return parts[len(parts)-1]
-}
-
 // hostsPackages reports whether a host runs its guests as packages on its own
 // system rather than in containers: a router's WireGuard or ad blocker is not
 // part of any compose file.
@@ -97,285 +25,274 @@ func hostsPackages(node models.Node) bool {
 	return node.Type == "router"
 }
 
-// dockerCompose renders a Docker Compose YAML string for a build loaded with Nodes.VirtualMachines.
-func dockerCompose(build *models.Build) string {
-	composeStr := "services:\n"
-
-	hasVMs := false
-	allVolumes := make(map[string]bool)
-	var subnet string
-
-	usedServices := make(map[string]int)
-
-	for _, node := range build.Nodes {
-		// Attempt to extract root subnet from router IP
-		if node.Type == "router" && node.IP != "" && subnet == "" {
-			parts := strings.Split(node.IP, ".")
-			if len(parts) == 4 {
-				subnet = fmt.Sprintf("%s.%s.%s.0/24", parts[0], parts[1], parts[2])
-			}
-		}
-
-		if hostsPackages(node) {
-			for _, vm := range node.VirtualMachines {
-				composeStr += fmt.Sprintf("  # %s runs as a package on %s, not in a container.\n", vm.Name, node.Name)
-			}
-			continue
-		}
-		for _, vm := range node.VirtualMachines {
-			if isGameGuest(vm) {
-				composeStr += fmt.Sprintf("  # %s is a game server: see the game server files for %s.\n", vm.Name, node.Name)
-				continue
-			}
-			if vm.Type != "container" && vm.Type != "lxc" {
-				composeStr += fmt.Sprintf("  # Skipped %s: it is not a container.\n", vm.Name)
-				continue
-			}
-			cfg, known := getServiceConfig(vm.Name)
-			if !known {
-				composeStr += fmt.Sprintf("  # Skipped %s: no verified container image metadata is available.\n", vm.Name)
-				continue
-			}
-			hasVMs = true
-			slug := strings.ReplaceAll(strings.ToLower(vm.Name), " ", "_")
-
-			if count, exists := usedServices[slug]; exists {
-				usedServices[slug] = count + 1
-				slug = fmt.Sprintf("%s_%d", slug, count+1)
-			} else {
-				usedServices[slug] = 1
-			}
-
-			composeStr += fmt.Sprintf("  %s:\n", slug)
-			composeStr += fmt.Sprintf("    image: %s\n", cfg.Image)
-			composeStr += fmt.Sprintf("    container_name: %s\n", slug)
-			composeStr += "    restart: unless-stopped\n"
-
-			if len(cfg.Ports) > 0 {
-				composeStr += "    ports:\n"
-				for _, p := range cfg.Ports {
-					composeStr += fmt.Sprintf("      - \"%s\"\n", p)
-				}
-			}
-
-			if len(cfg.Volumes) > 0 {
-				composeStr += "    volumes:\n"
-				for _, v := range cfg.Volumes {
-					composeStr += fmt.Sprintf("      - %s\n", v)
-					name := strings.SplitN(v, ":", 2)[0]
-					if !strings.HasPrefix(name, "/") && !strings.HasPrefix(name, ".") {
-						allVolumes[name] = true
-					}
-				}
-			}
-
-			if len(cfg.Env) > 0 {
-				composeStr += "    environment:\n"
-				for _, e := range cfg.Env {
-					composeStr += fmt.Sprintf("      - %s\n", renderComposeEnvEntry(e))
-				}
-			}
-
-			// If it has an IP assigned
-			if vm.IP != "" {
-				composeStr += "    networks:\n"
-				composeStr += "      homelab_net:\n"
-				composeStr += fmt.Sprintf("        ipv4_address: %s\n", vm.IP)
-				if vm.MacAddress != "" {
-					composeStr += fmt.Sprintf("    mac_address: %s\n", vm.MacAddress)
-				}
-
-				if subnet == "" {
-					parts := strings.Split(vm.IP, ".")
-					if len(parts) == 4 {
-						subnet = fmt.Sprintf("%s.%s.%s.0/24", parts[0], parts[1], parts[2])
-					}
-				}
-			} else {
-				composeStr += "    networks:\n"
-				composeStr += "      - homelab_net\n"
-			}
-			composeStr += "\n"
-		}
-	}
-
-	if len(allVolumes) > 0 {
-		composeStr += "volumes:\n"
-		for vol := range allVolumes {
-			composeStr += fmt.Sprintf("  %s:\n", vol)
-		}
-		composeStr += "\n"
-	}
-
-	if hasVMs {
-		if subnet == "" {
-			subnet = "192.168.1.0/24" // final fallback
-		}
-		composeStr += "networks:\n"
-		composeStr += "  homelab_net:\n"
-		composeStr += "    driver: bridge\n"
-		composeStr += "    ipam:\n"
-		composeStr += "      config:\n"
-		composeStr += fmt.Sprintf("        - subnet: %s\n", subnet)
-	}
-
-	if !hasVMs {
-		return "services: {}\n"
-	}
-
-	return composeStr
+// DeploymentFile is the compose stack of one host.
+type DeploymentFile struct {
+	HostID   string   `json:"host_id"`
+	Host     string   `json:"host"`
+	Folder   string   `json:"folder"`
+	Compose  string   `json:"compose"`
+	Env      string   `json:"env"`
+	Services int      `json:"services"`
+	Warnings []string `json:"warnings"`
+	Skipped  []string `json:"skipped"`
 }
 
-// dotEnv renders a .env file for the guests of a build that need passwords/secrets.
-func dotEnv(build *models.Build) string {
-	envStr := "# Generated by HLBuilder Backend\n"
-	envStr += "HOMELAB_DOMAIN=CHANGE_ME_DOMAIN\n"
-	envStr += "PUID=1000\n"
-	envStr += "PGID=1000\n"
-	envStr += "TZ=Europe/Warsaw\n\n"
-
-	seen := make(map[string]bool)
-	for _, node := range build.Nodes {
-		if hostsPackages(node) {
-			continue
-		}
-		for _, vm := range node.VirtualMachines {
-			cfg, known := getServiceConfig(vm.Name)
-			if !known {
-				continue
-			}
-
-			var relevant []string
-			for _, e := range cfg.Env {
-				if isSecretEnvKey(envEntryKey(e)) {
-					relevant = append(relevant, e)
-				}
-			}
-
-			if len(relevant) == 0 {
-				continue
-			}
-
-			envStr += fmt.Sprintf("# ── %s ──────────────────────────────────────────────────────────\n", vm.Name)
-			for _, e := range relevant {
-				parts := strings.SplitN(e, "=", 2)
-				key := parts[0]
-				if !seen[key] {
-					seen[key] = true
-					val := "CHANGE_ME_" + strings.ToUpper(key)
-					envStr += fmt.Sprintf("%s=%s\n", key, val)
-				}
-			}
-			envStr += "\n"
-		}
-	}
-
-	return envStr
+// GeneratedFile is one generated file at its path in the export.
+type GeneratedFile struct {
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
 }
 
-// ansibleInventory renders an Ansible inventory for the hardware nodes and guests of a build.
-func ansibleInventory(build *models.Build) string {
-	invStr := "[homelab]\n"
-	for _, node := range build.Nodes {
-		if node.IP != "" {
-			macStr := ""
-			if node.MacAddress != "" {
-				macStr = fmt.Sprintf(" mac_address=%s", node.MacAddress)
-			}
-			invStr += fmt.Sprintf("node_%s ansible_host=%s ansible_user=ubuntu%s\n", node.ID.String()[:8], node.IP, macStr)
-		}
-		for _, vm := range node.VirtualMachines {
-			if vm.IP != "" {
-				macStr := ""
-				if vm.MacAddress != "" {
-					macStr = fmt.Sprintf(" mac_address=%s", vm.MacAddress)
-				}
-				invStr += fmt.Sprintf("%s ansible_host=%s ansible_user=ubuntu%s\n", vm.Name, vm.IP, macStr)
-			}
-		}
-	}
-
-	return invStr
-}
-
-// ConfigBundle wraps all generated strings into a single JSON response
+// ConfigBundle wraps all generated files into a single JSON response.
 type ConfigBundle struct {
-	DockerCompose    string `json:"docker_compose"`
-	DotEnv           string `json:"env"`
-	AnsibleInventory string `json:"ansible_inventory"`
-	Nginx            string `json:"nginx"`
-	// GameCompose holds one compose file per host that runs game servers.
-	GameCompose []GameComposeFile `json:"game_compose"`
-	// Network holds DNS, DHCP and firewall files for routers and DNS servers.
-	Network []NetworkConfigFile `json:"network"`
-}
-
-// nginxConfig renders an Nginx reverse proxy configuration for a build.
-func nginxConfig(build *models.Build) string {
-	var output strings.Builder
-	output.WriteString("# Generated from services with known ports and assigned IPs only.\n\n")
-	generated := 0
-	for _, node := range build.Nodes {
-		for _, vm := range node.VirtualMachines {
-			cfg, known := getServiceConfig(vm.Name)
-			if !known || vm.IP == "" || len(cfg.Ports) == 0 {
-				continue
-			}
-			servicePort := mappedContainerPort(cfg.Ports[0])
-			slug := strings.Trim(strings.Map(func(r rune) rune {
-				if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-					return r
-				}
-				if r >= 'A' && r <= 'Z' {
-					return r + ('a' - 'A')
-				}
-				return '-'
-			}, vm.Name), "-")
-			output.WriteString(fmt.Sprintf(`server {
-    listen 80;
-    server_name CHANGE_ME_%s_DOMAIN;
-    location / {
-        proxy_pass http://%s:%s;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-}
-
-`, slug, vm.IP, servicePort))
-			generated++
-		}
-	}
-	if generated == 0 {
-		output.WriteString("# No proxy entries were generated: add an IP and a catalog-backed container service first.\n")
-	}
-	return output.String()
+	Deployment       []DeploymentFile    `json:"deployment"`
+	AnsibleInventory string              `json:"ansible_inventory"`
+	AnsiblePlaybook  string              `json:"ansible_playbook"`
+	Nginx            string              `json:"nginx"`
+	Traefik          string              `json:"traefik"`
+	GameCompose      []GameComposeFile   `json:"game_compose"`
+	Network          []NetworkConfigFile `json:"network"`
+	Monitoring       []GeneratedFile     `json:"monitoring"`
+	Backups          []GeneratedFile     `json:"backups"`
+	Provisioning     []GeneratedFile     `json:"provisioning"`
 }
 
 // GenerateAll generates all configurations for a build the user owns.
 func (s *ConfigService) GenerateAll(buildID uuid.UUID, userID uuid.UUID) (*ConfigBundle, error) {
 	var build models.Build
-	if err := s.db.Preload("Nodes.VirtualMachines").First(&build, "id = ?", buildID).Error; err != nil {
+	if err := s.db.Preload("Nodes.VirtualMachines").Preload("Nodes.InternalComponents").Preload("Edges").First(&build, "id = ?", buildID).Error; err != nil {
 		return nil, err
 	}
 	if build.UserID != userID {
 		return nil, fmt.Errorf("unauthorized to access this build config")
 	}
-	bundle := configBundle(&build)
-	network, err := s.NetworkConfigs(&build)
-	if err != nil {
-		log.Printf("network configs skipped: %v", err)
-		network = []NetworkConfigFile{}
-	}
-	bundle.Network = network
-	return bundle, nil
+	return configBundle(&build, s.addressPlan(build.ID)), nil
 }
 
-func configBundle(build *models.Build) *ConfigBundle {
-	return &ConfigBundle{
-		DockerCompose:    dockerCompose(build),
-		DotEnv:           dotEnv(build),
-		AnsibleInventory: ansibleInventory(build),
-		Nginx:            nginxConfig(build),
-		GameCompose:      GameComposeFiles(build),
+// addressPlan is the build's address plan, or nil when hlbIPAM cannot give one.
+func (s *ConfigService) addressPlan(buildID uuid.UUID) *AddressPlan {
+	plan, err := NewIPService(s.db).AddressPlan(buildID)
+	if err != nil {
+		log.Printf("address plan unavailable: %v", err)
+		return nil
 	}
+	return plan
+}
+
+func configBundle(build *models.Build, plan *AddressPlan) *ConfigBundle {
+	labels := buildLabels(build)
+	domain, _ := ReadNetworkSettings(build.Settings)
+	timezone := ReadDeploySettings(build.Settings)
+	deployments := PlanDeployments(build, plan)
+	endpoints := serviceEndpoints(build, deployments, labels, domain)
+
+	bundle := &ConfigBundle{
+		Deployment:       make([]DeploymentFile, 0, len(deployments)),
+		AnsibleInventory: ansibleInventory(build, deployments, labels),
+		AnsiblePlaybook:  ansiblePlaybook(deployments, labels),
+		Nginx:            nginxConfig(endpoints),
+		Traefik:          traefikLabels(build, deployments, labels, domain),
+		GameCompose:      GameComposeFiles(build),
+		Network:          []NetworkConfigFile{},
+		Monitoring:       []GeneratedFile{},
+		Backups:          []GeneratedFile{},
+		Provisioning:     []GeneratedFile{},
+	}
+	for _, dep := range deployments {
+		compose, env := renderHostCompose(build, dep, labels, domain, timezone)
+		bundle.Deployment = append(bundle.Deployment, DeploymentFile{
+			HostID: dep.HostID, Host: dep.Host, Folder: dep.Folder, Compose: compose, Env: env,
+			Services: len(dep.Guests), Warnings: dep.Warnings, Skipped: dep.Skipped,
+		})
+	}
+	if plan != nil {
+		bundle.Network = renderNetworkConfigs(build, plan)
+	}
+	return bundle
+}
+
+// nginxConfig renders an Nginx reverse proxy for the web services of a build.
+func nginxConfig(endpoints []ServiceEndpoint) string {
+	if len(endpoints) == 0 {
+		return "# No web service with a known port is planned yet.\n"
+	}
+	var out strings.Builder
+	out.WriteString("# Reverse proxy for the web services of the build. Each name must resolve to this proxy (see the network files); " +
+		"add certificates with certbot, or use Nginx Proxy Manager or Traefik instead.\n")
+	for _, endpoint := range endpoints {
+		scheme, verify := "http", ""
+		if endpoint.TLS {
+			scheme, verify = "https", "        proxy_ssl_verify off;\n"
+		}
+		fmt.Fprintf(&out, `
+server {
+    listen 80;
+    server_name %s;
+    location / {
+        proxy_pass %s://%s:%d;
+%s        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+`, endpoint.FQDN, scheme, endpoint.Address, endpoint.Port, verify)
+	}
+	return out.String()
+}
+
+// traefikLabels renders the Traefik labels of each host's web containers.
+func traefikLabels(build *models.Build, deployments []HostDeployment, labels map[string]string, domain string) string {
+	var out strings.Builder
+	out.WriteString("# Labels for containers on the host that runs Traefik; Traefik only sees containers on its own Docker host.\n")
+	written := false
+	for _, dep := range deployments {
+		hostWritten := false
+		for _, guest := range dep.Guests {
+			web, ok := guest.Service.WebPort()
+			if guest.Macvlan || !ok {
+				continue
+			}
+			if !hostWritten {
+				fmt.Fprintf(&out, "\n# %s\n", dep.Host)
+				hostWritten = true
+			}
+			key := guest.Key
+			fmt.Fprintf(&out, "%s:\n  labels:\n    - traefik.enable=true\n    - \"traefik.http.routers.%s.rule=Host(`%s.%s`)\"\n"+
+				"    - traefik.http.routers.%s.entrypoints=web\n    - traefik.http.services.%s.loadbalancer.server.port=%d\n",
+				key, key, labels[guest.GuestID], domain, key, key, web.Container)
+			if web.TLS {
+				fmt.Fprintf(&out, "    - traefik.http.services.%s.loadbalancer.server.scheme=https\n", key)
+			}
+		}
+		written = written || hostWritten
+	}
+	if !written {
+		out.WriteString("# No container with a web page is planned yet.\n")
+	}
+	return out.String()
+}
+
+var inventoryServerTypes = map[string]bool{"server": true, "server_v2": true, "nas": true, "pc": true, "minipc": true, "sbc": true, "vps": true}
+
+// isProxmoxHost reports whether a node runs Proxmox: imported from a
+// cluster, or planned as a hypervisor.
+func isProxmoxHost(node models.Node) bool {
+	details, _ := detailsMap(node.Details)
+	if name, _ := details["proxmox_node"].(string); strings.TrimSpace(name) != "" {
+		return true
+	}
+	if profile, _ := details["server_profile"].(string); profile == "hypervisor" {
+		return true
+	}
+	enabled, _ := details["hypervisor_enabled"].(bool)
+	return enabled
+}
+
+// ansibleInventory renders an Ansible inventory of the machines of a build.
+func ansibleInventory(build *models.Build, deployments []HostDeployment, labels map[string]string) string {
+	type group struct {
+		name    string
+		members []string
+	}
+	groups := []group{{name: "proxmox_hosts"}, {name: "docker_hosts"}, {name: "servers"}, {name: "vms"}, {name: "lxc"}}
+	line := func(id, ip string) string { return labels[id] + " ansible_host=" + ip }
+	nodes := nodesByName(build.Nodes)
+	for _, node := range nodes {
+		if !isIPv4(node.IP) {
+			continue
+		}
+		if isProxmoxHost(node) {
+			groups[0].members = append(groups[0].members, line(node.ID.String(), node.IP))
+		} else if inventoryServerTypes[node.Type] {
+			groups[2].members = append(groups[2].members, line(node.ID.String(), node.IP))
+		}
+	}
+	for _, dep := range deployments {
+		if isIPv4(dep.IP) {
+			groups[1].members = append(groups[1].members, line(dep.HostID, dep.IP))
+		}
+	}
+	for _, node := range nodes {
+		if hostsPackages(node) {
+			continue
+		}
+		for _, vm := range guestsByName(node.VirtualMachines) {
+			if !isIPv4(vm.IP) {
+				continue
+			}
+			switch vm.Type {
+			case "vm":
+				groups[3].members = append(groups[3].members, line(vm.ID.String(), vm.IP))
+			case "lxc":
+				groups[4].members = append(groups[4].members, line(vm.ID.String(), vm.IP))
+			}
+		}
+	}
+	var out strings.Builder
+	out.WriteString("# Ansible inventory of the machines of the build. Containers run on the docker_hosts.\n")
+	empty := true
+	for _, g := range groups {
+		if len(g.members) == 0 {
+			continue
+		}
+		empty = false
+		fmt.Fprintf(&out, "\n[%s]\n%s\n", g.name, strings.Join(g.members, "\n"))
+		if g.name == "proxmox_hosts" {
+			out.WriteString("\n[proxmox_hosts:vars]\nansible_user=root\n")
+		}
+	}
+	if empty {
+		out.WriteString("# No machine has an address yet.\n")
+	}
+	return out.String()
+}
+
+// ansiblePlaybook installs Docker on the container hosts, copies each host's
+// stack folder and starts it.
+func ansiblePlaybook(deployments []HostDeployment, labels map[string]string) string {
+	var out strings.Builder
+	out.WriteString("# Ansible playbook of the build: installs Docker, then copies and starts the containers of each host.\n")
+	out.WriteString("# Fill in each deployment/<host>/.env first, then run: ansible-playbook -i ansible-inventory.ini playbook.yml\n")
+	if len(deployments) == 0 {
+		out.WriteString("# No host runs containers yet.\n[]\n")
+		return out.String()
+	}
+	out.WriteString(`- name: Install Docker
+  hosts: docker_hosts
+  become: true
+  tasks:
+    - name: Install Docker
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+    - name: Start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+`)
+	for _, dep := range deployments {
+		fmt.Fprintf(&out, `- name: %s
+  hosts: %s
+  become: true
+  tasks:
+    - name: Copy the stack folder
+      ansible.builtin.copy:
+        src: ../deployment/%s/
+        dest: /opt/hlbuilder/%s/
+    - name: Start the containers
+      community.docker.docker_compose_v2:
+        project_src: /opt/hlbuilder/%s
+        state: present
+`, composeValue("Containers on "+dep.Host), labels[dep.HostID], dep.Folder, dep.Folder, dep.Folder)
+	}
+	return out.String()
 }

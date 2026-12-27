@@ -4,11 +4,7 @@ import { useBuilderStore } from '../store/builder-store';
 import { buildApi, type Build, type ConfigBundle } from '../api/builds';
 import { ApiError } from '../../../lib/api';
 import { gameServersContent } from '../../gaming/lib/game-compose';
-import {
-  generateAnsiblePlaybook,
-  generateTraefikLabels,
-  generateIpPlan,
-} from '../lib/config-generator';
+import { generateIpPlan } from '../lib/config-generator';
 import { Page, PageHeader } from '../../../components/layout/page';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
@@ -111,10 +107,14 @@ function SettingsPanel({
   labName,
   domain,
   domainError,
+  timezone,
+  timezoneError,
   onToggle,
   onLabNameChange,
   onDomainChange,
   onDomainCommit,
+  onTimezoneChange,
+  onTimezoneCommit,
 }: {
   showSettings: boolean;
   labName: string;
@@ -125,6 +125,11 @@ function SettingsPanel({
   onDomainChange: (value: string) => void;
   /** The field was left: save the domain with the build if it changed. */
   onDomainCommit: () => void;
+  timezone: string;
+  timezoneError: string | null;
+  onTimezoneChange: (value: string) => void;
+  /** The field was left: save the time zone with the build if it changed. */
+  onTimezoneCommit: () => void;
 }) {
   return (
     <div className="overflow-hidden rounded-lg border">
@@ -195,6 +200,36 @@ function SettingsPanel({
                   </p>
                 )}
               </div>
+              <div>
+                <label
+                  htmlFor="timezone"
+                  className="text-xs font-medium text-muted-foreground mb-1.5 block"
+                >
+                  Time zone
+                </label>
+                <Input
+                  id="timezone"
+                  value={timezone}
+                  onChange={e => onTimezoneChange(e.target.value)}
+                  onBlur={onTimezoneCommit}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                  }}
+                  placeholder={Intl.DateTimeFormat().resolvedOptions().timeZone}
+                  aria-invalid={timezoneError ? true : undefined}
+                  aria-describedby="timezone-help"
+                  className="h-8 text-sm"
+                />
+                {timezoneError ? (
+                  <p id="timezone-help" className="mt-1 text-xs text-destructive" role="alert">
+                    {timezoneError}
+                  </p>
+                ) : (
+                  <p id="timezone-help" className="text-xs text-muted-foreground mt-1">
+                    Used in every .env file, e.g. Europe/Berlin
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -248,6 +283,16 @@ export default function ConfigGeneratorPage() {
     setShownDomain(localDomain);
     setDomainDraft(localDomain);
   }
+
+  const storedTimezone = useBuilderStore(state => state.buildSettings.timezone) ?? '';
+  const [timezoneDraft, setTimezoneDraft] = useState(storedTimezone);
+  const [timezoneError, setTimezoneError] = useState<string | null>(null);
+  const [shownTimezone, setShownTimezone] = useState(storedTimezone);
+  if (shownTimezone !== storedTimezone) {
+    setShownTimezone(storedTimezone);
+    setTimezoneDraft(storedTimezone);
+  }
+  const [deployHostId, setDeployHostId] = useState<string | null>(null);
 
   const {
     activeTab,
@@ -322,6 +367,31 @@ export default function ConfigGeneratorPage() {
     }
   };
 
+  const commitTimezone = async () => {
+    const next = timezoneDraft.trim();
+    if (!selectedBuildId || next === storedTimezone) {
+      setTimezoneDraft(storedTimezone);
+      return;
+    }
+    const store = useBuilderStore.getState();
+    const before = store.buildSettings;
+    setTimezoneError(null);
+    store.setTimezone(next);
+    try {
+      await useBuilderStore.getState().reassignAllIPs();
+      await loadConfigBundle(selectedBuildId);
+    } catch (error) {
+      // Refused: the build keeps the time zone it had.
+      useBuilderStore.setState({ buildSettings: before });
+      setTimezoneDraft(storedTimezone);
+      setTimezoneError(
+        error instanceof ApiError && error.status === 422
+          ? error.message
+          : 'The time zone could not be saved.',
+      );
+    }
+  };
+
   // Opens a project here. It goes through the store's queue, so a save that is
   // still on its way from the builder lands before the configs are generated.
   const handleSelectBuild = async (id: string, announce = true) => {
@@ -380,11 +450,19 @@ export default function ConfigGeneratorPage() {
   const hasContent = allServices.length > 0 || hardwareNodes.length > 0;
 
   const networkFiles = configBundle?.network ?? [];
+  const deployments = configBundle?.deployment ?? [];
+  const deployment = deployments.find(d => d.host_id === deployHostId) ?? deployments[0];
+
+  /** The host's file, followed by what was left out and why, as comment lines. */
+  function deploymentContent(text: string): string {
+    if (!deployment) return '# No container with a known image is planned yet.';
+    const notes = [...(deployment.skipped ?? []), ...(deployment.warnings ?? [])];
+    if (notes.length === 0) return text;
+    return `${text.replace(/\n*$/, '\n')}\n${notes.map(note => `# ${note}`).join('\n')}\n`;
+  }
 
   function getContent(tab: Tab): string {
     const fallbacks = {
-      'docker-compose': '# No containers deployed.',
-      env: '# No environment variables required.',
       'ansible-inventory': '# No hardware added.',
       nginx: '# Nginx not required.',
     };
@@ -393,21 +471,21 @@ export default function ConfigGeneratorPage() {
 
     switch (tab) {
       case 'docker-compose':
-        return configBundle?.docker_compose || fallbacks['docker-compose'];
+        return deploymentContent(deployment?.compose ?? '');
       case 'env':
-        return configBundle?.env || fallbacks['env'];
+        return deploymentContent(deployment?.env ?? '');
       case 'ansible-inventory':
         return configBundle?.ansible_inventory || fallbacks['ansible-inventory'];
       case 'ansible-playbook':
-        return generateAnsiblePlaybook(allServices);
+        return configBundle?.ansible_playbook ?? '';
       case 'nginx':
         return configBundle?.nginx || fallbacks['nginx'];
       case 'traefik':
-        return generateTraefikLabels(allServices, localDomain);
+        return configBundle?.traefik ?? '';
       case 'ip-plan':
         return generateIpPlan(hardwareNodes);
       case 'game-servers':
-        return gameServersContent(configBundle?.game_compose);
+        return gameServersContent(configBundle?.game_compose ?? undefined);
     }
     const file = networkFiles.find(entry => `net-${entry.target}` === tab);
     return file?.content ?? '';
@@ -504,6 +582,13 @@ export default function ConfigGeneratorPage() {
               setDomainError(null);
             }}
             onDomainCommit={() => void commitDomain()}
+            timezone={timezoneDraft}
+            timezoneError={timezoneError}
+            onTimezoneChange={value => {
+              setTimezoneDraft(value);
+              setTimezoneError(null);
+            }}
+            onTimezoneCommit={() => void commitTimezone()}
           />
 
           {/* IP Zone Legend removed */}
@@ -534,6 +619,27 @@ export default function ConfigGeneratorPage() {
               );
             })}
           </div>
+
+          {(activeTabMeta.id === 'docker-compose' || activeTabMeta.id === 'env') &&
+            deployments.length > 0 && (
+              <div className="flex items-center gap-2 text-sm">
+                <label htmlFor="deploy-host" className="text-muted-foreground">
+                  Host
+                </label>
+                <select
+                  id="deploy-host"
+                  className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  value={deployment?.host_id ?? ''}
+                  onChange={e => setDeployHostId(e.target.value)}
+                >
+                  {deployments.map(d => (
+                    <option key={d.host_id} value={d.host_id}>
+                      {d.host} ({d.services} containers)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
           {/* Code block */}
           <CodeBlock content={content} filename={activeTabMeta.ext} />

@@ -1,35 +1,44 @@
 package services
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 )
 
-// guestPorts are the ports a guest listens on, as far as the game registry and
-// the service library know. A guest they do not know listens on nothing.
-func guestPorts(vm models.VirtualMachine) []PortToken {
+// guestPorts are the ports a guest listens on: a game server's ports; for a
+// container that publishes on its host, the host ports its compose file
+// publishes; otherwise the ports of its service in the registry. A guest none
+// of them knows listens on nothing.
+func guestPorts(vm models.VirtualMachine, published map[string][]PublishedPort) []PortToken {
 	details, _ := detailsMap(vm.Details)
 	if instance := guestGame(details); instance != nil {
 		ports, _ := gamePorts(instance)
 		return ports
 	}
-	cfg, known := getServiceConfig(vm.Name)
+	if vm.Type == "container" && !isMacvlanGuest(vm) {
+		if ports, deployed := published[vm.ID.String()]; deployed {
+			tokens := []PortToken{}
+			for _, port := range ports {
+				if port.Host > 0 {
+					tokens = append(tokens, PortToken{Proto: port.Proto, From: port.Host, To: port.Host})
+				}
+			}
+			return tokens
+		}
+	}
+	service, known := guestService(vm)
 	if !known {
-		name, _ := details["catalog_service_name"].(string)
-		if cfg, known = getServiceConfig(name); !known {
-			return nil
+		return nil
+	}
+	tokens := make([]PortToken, 0, len(service.Ports))
+	for _, port := range service.Ports {
+		if !port.Internal {
+			tokens = append(tokens, PortToken{Proto: port.Proto, From: port.Container, To: port.Container})
 		}
 	}
-	ports := make([]PortToken, 0, len(cfg.Ports))
-	for _, mapping := range cfg.Ports {
-		if token, ok := hostPort(mapping); ok {
-			ports = append(ports, token)
-		}
-	}
-	return ports
+	return tokens
 }
 
 // gameForwardPorts are the ports of a game guest that players outside the LAN
@@ -59,18 +68,4 @@ func gamePorts(instance *gaming.Instance) (all, forward []PortToken) {
 		}
 	}
 	return all, forward
-}
-
-// hostPort reads the host side of a compose mapping "host:container[/proto]".
-func hostPort(mapping string) (PortToken, bool) {
-	ports, proto, found := strings.Cut(mapping, "/")
-	if !found {
-		proto = "tcp"
-	}
-	host, _, _ := strings.Cut(ports, ":")
-	port, err := strconv.Atoi(strings.TrimSpace(host))
-	if err != nil || port < 1 || port > 65535 {
-		return PortToken{}, false
-	}
-	return PortToken{Proto: strings.ToLower(proto), From: port, To: port}, true
 }

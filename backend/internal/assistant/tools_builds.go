@@ -49,8 +49,8 @@ func buildTools() []*Tool {
 		{
 			Name:  "generate_configs",
 			Title: "Generate deployment files",
-			Description: "Generate starter deployment files from the saved build: docker-compose.yml, .env, an Ansible inventory and an " +
-				"Nginx reverse-proxy config. Secrets are placeholders the user must fill in.",
+			Description: "Generate deployment files from the saved build: per-host compose and .env files, Ansible inventory and playbook, " +
+				"nginx, Traefik labels, network files, monitoring, backup and provisioning files. Secrets are empty values the user must fill in.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"build_id":{"type":"string"}},"required":["build_id"],"additionalProperties":false}`),
 			Scope:       ScopeRead,
 			ReadOnly:    true,

@@ -429,6 +429,8 @@ interface BuilderState {
   setSetupDone: (stepIds: string[]) => void;
   /** The DNS domain of the network files. Kept in the settings, so it is saved with the build. */
   setLocalDomain: (domain: string) => void;
+  /** The time zone of the generated .env files; trimmed, refused during a review. */
+  setTimezone: (tz: string) => void;
   /** Which networks may reach which. Kept in the settings; refused during a review. */
   setTrafficRules: (rules: TrafficRule[]) => void;
 
@@ -610,6 +612,13 @@ export const useBuilderStore = create<BuilderState>()(
           const next = domain.trim().toLowerCase();
           if (next === (state.buildSettings.local_domain ?? '')) return state;
           return { buildSettings: { ...state.buildSettings, local_domain: next } };
+        }),
+      setTimezone: tz =>
+        set(state => {
+          if (state.proposalPreview) return state;
+          const next = tz.trim();
+          if (next === (state.buildSettings.timezone ?? '')) return state;
+          return { buildSettings: { ...state.buildSettings, timezone: next } };
         }),
       setTrafficRules: rules =>
         set(state =>

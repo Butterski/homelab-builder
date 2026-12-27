@@ -228,12 +228,9 @@ func TestGamingService_GameServerPlan(t *testing.T) {
 	if !strings.Contains(game, "ghcr.io/community-valheim-tools/valheim-server") || !strings.Contains(game, `"2456:2456/udp"`) || !strings.Contains(game, "itzg/minecraft-server") {
 		t.Fatalf("game compose content:\n%s", game)
 	}
-	// The homelab compose keeps the ordinary service and only points at the game files.
-	if !strings.Contains(bundle.DockerCompose, "pihole/pihole") || strings.Contains(bundle.DockerCompose, "valheim-server") {
-		t.Fatalf("homelab compose content:\n%s", bundle.DockerCompose)
-	}
-	if !strings.Contains(bundle.DockerCompose, "# Valheim is a game server") {
-		t.Fatalf("the homelab compose should say where the game servers went:\n%s", bundle.DockerCompose)
+	// The host's stack keeps the ordinary service; the game servers stay in the game files.
+	if len(bundle.Deployment) != 1 || !strings.Contains(bundle.Deployment[0].Compose, "pihole/pihole") || strings.Contains(bundle.Deployment[0].Compose, "valheim") {
+		t.Fatalf("homelab stacks: %+v", bundle.Deployment)
 	}
 
 	archive, _, err := configs.GenerateCompleteExport(build.ID, user.ID)

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,12 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 	if build.UserID != userID {
 		return nil, "", fmt.Errorf("unauthorized to export this build")
 	}
-	configs := configBundle(&build)
+	plan, planErr := NewIPService(s.db).AddressPlan(build.ID)
+	if planErr != nil {
+		log.Printf("address plan unavailable: %v", planErr)
+		plan = nil
+	}
+	configs := configBundle(&build, plan)
 
 	nodesByID := make(map[uuid.UUID]models.Node, len(build.Nodes))
 	warnings := make([]string, 0)
@@ -44,7 +50,7 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 	for _, node := range build.Nodes {
 		nodesByID[node.ID] = node
 		hasRouter = hasRouter || node.Type == "router"
-		if !nonNetworkTypes[node.Type] && node.Type != "router" && node.IP == "" {
+		if !nonNetworkTypes[node.Type] && node.Type != "router" && node.IP == "" && holdsAddress(storedAddressMode(node.Details)) {
 			warnings = append(warnings, fmt.Sprintf("%s has no assigned IP", node.Name))
 		}
 		for _, vm := range node.VirtualMachines {
@@ -54,29 +60,32 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 				// not part of Docker Compose.
 				continue
 			}
-			if vm.IP == "" {
+			if vm.IP == "" && holdsAddress(storedAddressMode(vm.Details)) {
 				warnings = append(warnings, fmt.Sprintf("%s on %s has no assigned IP", vm.Name, node.Name))
 			}
-			_, known := getServiceConfig(vm.Name)
-			if isGameGuest(vm) {
-				// Game servers get their own compose file per host under gaming/.
+			if isGameGuest(vm) || vm.Type != "container" {
+				// Game servers get their own compose file per host under gaming/;
+				// VMs and LXC containers are machines.
 				continue
 			}
-			if vm.Type != "container" && vm.Type != "lxc" {
-				warnings = append(warnings, fmt.Sprintf("%s is not a container and was intentionally omitted from Docker Compose", vm.Name))
-			} else if !known {
-				warnings = append(warnings, fmt.Sprintf("%s has no verified image metadata and was omitted from Docker Compose", vm.Name))
+			if _, known := guestService(vm); !known {
+				warnings = append(warnings, fmt.Sprintf("%s on %s is not in the service library and was left out of its host's compose file", vm.Name, node.Name))
 			}
+		}
+	}
+	for _, dep := range configs.Deployment {
+		for _, warning := range dep.Warnings {
+			warnings = append(warnings, dep.Host+": "+warning)
 		}
 	}
 	if !hasRouter {
 		warnings = append(warnings, "Topology has no router; gateway-dependent files are incomplete")
 	}
 	networkFiles := map[string][]byte{}
-	if plan, planErr := NewIPService(s.db).AddressPlan(build.ID); planErr != nil {
+	if plan == nil {
 		warnings = append(warnings, "Network configs were left out: the address plan could not be calculated.")
 	} else {
-		for _, file := range renderNetworkConfigs(&build, plan) {
+		for _, file := range configs.Network {
 			networkFiles[file.Path] = []byte(file.Content)
 		}
 		if _, traffic := ReadNetworkSettings(build.Settings); traffic != nil {
@@ -108,11 +117,20 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 		"hardware/rack-plan.csv":           exportRackPlan(build, nodesByID),
 		"hardware/power-budget.csv":        exportPowerBudget(build),
 		"hardware/shopping-list.csv":       exportShoppingList(build),
-		"deployment/docker-compose.yml":    []byte(configs.DockerCompose),
-		"deployment/.env.example":          []byte(configs.DotEnv),
 		"automation/ansible-inventory.ini": []byte(configs.AnsibleInventory),
+		"automation/playbook.yml":          []byte(configs.AnsiblePlaybook),
 		"proxy/nginx.conf":                 []byte(configs.Nginx),
+		"proxy/traefik-labels.yml":         []byte(configs.Traefik),
 		"implementation-checklist.md":      []byte(exportChecklist(build)),
+	}
+	for _, dep := range configs.Deployment {
+		files["deployment/"+dep.Folder+"/docker-compose.yml"] = []byte(dep.Compose)
+		files["deployment/"+dep.Folder+"/.env.example"] = []byte(dep.Env)
+	}
+	for _, group := range [][]GeneratedFile{configs.Monitoring, configs.Backups, configs.Provisioning} {
+		for _, file := range group {
+			files[file.Path] = []byte(file.Content)
+		}
 	}
 	gamingFiles, err := gamingExportFiles(build)
 	if err != nil {

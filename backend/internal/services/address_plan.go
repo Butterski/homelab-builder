@@ -155,6 +155,9 @@ func validateAddressSettings(nodes []NodeDTO) error {
 			if err := validateGuestAddress(vm); err != nil {
 				return fmt.Errorf("%w: %s on %s: %v", ErrInvalidTopology, vm.Name, node.Name, err)
 			}
+			if network, present := vm.Details["container_network"]; present && (network != "macvlan" || vm.Type != "container" || guestGame(vm.Details) != nil) {
+				return fmt.Errorf(`%w: %s on %s: details.container_network must be "macvlan" and only on a container`, ErrInvalidTopology, vm.Name, node.Name)
+			}
 		}
 	}
 	return nil

@@ -468,9 +468,16 @@ function catalogService(guest: VirtualMachine, services: Service[]): Service | u
   );
 }
 
-/** Where a guest answers: a container on its host, a machine on its own address. */
+/**
+ * Where a guest answers: a container on its host unless it has its own LAN
+ * address (macvlan), a machine on its own address.
+ */
 function reachableAt(guest: VirtualMachine, host: HardwareNode): string | undefined {
-  return (guest.type === 'container' ? host.ip : guest.ip || host.ip) || undefined;
+  return (
+    (guest.type === 'container' && guest.details?.container_network !== 'macvlan'
+      ? host.ip
+      : guest.ip || host.ip) || undefined
+  );
 }
 
 function hostSection(
@@ -625,7 +632,7 @@ function hostSection(
         : undefined,
     note:
       containers.length > 0 && host.ip
-        ? `The generated Compose file publishes the ports of its containers on the host: from the network, reach them at ${host.ip}. The addresses above are the ones they carry inside Docker's own network on that host.`
+        ? `Each host's compose file publishes its containers' ports on the host: from the network, reach them at ${host.ip} on the ports in that file. A container set to its own address answers on that address.`
         : undefined,
   };
 }
@@ -655,18 +662,14 @@ function servicesSection(nodes: HardwareNode[], routers: HardwareNode[]): SetupS
   const steps: SetupStep[] = [
     {
       id: 'services:files',
-      text:
-        'Download docker-compose.yml and .env from the Config Generator.' +
-        (hosts.length > 1
-          ? ' The file lists every container of the project: on each host, keep the ones that run there.'
-          : ''),
+      text: "Download each host's docker-compose.yml and .env from the Config Generator (the Docker Compose tab has one file per host).",
       action: { label: 'Open the Config Generator', to: '/generate' },
     },
   ];
   for (const host of [...hosts].sort((a, b) => compareAddresses(a.ip, b.ip) || byName(a, b))) {
     steps.push({
       id: `services:up:${host.id}`,
-      text: `Copy both files to ${host.name}${host.ip ? ` (${host.ip})` : ''}, start the containers and check that they stay up.`,
+      text: `Copy the files for ${host.name} to /opt/hlbuilder on it${host.ip ? ` (${host.ip})` : ''}, fill in .env, run docker compose up -d and check that the containers stay up.`,
       code: 'docker compose up -d\ndocker compose ps',
     });
   }

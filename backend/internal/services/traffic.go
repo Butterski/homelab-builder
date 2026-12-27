@@ -157,15 +157,16 @@ func TrafficReportFor(build *models.Build, plan *AddressPlan) *TrafficReport {
 
 	// Services by zone: a container answers on its host, a VM on its own address.
 	var services []zoneService
+	published := publishedPortsByGuest(PlanDeployments(build, plan))
 	for _, node := range build.Nodes {
 		hostID := node.ID.String()
 		for _, vm := range node.VirtualMachines {
-			ports := guestPorts(vm)
+			ports := guestPorts(vm, published)
 			if len(ports) == 0 {
 				continue
 			}
 			zoneID := entryNetwork[hostID]
-			if vm.Type != "container" {
+			if vm.Type != "container" || isMacvlanGuest(vm) {
 				if own, ok := entryNetwork[vm.ID.String()]; ok {
 					zoneID = own
 				}
