@@ -23,6 +23,37 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.6.1',
+    title: "What's new in 1.6.1",
+    lead: 'A quicker canvas, and screens that read like the plan they belong to.',
+    entries: [
+      {
+        id: 'speed',
+        title: 'Quicker with large projects',
+        body: 'A project of a thousand devices opens about a fifth faster than in 1.5, a dragged card costs about half the work, and dialogs open without stalling the canvas. Saving and checking a project reads it from the database once.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'readiness-document',
+        title: 'A readiness report you can work through',
+        body: 'The readiness report starts with what to do next, in order, then gives the scores and the single points of failure as tables. It fits on a phone.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'config-files',
+        title: 'Every file in one list',
+        body: 'The Config Generator lists the files of the export at the left, grouped by what they are for, and shows the one you choose with its path.',
+        show: { kind: 'route', to: '/generate' },
+      },
+      {
+        id: 'tables',
+        title: 'Tables you edit in place',
+        body: 'The table view and the address plan read like a spreadsheet: a cell becomes editable when you point at it, addresses show in full, and long lists stay quick.',
+        show: { kind: 'canvas', types: [] },
+      },
+    ],
+  },
+  {
     version: '1.6.0',
     title: "What's new in 1.6",
     lead: 'Files that deploy as they are, a plan that knows what breaks, and hardware as it really is.',

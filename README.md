@@ -4,10 +4,10 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-![alt text](docs/hlbuilder-1.png)
-![alt text](docs/image.png)
+![HLBuilder](docs/hlbuilder-1.png)
+![The canvas of a homelab with two sites, PoE devices and a rack](docs/image.png)
 
-![alt text](docs/homelabbuilder.gif)
+![Planning a homelab in HLBuilder](docs/homelabbuilder.gif)
 
 HLBuilder is a comprehensive, interactive web application designed to simplify the process of planning and architecting home laboratory infrastructure. It provides users with a visual interface to design network topologies, get addresses assigned and hardware sized for the services they want to run, and generate the configuration files to build it.
 
@@ -28,9 +28,10 @@ The core of the application is a visual canvas powered by **ReactFlow**.
 - **More network ports, BMC and bonds**: A server, NAS, PC, mini PC or SBC can have up to 4 network ports and a management port (iDRAC, iLO, IPMI), each with its own cable and address in the network it is cabled to. Ports can be bonded (LACP, active-backup, adaptive); an LACP bond split over two switches is a warning.
 - **PoE, UPS runtime and heat**: A switch, router or firewall has a PoE budget and each port may power the device on it; over budget, a port with no PoE or too low a class is a warning. A UPS with its battery size says how long it lasts at the load it carries, and the power panel and racks give the heat in BTU/h.
 - **Storage pools**: Group a host's disks into pools, from a single disk to RAID-Z3 and RAID 10, see the usable space and what survives a failed disk, and put each guest on a pool.
-- **Table view**: **Table** in the canvas header lists devices, interfaces, cables and guests as rows to sort, search, edit and download as CSV; a CSV file adds devices in one step.
+- **Table view**: **Table** in the canvas header lists devices, interfaces, cables and guests as rows to sort, search, edit in place and download as CSV; a CSV file adds devices in one step.
 - **Import from a scan or a config file**: Paste the output of `nmap -oX`, a Docker Compose file, or an OPNsense or pfSense `config.xml`. What is not on the canvas yet becomes a proposal you review.
 - **Simple mode**: New accounts start with the essentials; Settings switches to the full interface, and the canvas says when a project uses something Simple hides.
+- **Quick with a thousand devices**: Dialogs load when you open them and do not stall the canvas. A project of a thousand devices opens about a fifth faster than in 1.5 and a dragged card costs about half the work; saving and checking a project reads it from the database once.
 
 ### 2. Automated IP Management (`hlbIPAM`)
 A sophisticated backend microservice manages network addressing:
@@ -70,6 +71,7 @@ An inventory of what is on your shelf, and a look at what really runs on it. See
 
 ### 7. Deploy What You Planned
 The export is a set of files that run as they are. See [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
+- **Every file in one list**: The Config Generator lists the files of the export at the left, grouped by what they are for, and shows the one you choose with its path, ready to copy or download.
 - **One Compose stack per host**: Pinned image versions, the databases each app needs, host ports that do not clash, and an `.env` file that lists the secrets to fill in. A container answers on its host's address unless you give it its own on the LAN (macvlan).
 - **Ansible, nginx and Traefik**: An inventory and a playbook that installs Docker and starts each host's stack, an nginx reverse proxy and Traefik labels for every web service, named after the project's local domain.
 - **OpenTofu for Proxmox**: Files that create the planned virtual machines and LXC containers with the `bpg/proxmox` provider and adopt the ones that already exist.
@@ -78,7 +80,7 @@ The export is a set of files that run as they are. See [docs/DEPLOYMENT.md](./do
 
 ### 8. Know What Breaks
 - **What if this fails?**: Ask what goes down with a device: the canvas marks what loses power, what is cut off from the network or the Internet, which UPS runs on battery, and whether names stop resolving.
-- **Readiness report**: Scored on the real checks (addresses, power, ports, traffic, backups and single points of failure); it lists every single point of failure, and each finding takes you to its device.
+- **Readiness report**: Starts with what to do next, in order, then gives the scores of the real checks (addresses, power, ports, traffic, backups and single points of failure) and every single point of failure as tables; each finding takes you to its device.
 
 ### 9. Share and Copy
 - **Link previews**: A shared link shows a picture of the build where it is posted.
