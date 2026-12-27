@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<pfsense>
+  <system><hostname>pf</hostname></system>
+  <interfaces>
+    <wan><enable></enable><if>em0</if><ipaddr>203.0.113.2</ipaddr><subnet>30</subnet></wan>
+    <lan><if>em1</if><ipaddr>192.168.2.1</ipaddr><subnet>24</subnet></lan>
+  </interfaces>
+</pfsense>

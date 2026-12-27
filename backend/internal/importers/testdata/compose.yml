@@ -1,0 +1,7 @@
+services:
+  web:
+    image: nginx:1.27
+  media:
+    image: jellyfin/jellyfin:10.8
+  db:
+    image: postgres:16.4-alpine

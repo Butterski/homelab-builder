@@ -99,6 +99,7 @@ import { VersionCompareBar } from '../../versions/components/version-compare-bar
 import { VersionComparePanel } from '../../versions/components/version-compare-panel';
 import { useBatchedNodeInternals } from '../lib/node-internals';
 import { TrafficPanel } from '../../traffic/components/traffic-panel';
+import { PasteImportDialog } from '../../imports/components/paste-import-dialog';
 import { computeSites } from '../lib/sites';
 import { PathBar } from './path-bar';
 import { usePathHopIds } from '../hooks/use-path-hops';
@@ -1495,6 +1496,7 @@ const Flow = React.memo(function Flow() {
         <AddressPlanPanel />
         <HistoryDialog />
         <TrafficPanel />
+        <PasteImportDialog onProposal={reviewImported} />
 
         <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           <ReactFlow

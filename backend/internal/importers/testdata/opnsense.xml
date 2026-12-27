@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<opnsense>
+  <system><hostname>edge</hostname><user><password>$2y$secret</password></user></system>
+  <interfaces>
+    <wan><enable>1</enable><if>igb0</if><ipaddr>dhcp</ipaddr></wan>
+    <lan><enable>1</enable><if>igb1</if><descr>LAN</descr><ipaddr>192.168.1.1</ipaddr><subnet>24</subnet></lan>
+    <opt1><enable>1</enable><if>vlan0.20</if><descr>IoT DMZ</descr><ipaddr>10.0.20.1</ipaddr><subnet>24</subnet></opt1>
+  </interfaces>
+  <vlans><vlan><if>igb1</if><tag>20</tag><vlanif>vlan0.20</vlanif></vlan></vlans>
+  <dhcpd>
+    <lan><enable>1</enable>
+      <staticmap><mac>aa:bb:cc:00:00:01</mac><ipaddr>192.168.1.10</ipaddr><hostname>nas</hostname><descr>Storage</descr></staticmap>
+      <staticmap><mac>aa:bb:cc:00:00:02</mac><ipaddr>192.168.1.11</ipaddr><hostname></hostname><descr>Printer</descr></staticmap>
+    </lan>
+  </dhcpd>
+</opnsense>

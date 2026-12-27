@@ -4,6 +4,7 @@ import {
   ClipboardCheck,
   Gamepad2,
   History,
+  ScanSearch,
   Image as ImageIcon,
   Map as MapIcon,
   PencilLine,
@@ -31,6 +32,7 @@ import { Input } from '../../../components/ui/input';
 import { plural } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { useHistoryPanel } from '../../versions/store/history-panel';
+import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
 import { PublishDialog } from '../../gallery/components/publish-dialog';
 import { useUpdateBuilds } from '../api/use-builds';
 import { saveErrorMessage } from '../lib/save-state';
@@ -67,6 +69,7 @@ export const ProjectMenu = memo(function ProjectMenu({
   const serverReachable = useBuilderStore(state => state.serverReachable);
   const validationIssues = useBuilderStore(state => state.validationIssues);
   const openHistory = useHistoryPanel(state => state.setOpen);
+  const openImport = usePasteImportPanel(state => state.setOpen);
   const updateBuilds = useUpdateBuilds();
   const [renaming, setRenaming] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -118,6 +121,9 @@ export const ProjectMenu = memo(function ProjectMenu({
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => openHistory(true)}>
             <History className="mr-2 size-4" /> History
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openImport(true)}>
+            <ScanSearch className="mr-2 size-4" /> Import devices…
           </DropdownMenuItem>
           <DropdownMenuItem onClick={onOpenReadiness}>
             <ClipboardCheck className="mr-2 size-4" /> Readiness report

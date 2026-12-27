@@ -147,6 +147,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		gamingHandler := handlers.NewGamingHandler(gamingService)
 		proposalService := services.NewProposalService(db, buildService, ipService)
 		proposalHandler := handlers.NewProposalHandler(proposalService)
+		pasteImportHandler := handlers.NewPasteImportHandler(services.NewPasteImportService(db, buildService, proposalService))
 		apiTokenService := services.NewAPITokenService(db)
 
 		// Secrets users store here (the key of their model provider, the token
@@ -304,6 +305,7 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			protected.POST("/builds/:id/validate-network", buildHandler.ValidateNetwork)
 			protected.GET("/builds/:id/address-plan", buildHandler.AddressPlan)
 			protected.GET("/builds/:id/traffic", buildHandler.Traffic)
+			protected.POST("/builds/:id/import-paste", pasteImportHandler.Import)
 			protected.GET("/builds/:id/versions", buildHandler.ListVersions)
 			protected.POST("/builds/:id/versions", buildHandler.CreateVersion)
 			protected.GET("/builds/:id/versions/compare", buildHandler.CompareVersions)

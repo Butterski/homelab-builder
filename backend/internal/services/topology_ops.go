@@ -104,6 +104,10 @@ type TopologyOp struct {
 	// set_plan: the build kind and a merge patch for the gaming plan.
 	Kind string         `json:"kind,omitempty"`
 	Plan map[string]any `json:"plan,omitempty"`
+
+	// PortConfig merges per port into details.port_config of add_node and
+	// update_node. Only an owner's operations (an import) may carry it.
+	PortConfig map[string]map[string]any `json:"port_config,omitempty"`
 }
 
 // CatalogLookup resolves catalog shortcuts (hardware_id, catalog_service_id).
@@ -121,6 +125,35 @@ type ApplyOptions struct {
 	// ends), for a proposal that is still being written. Every operation is
 	// still applied and checked as usual.
 	Draft bool
+	// OwnerOps allows fields only the owner may set, such as port_config.
+	OwnerOps bool
+}
+
+// applyPortConfig merges op's port settings into details, per port, and
+// checks the result.
+func (ed *topologyEditor) applyPortConfig(nodeType string, details map[string]any, ports map[string]map[string]any) error {
+	if ports == nil {
+		return nil
+	}
+	if !ed.opts.OwnerOps {
+		return errors.New("port_config can only be set by the owner")
+	}
+	config, _ := details["port_config"].(map[string]any)
+	if config == nil {
+		config = map[string]any{}
+	}
+	for handle, settings := range ports {
+		entry, _ := config[handle].(map[string]any)
+		if entry == nil {
+			entry = map[string]any{}
+		}
+		for key, value := range settings {
+			entry[key] = value
+		}
+		config[handle] = entry
+	}
+	details["port_config"] = config
+	return wiring.ValidatePortConfig(nodeType, details, PortCount(nodeType, details))
 }
 
 // AppliedTopology is the outcome of ApplyTopologyOps.
@@ -507,6 +540,9 @@ func (ed *topologyEditor) addNode(op TopologyOp) (TopologyOp, error) {
 	if err := mergeDetails(details, op.Details, nodeType); err != nil {
 		return op, err
 	}
+	if err := ed.applyPortConfig(nodeType, details, op.PortConfig); err != nil {
+		return op, err
+	}
 	if nodeType == nodeTypeLANTable {
 		if err := applyTableDefaults(details); err != nil {
 			return op, err
@@ -627,6 +663,9 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 				}
 			}
 		}
+	}
+	if err := ed.applyPortConfig(node.Type, node.Details, op.PortConfig); err != nil {
+		return op, err
 	}
 	if op.PowerDraw != nil {
 		if err := checkRange("power_draw", *op.PowerDraw, 0, 100000); err != nil {

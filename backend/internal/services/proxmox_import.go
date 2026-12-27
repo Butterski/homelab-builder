@@ -824,7 +824,7 @@ func (s *ProxmoxImportService) createBuild(userID uuid.UUID, state *importState,
 			if end > len(ops) {
 				end = len(ops)
 			}
-			applied, err := ApplyTopologyOps(graph, ops[start:end], s.proposals.applyOptions(userID))
+			applied, err := ApplyTopologyOps(graph, ops[start:end], s.proposals.applyOptions(userID, ProposalSourceImport))
 			if err != nil {
 				return graph, err
 			}

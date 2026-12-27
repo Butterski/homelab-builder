@@ -181,7 +181,7 @@ func (s *ProposalService) DraftTopology(base *models.Build, userID uuid.UUID, op
 	if err != nil {
 		return nil, ProposalDiff{}, err
 	}
-	opts := s.applyOptions(userID)
+	opts := s.applyOptions(userID, ProposalSourceChat)
 	opts.Draft = true
 	applied, err := ApplyTopologyOps(input, ops, opts)
 	if err != nil {
@@ -240,7 +240,7 @@ func (s *ProposalService) PreviewSubset(buildID, proposalID, userID uuid.UUID, e
 		return nil, err
 	}
 	var preview *TopologyPreview
-	applied, err := ApplyTopologyOps(input, kept, s.applyOptions(userID))
+	applied, err := ApplyTopologyOps(input, kept, s.applyOptions(userID, proposal.Source))
 	if err == nil {
 		preview, err = s.builds.PreviewTopology(buildID, userID, applied.Input, s.ip)
 	}
@@ -321,7 +321,7 @@ func (s *ProposalService) Propose(in ProposeInput) (*models.BuildProposal, error
 		if convertErr != nil {
 			return nil, convertErr
 		}
-		if applied, err = ApplyTopologyOps(input, ops, s.applyOptions(in.UserID)); err != nil {
+		if applied, err = ApplyTopologyOps(input, ops, s.applyOptions(in.UserID, in.Source)); err != nil {
 			return nil, err
 		}
 		preview, err = s.builds.PreviewTopology(in.BuildID, in.UserID, applied.Input, s.ip)
@@ -448,7 +448,7 @@ func (s *ProposalService) refresh(proposal *models.BuildProposal, build *models.
 	}
 
 	var preview *TopologyPreview
-	applied, err := ApplyTopologyOps(input, ops, s.applyOptions(userID))
+	applied, err := ApplyTopologyOps(input, ops, s.applyOptions(userID, proposal.Source))
 	if err == nil {
 		preview, err = s.builds.PreviewTopology(buildID, userID, applied.Input, s.ip)
 	}
@@ -587,7 +587,7 @@ func (s *ProposalService) Apply(buildID, proposalID, userID uuid.UUID, opts Appl
 			}
 		}
 
-		applied, applyErr := ApplyTopologyOps(input, ops, s.applyOptions(userID))
+		applied, applyErr := ApplyTopologyOps(input, ops, s.applyOptions(userID, proposal.Source))
 		if applyErr == nil {
 			// The savepoint keeps a failed save from poisoning the outer
 			// transaction, which still has to record the conflict.
@@ -717,8 +717,8 @@ func (s *ProposalService) summaries(query *gorm.DB) ([]ProposalSummary, error) {
 	return summaries, nil
 }
 
-func (s *ProposalService) applyOptions(userID uuid.UUID) ApplyOptions {
-	return ApplyOptions{Catalog: s.catalog, UserID: userID, AllowLoops: s.userIgnoresLoops(userID)}
+func (s *ProposalService) applyOptions(userID uuid.UUID, source string) ApplyOptions {
+	return ApplyOptions{Catalog: s.catalog, UserID: userID, AllowLoops: s.userIgnoresLoops(userID), OwnerOps: source == ProposalSourceImport}
 }
 
 // userIgnoresLoops reads the builder's "ignore network loops" preference.

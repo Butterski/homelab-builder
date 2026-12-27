@@ -9,6 +9,7 @@ import {
   HardDrive,
   Heart,
   History,
+  ScanSearch,
   LayoutDashboard,
   LayoutGrid,
   LayoutTemplate,
@@ -38,6 +39,7 @@ import { saveErrorMessage } from '../features/builder/lib/save-state';
 import { useAddressPlanPanel } from '../features/address-plan/store/address-plan-panel';
 import { useHistoryPanel } from '../features/versions/store/history-panel';
 import { useTrafficPanel } from '../features/traffic/store/traffic-panel';
+import { usePasteImportPanel } from '../features/imports/store/paste-import-panel';
 
 type CommandAction = {
   id: string;
@@ -80,6 +82,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const openAddressPlan = useAddressPlanPanel(s => s.setOpen);
   const openHistory = useHistoryPanel(s => s.setOpen);
   const openTraffic = useTrafficPanel(s => s.setOpen);
+  const openImport = usePasteImportPanel(s => s.setOpen);
 
   const commands = useMemo<CommandAction[]>(() => {
     const go = (path: string) => () => {
@@ -316,6 +319,20 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           openTraffic(true);
         },
       },
+      {
+        id: 'import-devices',
+        group: 'builder',
+        label: 'Import devices from a scan or a config file',
+        hint: onCanvas ? 'nmap, Docker Compose, OPNsense or pfSense' : 'Open the canvas first',
+        icon: ScanSearch,
+        keywords: ['import', 'nmap', 'scan', 'compose', 'opnsense', 'pfsense', 'config.xml'],
+        disabled: !onCanvas,
+        run: () => {
+          if (!onCanvas) return;
+          onOpenChange(false);
+          openImport(true);
+        },
+      },
       ...LAYOUT_STYLES.map(
         (style): CommandAction => ({
           id: `polish-${style.id}`,
@@ -335,7 +352,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     );
 
     return items;
-  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openHistory, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
+  }, [canvasLoaded, currentBuildId, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openHistory, openImport, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
 
   const runCommand = (action: CommandAction) => {
     if (action.disabled) return;
