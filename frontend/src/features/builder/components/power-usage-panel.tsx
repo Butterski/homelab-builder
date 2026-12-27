@@ -4,7 +4,9 @@ import { Card } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { Button } from '../../../components/ui/button';
-import { buildPowerWatts, heatBtuPerHour } from '../lib/power-totals';
+import { buildPowerWatts, heatBtuPerHour, nodePowerWatts } from '../lib/power-totals';
+import { useAuth } from '../../auth/hooks/use-auth';
+import { CURRENCIES, DEFAULT_ENERGY, energyOf, formatMoney, monthlyCost as monthlyCostOf } from '../../../lib/energy';
 import { Zap, Info, ChevronDown } from 'lucide-react';
 import { isPowerSource } from '../../../lib/hardware-config';
 import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
@@ -119,30 +121,41 @@ function PowerPieChart({ stats, colors }: { stats: PieChartStats; colors: string
 export function PowerUsagePanel() {
   const hardwareNodes = useBuilderStore(state => state.hardwareNodes);
   const updateHardware = useBuilderStore(state => state.updateHardware);
-  const [costPerKwh, setCostPerKwh] = useState<number>(0.15);
+  const { user, updatePreferences } = useAuth();
+  const energy = energyOf(user?.preferences);
+  // The typed rate, until it is committed on blur.
+  const [rateDraft, setRateDraft] = useState<string | null>(null);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
   const [showChart, setShowChart] = useState(false);
 
   const stats = useMemo(() => {
-    let totalPower = 0;
     const devicePowers: DevicePower[] = [];
-
     hardwareNodes.forEach(node => {
-      const nodePower = node.power_draw || 0;
-      totalPower += nodePower;
-
-      if (nodePower > 0) {
-        devicePowers.push({ id: node.id, name: node.name, power: nodePower });
-      }
+      const nodePower = nodePowerWatts(node);
+      if (nodePower > 0) devicePowers.push({ id: node.id, name: node.name, power: nodePower });
     });
-
     devicePowers.sort((a, b) => b.power - a.power);
+    return { totalPower: buildPowerWatts(hardwareNodes), devicePowers };
+  }, [hardwareNodes]);
 
-    const monthlyCost = (totalPower / 1000) * 730 * costPerKwh;
-    return { totalPower, devicePowers, monthlyCost, yearlyCost: monthlyCost * 12 };
-  }, [hardwareNodes, costPerKwh]);
+  const heatBtu = heatBtuPerHour(stats.totalPower);
+  const monthly = monthlyCostOf(stats.totalPower, energy.rate);
 
-  const heatBtu = useMemo(() => heatBtuPerHour(buildPowerWatts(hardwareNodes)), [hardwareNodes]);
+  const commitEnergy = (next: { rate: number; currency: string }) => {
+    setRateDraft(null);
+    if (next.rate === energy.rate && next.currency === energy.currency) return;
+    void updatePreferences({ energy: next });
+  };
+
+  const commitRate = () => {
+    if (rateDraft === null) return;
+    const rate = Number(rateDraft);
+    if (rateDraft.trim() === '' || !Number.isFinite(rate) || rate < 0 || rate > 10) {
+      setRateDraft(null);
+      return;
+    }
+    commitEnergy({ rate, currency: energy.currency });
+  };
 
   const powerSources = useMemo(
     () => hardwareNodes.filter(node => isPowerSource(node.type)),
@@ -182,11 +195,11 @@ export function PowerUsagePanel() {
           </div>
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Month:</span>
-            <span className="font-bold text-emerald-600 dark:text-emerald-400">${stats.monthlyCost.toFixed(2)}</span>
+            <span className="font-bold">{formatMoney(monthly, energy.currency)}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Year:</span>
-            <span className="font-bold text-sky-600 dark:text-sky-400">${stats.yearlyCost.toFixed(2)}</span>
+            <span className="font-bold">{formatMoney(monthly * 12, energy.currency)}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Heat:</span>
@@ -196,20 +209,43 @@ export function PowerUsagePanel() {
 
         {/* Electricity Rate */}
         <div className="space-y-1.5">
-          <Label className="text-[10px] font-semibold block">Rate ($/kWh)</Label>
+          <Label htmlFor="power-energy-rate" className="text-[10px] font-semibold block">
+            Rate per kWh
+          </Label>
           <div className="flex gap-1.5">
             <Input
+              id="power-energy-rate"
               type="number"
-              value={costPerKwh}
-              onChange={e => setCostPerKwh(parseFloat(e.target.value) || 0)}
+              value={rateDraft ?? String(energy.rate)}
+              onChange={e => setRateDraft(e.target.value)}
+              onBlur={commitRate}
+              onKeyDown={e => {
+                if (e.key === 'Enter') commitRate();
+              }}
               step={0.01}
               min={0}
+              max={10}
               className="h-7 text-xs flex-1"
             />
+            <select
+              aria-label="Currency"
+              value={energy.currency}
+              onChange={e => commitEnergy({ rate: energy.rate, currency: e.target.value })}
+              className="h-7 rounded-md border border-input bg-background px-1 text-xs"
+            >
+              {(CURRENCIES as readonly string[]).includes(energy.currency) ? null : (
+                <option value={energy.currency}>{energy.currency}</option>
+              )}
+              {CURRENCIES.map(code => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setCostPerKwh(0.15)}
+              onClick={() => commitEnergy(DEFAULT_ENERGY)}
               className="text-[9px] h-7 px-2"
             >
               Reset

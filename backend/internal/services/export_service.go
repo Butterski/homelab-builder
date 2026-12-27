@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/google/uuid"
 )
@@ -117,6 +118,7 @@ func (s *ConfigService) GenerateCompleteExport(buildID, userID uuid.UUID) ([]byt
 		"hardware/rack-plan.csv":           exportRackPlan(build, nodesByID),
 		"hardware/power-budget.csv":        exportPowerBudget(build),
 		"hardware/shopping-list.csv":       exportShoppingList(build),
+		"hardware/owned-hardware.csv":      exportOwnedHardware(build),
 		"automation/ansible-inventory.ini": []byte(configs.AnsibleInventory),
 		"automation/playbook.yml":          []byte(configs.AnsiblePlaybook),
 		"proxy/nginx.conf":                 []byte(configs.Nginx),
@@ -177,6 +179,7 @@ func exportReadme(build models.Build, manifest exportManifest) string {
 	output.WriteString(fmt.Sprintf("# %s - complete lab export\n\n", build.Name))
 	output.WriteString(fmt.Sprintf("Generated from revision %d. Deployable container and proxy entries are emitted only when image, port, and IP data are known.\n\n", build.Revision))
 	output.WriteString("Contents: topology.json, network plans, hardware plans, deployment files, automation inventory, proxy configuration, and an implementation checklist.\n\n")
+	output.WriteString("hardware/shopping-list.csv lists what is still to buy; hardware/owned-hardware.csv what you already own.\n\n")
 	if len(manifest.Warnings) == 0 {
 		output.WriteString("No export blockers were detected.\n")
 		return output.String()
@@ -243,12 +246,66 @@ func exportPowerBudget(build models.Build) []byte {
 
 func exportShoppingList(build models.Build) []byte {
 	rows := [][]string{{"item", "category", "model", "quantity", "estimated_unit_price", "currency", "source"}}
+	totals := map[string]float64{}
+	var currencies []string
+	add := func(row []string) {
+		rows = append(rows, row)
+		price, err := strconv.ParseFloat(strings.TrimSpace(row[4]), 64)
+		if row[4] == "" || err != nil {
+			return
+		}
+		if _, seen := totals[row[5]]; !seen {
+			currencies = append(currencies, row[5])
+		}
+		totals[row[5]] += price
+	}
 	for _, node := range build.Nodes {
 		details, _ := detailsMap(node.Details)
-		rows = append(rows, shoppingRow(node.Name, node.Type, details, "topology"))
+		if !notBought[node.Type] && !ownedItem(details) {
+			add(shoppingRow(node.Name, node.Type, details, "topology"))
+		}
 		for _, component := range node.InternalComponents {
 			componentDetails, _ := detailsMap(component.Details)
-			rows = append(rows, shoppingRow(component.Name, component.Type, componentDetails, node.Name))
+			if !ownedItem(componentDetails) {
+				add(shoppingRow(component.Name, component.Type, componentDetails, node.Name))
+			}
+		}
+	}
+	for _, currency := range currencies {
+		rows = append(rows, []string{"TOTAL", "", "", "", formatNumber(totals[currency]), currency, ""})
+	}
+	return encodeCSV(rows)
+}
+
+// notBought are node types that stand for something not bought: the wall
+// socket, the table at a LAN party and the provider's line.
+var notBought = map[string]bool{"power_outlet": true, "lan_table": true, "internet": true}
+
+// ownedItem reports whether details link a node or component to an inventory item.
+func ownedItem(details map[string]any) bool {
+	return detailString(details, inventory.DetailItemID) != ""
+}
+
+// exportOwnedHardware lists the nodes and components linked to an inventory item.
+func exportOwnedHardware(build models.Build) []byte {
+	rows := [][]string{{"item", "category", "model", "inventory_item", "quantity", "source"}}
+	row := func(name, category string, details map[string]any, source string) []string {
+		return []string{
+			name, category, detailString(details, "model"),
+			defaultString(detailString(details, inventory.DetailLabel), detailString(details, inventory.DetailItemID)),
+			defaultString(detailString(details, inventory.DetailQuantity), "1"), source,
+		}
+	}
+	for _, node := range build.Nodes {
+		details, _ := detailsMap(node.Details)
+		if ownedItem(details) {
+			rows = append(rows, row(node.Name, node.Type, details, "topology"))
+		}
+		for _, component := range node.InternalComponents {
+			componentDetails, _ := detailsMap(component.Details)
+			if ownedItem(componentDetails) {
+				rows = append(rows, row(component.Name, component.Type, componentDetails, node.Name))
+			}
 		}
 	}
 	return encodeCSV(rows)

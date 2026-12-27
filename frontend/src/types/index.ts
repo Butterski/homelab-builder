@@ -108,6 +108,8 @@ export interface UserPreferences {
   theme?: string;
   themeSettings?: ThemeSettings;
   edgePreferences?: Partial<EdgePreferences>;
+  /** Electricity rate per kWh and its ISO currency code, for the power costs. */
+  energy?: { rate: number; currency: string };
 }
 
 export interface User {

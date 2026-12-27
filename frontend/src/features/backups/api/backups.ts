@@ -64,16 +64,16 @@ export const backupsApi = {
 
 /**
  * The backup report of the open build, asked again for every saved revision.
- * Called only by the open panel, once the build is loaded.
+ * Called only by an open panel, once the build is loaded; `active` false keeps it idle.
  */
-export function useBackupReport() {
+export function useBackupReport(active = true) {
   const buildId = useBuilderStore(state => state.currentBuildId);
   const revision = useBuilderStore(state => state.currentRevision);
   const ready = useBuilderStore(state => state.buildStatus === 'ready');
   return useQuery({
     queryKey: ['backups', buildId, revision],
     queryFn: () => backupsApi.get(buildId!),
-    enabled: ready && !!buildId,
+    enabled: active && ready && !!buildId,
     staleTime: Infinity,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === buildId ? previous : undefined,

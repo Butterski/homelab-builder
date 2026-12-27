@@ -215,6 +215,9 @@ func (s *AuthService) UpdatePreferences(userID uuid.UUID, prefs map[string]inter
 	if err := normalizeThemePreferences(existingPrefs); err != nil {
 		return nil, err
 	}
+	if err := normalizeUserPreferences(existingPrefs); err != nil {
+		return nil, err
+	}
 
 	if err := s.saveUserPreferences(user, existingPrefs); err != nil {
 		return nil, err

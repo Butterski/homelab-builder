@@ -6,6 +6,9 @@ import { Activity, ChevronDown, ChevronUp, Cpu, HardDrive, Package } from 'lucid
 import { cn } from '../../../lib/utils';
 import { isComputeNode } from '../../../lib/hardware-config';
 import { getVmResourceUsage, hostStorageGb } from '../lib/resource-usage';
+import { buildPowerWatts } from '../lib/power-totals';
+import { useAuth } from '../../auth/hooks/use-auth';
+import { energyOf, formatMoney, monthlyCost } from '../../../lib/energy';
 
 // Helper to safely parse strings like "16GB" to numbers
 const parseSpec = (val?: string | number): number => {
@@ -59,17 +62,9 @@ export const LiveResourceDashboard = memo(function LiveResourceDashboard() {
     let usedCpuThreads = 0;
     let usedStorageGb = 0;
 
-    let totalPowerDraw = 0;
+    const totalPowerDraw = buildPowerWatts(hardwareNodes);
 
     hardwareNodes.forEach(node => {
-      // Calculate Power
-      totalPowerDraw += node.power_draw || 0;
-      if (node.internal_components) {
-        node.internal_components.forEach(comp => {
-          totalPowerDraw += comp.power_draw || 0;
-        });
-      }
-
       if (!isComputeNode(node.type)) return;
 
       // Capacity based on node details
@@ -126,9 +121,8 @@ export const LiveResourceDashboard = memo(function LiveResourceDashboard() {
     };
   }, [hardwareNodes]);
 
-  const [costPerKwh, setCostPerKwh] = useState<number>(0.15); // e.g. $0.15 / kWh
-  // Calculate running cost 24/7 for a month (730 hours)
-  const monthlyCost = (stats.totalPowerDraw / 1000) * 730 * costPerKwh;
+  const { user } = useAuth();
+  const energy = energyOf(user?.preferences);
 
   if (!stats.hasCompute && stats.totalPowerDraw === 0) return null;
 
@@ -211,27 +205,10 @@ export const LiveResourceDashboard = memo(function LiveResourceDashboard() {
                   </span>
                   <span className="font-mono font-medium">{stats.totalPowerDraw} W</span>
                 </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="flex items-center gap-1.5 text-muted-foreground whitespace-nowrap">
-                    Cost/kWh
-                  </span>
-                  <div className="flex items-center">
-                    <span className="text-muted-foreground mr-1">$</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="w-16 bg-background border px-1 py-0.5 rounded text-right font-mono"
-                      value={costPerKwh}
-                      onChange={e => setCostPerKwh(parseFloat(e.target.value) || 0)}
-                      onClick={e => e.stopPropagation()}
-                    />
-                  </div>
-                </div>
                 <div className="flex justify-between items-center text-xs uppercase font-bold text-muted-foreground bg-muted/30 p-2 rounded-md">
                   <span>Est. Monthly</span>
                   <span className="text-foreground tracking-wide font-mono">
-                    ${monthlyCost.toFixed(2)} / mo
+                    {formatMoney(monthlyCost(stats.totalPowerDraw, energy.rate), energy.currency)} / mo
                   </span>
                 </div>
               </div>

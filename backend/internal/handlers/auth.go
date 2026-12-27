@@ -106,6 +106,10 @@ func (h *AuthHandler) UpdatePreferences(c *gin.Context) {
 	}
 
 	user, err := h.service.UpdatePreferences(userID, input.Preferences)
+	if errors.Is(err, services.ErrInvalidPreferences) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	respondThemeUpdate(c, user, err)
 }
 

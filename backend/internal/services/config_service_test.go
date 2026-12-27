@@ -3,6 +3,7 @@ package services
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -263,5 +264,29 @@ func TestConfigService_RouterPackagesStayOutOfCompose(t *testing.T) {
 				t.Fatalf("manifest warns about a router package (%q):\n%s", wrong, manifest)
 			}
 		}
+	}
+}
+
+// Hardware linked to an inventory item is already owned: it leaves the
+// shopping list for a file of its own, and the list ends with its total.
+func TestExportShoppingList_OwnedHardwareAndTotals(t *testing.T) {
+	build := models.Build{Nodes: []models.Node{
+		{Name: "Router", Type: "router", Details: json.RawMessage(`{"price_est":120,"currency":"EUR"}`)},
+		{Name: "Mini PC", Type: "minipc", Details: json.RawMessage(`{"inventory_item_id":"item-1","inventory_label":"Lenovo M75q","price_est":300,"currency":"EUR"}`),
+			InternalComponents: []models.NodeComponent{
+				{Name: "SSD", Type: "disk", Details: json.RawMessage(`{"price_est":"80","currency":"EUR"}`)},
+			}},
+		{Name: "Wall socket", Type: "power_outlet"},
+	}}
+	shopping := string(exportShoppingList(build))
+	owned := string(exportOwnedHardware(build))
+	if strings.Contains(shopping, "\nMini PC,") || strings.Contains(shopping, "Wall socket") {
+		t.Errorf("owned hardware or a wall socket is on the shopping list:\n%s", shopping)
+	}
+	if !strings.HasSuffix(shopping, "TOTAL,,,,200,EUR,\n") {
+		t.Errorf("the shopping list does not end with its total:\n%s", shopping)
+	}
+	if !strings.Contains(owned, "Mini PC,minipc,,Lenovo M75q,1,topology") || strings.Contains(owned, "Router") {
+		t.Errorf("owned hardware file is wrong:\n%s", owned)
 	}
 }
