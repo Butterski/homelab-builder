@@ -28,7 +28,8 @@ import {
 import { useBuilderStore } from '../store/builder-store';
 import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
-import { stepCableBusY } from '../lib/cable-path';
+import { outsideEnds, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
+import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
 import { getSmartEdge, svgDrawSmoothLinePath } from '@tisoap/react-flow-smart-edge';
@@ -140,6 +141,19 @@ export function CustomEdge({
 
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
+  // An end on a device in a rack runs inside the rack along its channels and
+  // trays (lib/rack/cables.ts); only the part between racks and cards is drawn
+  // in the cable's own style. What it needs of its racks comes in its data.
+  const rackRoute = rackRouteOf(data?.[RACK_CABLE_KEY] as RackCable | undefined, {
+    sourceHandle: sourceHandleId,
+    targetHandle: targetHandleId,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourceAt: sourceNode?.internals.positionAbsolute,
+    targetAt: targetNode?.internals.positionAbsolute,
+  });
 
   let sx = sourceX;
   let sy = sourceY;
@@ -149,22 +163,32 @@ export function CustomEdge({
   let targetPos = targetPosition;
 
   // 1. Determine Logical Connection Points
-  // Floating avoids exact port handles and goes straight for the closest bounding box wall
+  // Floating avoids exact port handles and goes straight for the closest
+  // bounding box wall. A device in a rack keeps its handle.
   if (sourceNode && targetNode && edgePreferences.connectionStyle === 'floating') {
     const params = getEdgeParams(sourceNode, targetNode);
 
     // Always pin strictly on switches/routers as they have specific ETH port numbering
-    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router') {
+    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router' && !sourceNode.parentId) {
       sx = params.sx;
       sy = params.sy;
       sourcePos = params.sourcePos;
     }
 
-    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router') {
+    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router' && !targetNode.parentId) {
       tx = params.tx;
       ty = params.ty;
       targetPos = params.targetPos;
     }
+  }
+  if (rackRoute && !rackRoute.inside) {
+    const ends = outsideEnds(
+      rackRoute,
+      { x: sx, y: sy, position: sourcePos },
+      { x: tx, y: ty, position: targetPos },
+    );
+    ({ x: sx, y: sy, position: sourcePos } = ends.source);
+    ({ x: tx, y: ty, position: targetPos } = ends.target);
   }
 
   // 2. Determine the SVG line style primitive function
@@ -196,7 +220,7 @@ export function CustomEdge({
   // 3. Smart routing goes around devices; when it is boxed in, or in direct
   // mode, the cable takes the plain path.
   const smartPath =
-    edgePreferences.routingEngine === 'smart'
+    edgePreferences.routingEngine === 'smart' && !rackRoute?.inside
       ? getSmartEdge({
           sourceX: sx,
           sourceY: sy,
@@ -211,11 +235,19 @@ export function CustomEdge({
           },
         })
       : null;
+  const outside = rackRoute?.inside
+    ? null
+    : smartPath && !(smartPath instanceof Error)
+      ? smartPath
+      : getFallbackPathObj();
   const {
-    svgPathString: finalEdgePath,
-    edgeCenterX: labelX,
-    edgeCenterY: labelY,
-  } = smartPath && !(smartPath instanceof Error) ? smartPath : getFallbackPathObj();
+    path: finalEdgePath,
+    labelX,
+    labelY,
+  } = rackCablePath(
+    rackRoute,
+    outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
+  );
 
   const onEdgeClick = (evt: MouseEvent) => {
     evt.stopPropagation();
@@ -265,9 +297,10 @@ export function CustomEdge({
           : vlan.color || SPEED_COLORS[speed] || '#f97316';
 
   const updateEdgeData = (patch: Record<string, string>) => {
-    // The badge is drawn from the graph, not stored with the cable.
+    // The badge and the racks are drawn from the graph, not stored with the cable.
     const stored = { ...data };
     delete stored[CABLE_BADGE_KEY];
+    delete stored[RACK_CABLE_KEY];
     updateEdge(id, { data: { ...stored, ...patch } });
   };
 

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
 import type { BuildKind } from '../../../types';
 import type { Build } from '../../builder/api/builds';
+import type { RackFace, RackHalf, RackSide, RackWidth } from '../../builder/lib/rack/geometry';
 
 export type GalleryStatus = 'pending' | 'approved' | 'rejected';
 
@@ -28,6 +29,10 @@ export interface GalleryNode {
   x: number;
   y: number;
   parent_id?: string;
+  /** A rack: its height in units, its width in inches, and the faces it is drawn with. */
+  rack?: { size: number; width: RackWidth; faces: RackFace[] };
+  /** A device mounted in a rack; `slot` is null until it has a unit. */
+  mount?: { slot: number | null; units: number; face: RackFace; half: RackHalf | null; side: RackSide | null };
 }
 
 export interface GalleryEdge {

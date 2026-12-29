@@ -60,14 +60,26 @@ export function NodeAssetField({ node }: { node: HardwareNode }) {
   );
 
   const link = (target: InventoryItem) => {
-    const asset = inventoryItemToDragData(target).details;
+    const { rack_units: height, ...asset } = inventoryItemToDragData(target).details;
     const current = latestDetails(node.id);
     // The machine says what it is made of; what the plan already says of the
     // device's role (ports in use, rack slot, what it routes) stays.
+    const mounted = !!node.parent_id;
     updateHardware(node.id, {
-      details: { ...asset, ...current, inventory_item_id: target.id, inventory_label: target.name },
+      details: {
+        ...asset,
+        ...(height !== undefined && !mounted ? { rack_units: height } : {}),
+        ...current,
+        inventory_item_id: target.id,
+        inventory_label: target.name,
+      },
       ...(node.mac_address ? {} : { mac_address: target.mac_addresses[0] }),
     });
+    // A mounted device takes the machine's height only where it fits in its rack.
+    if (mounted && height !== undefined && current.rack_units === undefined) {
+      const refused = useBuilderStore.getState().updateMount(node.id, { units: Number(height) });
+      if (refused) toast.info(`${refused}; ${node.name} keeps its height.`);
+    }
     toast.success(`${node.name} is your ${target.name}.`);
   };
 

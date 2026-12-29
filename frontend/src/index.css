@@ -42,8 +42,11 @@
   .app-count,
   .is-figure,
   .node-port-count,
-  .rack-node-figure,
-  .rack-node-u-label {
+  .rack-card-figures,
+  .rack-card-unit,
+  .rack-panel-address,
+  .rack-drop-label,
+  .rack-card-refusal {
     font-variant-ligatures: none;
   }
 }
@@ -1150,148 +1153,594 @@
   fill: var(--foreground);
 }
 
-/* ─── Rack Node ────────────────────────────────────────────────────────────── */
-
-/* A rack is drawn in the theme's colours, so it reads in light, dark and
-   coloured themes alike. */
-.rack-node-container {
-  background: var(--card);
-  border: 2px solid var(--border);
-  border-radius: 8px;
-  overflow: visible;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+/* ─── Racks ──────────────────────────────────────────────────────────────────
+   A rack is an elevation to scale (lib/rack/geometry.ts): 1U is 26 px. Every
+   shade comes from the theme, so it reads in light, dark and coloured themes:
+   the frame is a step off the canvas, the rails a step towards the text colour,
+   the side channels a step towards the canvas. Holes, fingers, hairlines and
+   screws are repeating backgrounds, never an element each. Nothing animates. */
+.rack-card,
+.rack-panel,
+.rack-strip {
+  --rack-frame: color-mix(in oklab, var(--card) 94%, var(--foreground) 6%);
+  --rack-rail: color-mix(in oklab, var(--card) 86%, var(--foreground) 14%);
+  --rack-duct: color-mix(in oklab, var(--background) 92%, var(--foreground) 4%);
+  --rack-duct-gap: color-mix(in oklab, var(--background) 80%, var(--foreground) 10%);
+  --rack-hole: var(--background);
+  --rack-edge: color-mix(in oklab, var(--border) 85%, var(--foreground) 15%);
+  --rack-line: color-mix(in oklab, var(--border) 80%, transparent);
+  --rack-panel-bg: color-mix(in oklab, var(--card) 88%, var(--foreground) 12%);
 }
 
-.rack-node-container:hover {
-  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
-}
-
-.rack-node-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  box-sizing: border-box;
-  padding: 0 8px 0 10px;
-  background: var(--muted);
-  border-bottom: 1px solid var(--border);
-  border-radius: 6px 6px 0 0;
-}
-
-.rack-node-header-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.rack-node-icon {
-  width: 16px;
-  height: 16px;
-  color: #a78bfa;
-  flex-shrink: 0;
-}
-
-.rack-node-name,
-.rack-node-meta {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* Clear of the uplink cable, which comes down at half the width of a card. */
-  max-width: 100px;
-}
-
-.rack-node-name {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--foreground);
-}
-
-.rack-node-meta {
-  font-size: 10px;
-  line-height: 1.25;
-  color: var(--muted-foreground);
-}
-
-.rack-node-figure {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.rack-node-capacity-warn {
-  color: var(--status-warn);
-}
-
-.rack-node-body {
-  display: flex;
-  position: relative;
-}
-
-.rack-node-rail {
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--border);
-  background: var(--muted);
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.rack-node-u-label {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 8px;
-  font-family: var(--font-mono);
-  color: var(--muted-foreground);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  box-sizing: border-box;
-}
-
-.rack-node-slots {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-}
-
-.rack-node-slot {
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  box-sizing: border-box;
-  transition: background-color 0.15s ease;
-}
-
-.rack-node-slot-even {
-  background: color-mix(in srgb, var(--muted) 35%, transparent);
-}
-
-.rack-node-slot:hover {
-  background: color-mix(in srgb, #8b5cf6 6%, transparent);
-}
-
-/* Override React Flow group node styles for racks */
 .react-flow__node-rack {
   padding: 0 !important;
   border: none !important;
   background: transparent !important;
   box-shadow: none !important;
-  border-radius: 8px !important;
+  border-radius: 6px !important;
 }
 
-.react-flow__node-rack.selected .rack-node-container {
-  border-color: #8b5cf6 !important;
-  box-shadow:
-    0 0 0 3px rgba(139, 92, 246, 0.2),
-    0 4px 12px rgba(0, 0, 0, 0.2) !important;
+.rack-card {
+  position: relative;
+  box-sizing: border-box;
+  background: var(--rack-frame);
+  border: 1px solid var(--rack-edge);
+  border-radius: 6px;
+  color: var(--foreground);
 }
 
-/* A device in a rack keeps to the units it is mounted in (its height is set
-   inline); what does not fit is in its panel. */
-.hardware-node-racked {
-  box-shadow: none;
+.rack-card.is-selected {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
+
+.rack-card-header {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  padding: 7px 12px 0;
+  border-bottom: 1px solid var(--rack-edge);
+}
+
+.rack-card-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.rack-card-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #7c3aed;
+}
+
+.rack-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rack-card-figures {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rack-card-figures .is-warn {
+  color: var(--status-warn);
+}
+
+/* At the top of the tray, clear of the cables that run along its lower part. */
+.rack-card-face-name {
+  position: absolute;
+  font-size: 9px;
+  line-height: 9px;
+  color: var(--muted-foreground);
+}
+
+.rack-card-face,
+.rack-card-duct,
+.rack-card-rail,
+.rack-card-rows {
+  position: absolute;
+}
+
+.rack-card-duct,
+.rack-card-rail,
+.rack-card-rows {
+  top: 0;
+  bottom: 0;
+}
+
+/* A side channel: cable fingers every 9 px. */
+.rack-card-duct {
+  background: repeating-linear-gradient(to bottom, var(--rack-duct) 0 7px, var(--rack-duct-gap) 7px 9px);
+}
+
+/* Three square holes per unit. */
+.rack-card-rail {
+  background-color: var(--rack-rail);
+  background-image:
+    linear-gradient(to bottom, var(--rack-hole) 0 3px, transparent 3px),
+    linear-gradient(to bottom, var(--rack-hole) 0 3px, transparent 3px),
+    linear-gradient(to bottom, var(--rack-hole) 0 3px, transparent 3px);
+  background-repeat: repeat-y;
+  background-size: 3px 26px;
+}
+
+.rack-card-rail-left {
+  background-position: 2px 4px, 2px 12px, 2px 20px;
+}
+
+.rack-card-rail-right {
+  background-position: 15px 4px, 15px 12px, 15px 20px;
+}
+
+.rack-card-unit {
+  position: absolute;
+  left: 4px;
+  right: 0;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+/* A faint dashed hairline at the top of every unit row. */
+.rack-card-rows {
+  background-image: linear-gradient(to bottom, var(--rack-line) 1px, transparent 1px);
+  background-size: 100% 26px;
+  mask-image: linear-gradient(to right, #000 3px, transparent 3px);
+  mask-size: 6px 100%;
+}
+
+/* Accessories: neutral plates, never a type's colour. */
+.rack-item {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--rack-edge);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--rack-frame) 60%, var(--rack-rail));
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  cursor: grab;
+}
+
+.rack-item.is-picked {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.rack-item.is-clashing {
+  border-color: var(--destructive);
+}
+
+.rack-item-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rack-item-keystones {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.rack-item-keystone-row {
+  height: 5px;
+  background: repeating-linear-gradient(
+    to right,
+    var(--rack-hole) 0 calc(var(--keystone-pitch) - 2px),
+    transparent calc(var(--keystone-pitch) - 2px) var(--keystone-pitch)
+  );
+}
+
+.rack-item-vents {
+  flex: none;
+  width: 60px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: repeating-linear-gradient(to right, var(--rack-line) 0 16px, transparent 16px 22px);
+}
+
+.rack-item-shelf {
+  align-items: flex-start;
+  padding-top: 3px;
+  border-style: dashed;
+  background: transparent;
+}
+
+.rack-item-ledge {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  border-top: 1px solid var(--rack-edge);
+  background: var(--rack-rail);
+}
+
+.rack-item-rings {
+  flex: 1;
+  height: 10px;
+  opacity: 0.6;
+  background: radial-gradient(circle, transparent 3px, var(--muted-foreground) 3.5px, transparent 4.5px) 0 50% / 18px 10px repeat-x;
+}
+
+.rack-item-bristles {
+  flex: 1;
+  height: 8px;
+  opacity: 0.45;
+  border-radius: 1px;
+  background: repeating-linear-gradient(to right, var(--muted-foreground) 0 1px, transparent 1px 3px);
+}
+
+/* A full-depth device seen from the other face. */
+.rack-shadow {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px dashed var(--rack-edge);
+  border-radius: 3px;
+  background: repeating-linear-gradient(45deg, var(--rack-line) 0 4px, transparent 4px 8px);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.rack-card-refusal {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding-top: 1px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 9px;
+  white-space: nowrap;
+  color: var(--destructive);
+}
+
+/* Where something dragged over the rack would go. */
+.rack-drop {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  border: 1.5px dashed var(--primary);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+  pointer-events: none;
+}
+
+.rack-drop.is-refused {
+  border-color: var(--destructive);
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+}
+
+.rack-drop-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+  color: var(--primary);
+}
+
+.rack-drop.is-refused .rack-drop-label {
+  color: var(--destructive);
+}
+
+.rack-drop.is-strip {
+  padding: 0;
+}
+
+.rack-drop.is-strip .rack-drop-label {
+  position: absolute;
+  top: 2px;
+}
+
+.rack-drop.is-strip-left .rack-drop-label {
+  left: 14px;
+}
+
+.rack-drop.is-strip-right .rack-drop-label {
+  right: 14px;
+}
+
+/* A mounted device: its front panel, exactly the size of its units. */
+.rack-panel,
+.rack-strip {
+  position: relative;
+  box-sizing: border-box;
+  border: 1px solid var(--rack-edge);
+  background: var(--rack-panel-bg);
+  color: var(--foreground);
+}
+
+.rack-panel {
+  border-radius: 3px;
+}
+
+.rack-strip {
+  border-radius: 2px;
+}
+
+/* A 2px edge in the PDU's colour on the outer side, its sockets on the side facing the equipment. */
+.rack-strip::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--node-accent);
+}
+
+.rack-strip.is-left::before {
+  left: 0;
+}
+
+.rack-strip.is-right::before {
+  right: 0;
+}
+
+.rack-strip-name {
+  position: absolute;
+  top: 3px;
+  writing-mode: vertical-rl;
+  font-size: 7px;
+  font-weight: 600;
+  line-height: 6px;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+
+.rack-strip.is-left .rack-strip-name {
+  left: 2px;
+}
+
+.rack-strip.is-right .rack-strip-name {
+  right: 2px;
+}
+
+.rack-panel.is-selected,
+.rack-strip.is-selected {
+  outline: 2px solid var(--node-accent);
+  outline-offset: 1px;
+}
+
+.rack-panel-warning {
+  border-color: var(--color-orange-500);
+}
+
+.rack-panel-danger {
+  border-color: var(--destructive);
+}
+
+/* The rack ears: the type's colour, a screw hole per unit. */
+.rack-panel-ear {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  background-color: color-mix(in oklab, var(--node-accent) 35%, transparent);
+  background-image: radial-gradient(circle at 50% 12px, var(--rack-hole) 1.5px, transparent 2px);
+  background-size: 100% 26px;
+}
+
+.rack-panel-ear-left {
+  left: -1px;
+  border-radius: 3px 0 0 3px;
+}
+
+.rack-panel-ear-right {
+  right: -1px;
+  border-radius: 0 3px 3px 0;
+}
+
+.rack-panel-text {
+  position: absolute;
+  left: 14px;
+  right: 26px;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rack-panel.is-tight .rack-panel-text {
+  left: 10px;
+  right: 20px;
+}
+
+.rack-panel-text.is-stacked {
+  top: 5px;
+  align-items: flex-start;
+}
+
+.rack-panel-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.rack-panel-lines,
+.rack-panel-meta {
+  display: flex;
+  min-width: 0;
+}
+
+.rack-panel-lines {
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rack-panel-meta {
+  align-items: center;
+  gap: 6px;
+}
+
+.rack-panel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.rack-panel-address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+
+.rack-panel-chip {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 9px;
+  line-height: 13px;
+  color: var(--muted-foreground);
+}
+
+.rack-panel-light {
+  position: absolute;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-ok);
+}
+
+.rack-panel-light.is-warn {
+  background: var(--status-warn);
+}
+
+.rack-panel-light.is-danger {
+  background: var(--destructive);
+}
+
+/* Drive bays, one per disk, as many as fit. */
+.rack-panel-bays {
+  position: absolute;
+  top: 5px;
+  bottom: 11px;
+  background: repeating-linear-gradient(to right, var(--rack-hole) 0 18px, transparent 18px 21px);
+  border-radius: 2px;
+}
+
+.rack-panel-load {
+  position: absolute;
+  right: 26px;
+  bottom: 12px;
+  width: 70px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.rack-panel-load > span {
+  display: block;
+  height: 100%;
+  background: var(--status-ok);
+}
+
+/* Outputs along the bottom edge; a cabled one is lit in its VLAN, role or power colour. */
+.rack-panel-port {
+  position: absolute;
+  bottom: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--rack-edge);
+  border-radius: 1px;
+  background: var(--rack-hole);
+}
+
+.rack-panel-port.is-cabled {
+  border-color: var(--port-color, var(--status-ok));
+  background: color-mix(in oklab, var(--port-color, var(--status-ok)) 35%, var(--rack-hole));
+}
+
+.rack-strip-socket {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--rack-edge);
+  border-radius: 1px;
+  background: var(--rack-hole);
+}
+
+.rack-strip.is-left .rack-strip-socket {
+  right: 0;
+}
+
+.rack-strip.is-right .rack-strip-socket {
+  left: 0;
+}
+
+.rack-strip-socket.is-cabled {
+  border-color: #ef4444;
+  background: color-mix(in oklab, #ef4444 35%, var(--rack-hole));
+}
+
+/* The handles of a panel sit exactly where panelHandles() puts them. */
+.rack-panel-handle.react-flow__handle {
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--background);
+  border-radius: 1px;
+  background: var(--muted-foreground);
+}
+
+.rack-panel-handle-power.react-flow__handle {
+  background: color-mix(in oklab, #ef4444 60%, var(--muted-foreground));
+}
+
+.rack-panel-handle.is-cabled.react-flow__handle {
+  background: var(--foreground);
+}
+
+.rack-panel-handle-power.is-cabled.react-flow__handle {
+  background: #ef4444;
+}
+
 
 /* ── Reviewing an LLM proposal ─────────────────────────────────────────────
    While a proposal is reviewed the canvas (`.is-reviewing`) draws the build as

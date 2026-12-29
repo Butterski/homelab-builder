@@ -14,6 +14,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 )
 
@@ -214,17 +215,68 @@ func exportPortMap(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
 	return encodeCSV(rows)
 }
 
+// exportRackPlan lists what each rack holds: devices and accessories, by
+// rack name (then id), front before rear, from the top of the rack down.
 func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
-	rows := [][]string{{"rack", "device", "type", "position_u", "rack_units"}}
+	type line struct {
+		rack, rackID, face string
+		slot, order        int
+		row                []string
+	}
+	devices := map[uuid.UUID][]rack.Device{}
 	for _, node := range build.Nodes {
-		if node.ParentID == nil {
+		if node.ParentID == nil || nodes[*node.ParentID].Type != "rack" {
 			continue
 		}
 		details, _ := detailsMap(node.Details)
-		rows = append(rows, []string{
-			nodes[*node.ParentID].Name, node.Name, node.Type,
-			detailString(details, "rack_position"), detailString(details, "rack_units"),
-		})
+		devices[*node.ParentID] = append(devices[*node.ParentID], rack.Device{ID: node.ID.String(), Name: node.Name, Type: node.Type, Details: details})
+	}
+	var lines []line
+	for _, rackNode := range build.Nodes {
+		if rackNode.Type != "rack" {
+			continue
+		}
+		details, _ := detailsMap(rackNode.Details)
+		spec := rack.SpecOf(details)
+		add := func(face string, slot int, position, name, kind string, units int) {
+			lines = append(lines, line{rack: rackNode.Name, rackID: rackNode.ID.String(), face: face, slot: slot, order: len(lines),
+				row: []string{rackNode.Name, face, position, name, kind, strconv.Itoa(units)}})
+		}
+		for _, item := range spec.Items {
+			add(item.Face, item.Slot, rack.UnitLabel(spec, item.Slot, item.Units), item.Label, item.Kind, item.Units)
+		}
+		for _, d := range devices[rackNode.ID] {
+			m := rack.MountOf(d.Type, d.Details)
+			slot, position := spec.Size, "unplaced"
+			if m.Slot != nil {
+				slot = *m.Slot
+				position = rack.UnitLabel(spec, slot, m.Units)
+			}
+			if m.Side != "" {
+				position = "side " + m.Side
+			}
+			add(m.Face, slot, position, d.Name, d.Type, m.Units)
+		}
+	}
+	sort.SliceStable(lines, func(i, j int) bool {
+		a, b := lines[i], lines[j]
+		if a.rack != b.rack {
+			return a.rack < b.rack
+		}
+		if a.rackID != b.rackID {
+			return a.rackID < b.rackID
+		}
+		if a.face != b.face {
+			return a.face == rack.Front
+		}
+		if a.slot != b.slot {
+			return a.slot < b.slot
+		}
+		return a.order < b.order
+	})
+	rows := [][]string{{"rack", "face", "position", "device", "type", "units"}}
+	for _, l := range lines {
+		rows = append(rows, l.row)
 	}
 	return encodeCSV(rows)
 }

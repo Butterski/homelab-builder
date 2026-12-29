@@ -113,6 +113,12 @@ describe('placing an item on a canvas', () => {
     });
   });
 
+  it('places a mini rack at its size and width', () => {
+    const rack = item({ id: 'mini', name: 'Mini rack', type: 'rack', specs: { rack_size: 9, rack_width: 10 } });
+    expect(inventoryItemToDragData(rack).details).toMatchObject({ rack_size: 9, rack_width: 10 });
+    expect(itemFacts(rack)).toEqual(['9U', '10-inch']);
+  });
+
   it('turns a kit of memory into one component that says how many modules it is', () => {
     const component = itemAsComponent(ramKit, 2);
     expect(component).toMatchObject({
@@ -208,6 +214,10 @@ describe('placing an item on a canvas', () => {
       power_draw: 35,
     });
     expect(nodeToInventoryInput(host({ type: 'server' })).type).toBe('server_v2');
+    expect(nodeToInventoryInput(host({ type: 'rack', details: { rack_size: 9, rack_width: 10 } })).specs).toMatchObject({
+      rack_size: 9,
+      rack_width: 10,
+    });
     expect(canBeInventoried('switch')).toBe(true);
     expect(canBeInventoried('lan_table')).toBe(false);
     expect(canBeInventoried('disk')).toBe(false);

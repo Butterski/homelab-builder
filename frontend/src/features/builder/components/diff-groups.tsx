@@ -5,6 +5,7 @@ import { useBuilderStore } from '../store/builder-store';
 import type { ConnectionDiff, FieldChange, ProposalDiff } from '../api/proposals';
 import { buildKindInfo } from '../../gaming/lib/kind';
 import type { BuildKind, PowerCircuit } from '../../../types';
+import { RACK_ITEM_KINDS, isRackItemKind } from '../lib/rack/geometry';
 
 const PLAN_LABELS: Record<string, string> = {
   kind: 'Planned as',
@@ -28,10 +29,38 @@ const ASSET_LABELS: Record<string, string> = {
   notes: 'Notes',
 };
 
+/** Where a rack and what is mounted in it stand. */
+const RACK_LABELS: Record<string, string> = {
+  'details.rack_size': 'Rack height (U)',
+  'details.rack_width': 'Rack width (inches)',
+  'details.rack_numbering': 'Units numbered from',
+  'details.rack_show_rear': 'Show the rear',
+  'details.rack_items': 'Rack accessories',
+  // A move inside a rack: the backend reports the units, half and face as one value.
+  rack_position: 'Place in the rack',
+  'details.rack_units': 'Height in the rack (U)',
+  'details.rack_depth': 'Depth',
+  'details.rack_mount': 'Mounted as',
+  'details.rack_side': 'Side channel',
+};
+
+/** A value as the row shows it: rack accessories by name, rather than as stored. */
+function shownValue(field: string, value: unknown): string {
+  if (field !== 'details.rack_items' || !Array.isArray(value)) return formatValue(value);
+  return value
+    .map(item => {
+      const entry = (item ?? {}) as { label?: unknown; kind?: unknown };
+      return typeof entry.label === 'string' && entry.label ? entry.label : isRackItemKind(entry.kind) ? RACK_ITEM_KINDS[entry.kind].label : '';
+    })
+    .filter(Boolean)
+    .join(', ') || 'none';
+}
+
 function fieldLabel(field: string): string {
   return (
     PLAN_LABELS[field] ??
     ASSET_LABELS[field] ??
+    RACK_LABELS[field] ??
     field.replace(/^details\./, '').replace(/_/g, ' ')
   );
 }
@@ -107,9 +136,9 @@ function Row({
         {shownChanges(changes).map(change => (
           <span key={change.field} className="block text-xs text-muted-foreground">
             <span className="text-foreground/80">{fieldLabel(change.field)}:</span>{' '}
-            <span className="line-through opacity-70">{formatValue(change.before)}</span>
+            <span className="line-through opacity-70">{shownValue(change.field, change.before)}</span>
             {' → '}
-            <span className="text-foreground">{formatValue(change.after)}</span>
+            <span className="text-foreground">{shownValue(change.field, change.after)}</span>
           </span>
         ))}
       </span>

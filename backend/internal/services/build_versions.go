@@ -431,7 +431,7 @@ func (s *BuildVersionService) Restore(buildID, versionID, userID uuid.UUID, revi
 		}
 		input.Revision = revision
 		input.Name = current.Name
-		return s.builds.SaveAndCalculateTx(tx, buildID, userID, input, s.ip)
+		return s.builds.SaveSnapshotTx(tx, buildID, userID, input, s.ip)
 	})
 	if err != nil {
 		return nil, err

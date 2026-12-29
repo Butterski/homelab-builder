@@ -12,6 +12,8 @@ import {
   tableSizes,
 } from './lan-party-plan';
 import type { GameServerAnswers, LanPartyAnswers, Plan } from './types';
+import { mountOf, mountRect, rackSpecOf, unitLabel } from '../rack/geometry';
+import { facesOf } from '../rack/occupancy';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -462,5 +464,27 @@ describe('buildHomelabPlan', () => {
     expect(pools[0].disks).toEqual(nas.internal_components.map(disk => disk.id));
     expect(new Set(pools[0].disks).size).toBe(4);
     expect(poolUsableGb('raidz2', diskSizes(nas as unknown as HardwareNode, pools[0]))).toBe(8000);
+  });
+
+  it('mounts the core gear of a rack plan at real units, where the canvas draws them', () => {
+    const plan = buildHomelabPlan(
+      { goals: ['media', 'network'], footprint: 'rack', budget: 'enthusiast', reliability: 'resilient', name: 'Lab' },
+      [],
+    );
+    const rack = plan.nodes.find(node => node.type === 'rack')!;
+    const spec = rackSpecOf(rack.details);
+    expect(spec.items).toMatchObject([{ kind: 'patch_panel', slot: 1, ports: 24 }]);
+    const mounted = plan.nodes.filter(node => node.parent_id === rack.id);
+    const units = Object.fromEntries(
+      mounted.map(node => [node.type, unitLabel(spec, node.details.rack_position as number, node.details.rack_units as number)]),
+    );
+    expect(units).toEqual({ switch: 'U12', router: 'U10', server_v2: 'U8–U9', nas: 'U6–U7', ups: 'U1–U2' });
+    // The secondary mini PC and the access point stand outside the rack.
+    expect(plan.nodes.filter(node => node.type === 'minipc' || node.type === 'access_point').every(node => !node.parent_id)).toBe(true);
+    const faces = facesOf(spec, mounted);
+    for (const node of mounted) {
+      const rect = mountRect(spec, faces, mountOf(node.type, node.details))!;
+      expect({ x: node.x, y: node.y }, node.name).toEqual({ x: rect.x, y: rect.y });
+    }
   });
 });

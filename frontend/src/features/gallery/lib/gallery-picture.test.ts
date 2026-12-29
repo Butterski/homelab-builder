@@ -1,19 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { rackHeightPx } from '../../builder/components/rack-node-constants';
+import { mountRect, rackBox } from '../../builder/lib/rack/geometry';
 import { galleryPicture } from './gallery-picture';
 
 describe('galleryPicture', () => {
-  it('draws a rack as tall as the devices in it, not at the default 24 units', () => {
+  it('draws a rack at its size and every device at its unit, as the canvas does', () => {
     const picture = galleryPicture({
       nodes: [
-        { id: 'rack', type: 'rack', x: 0, y: 0 },
-        { id: 'server', type: 'server_v2', x: 28, y: 40, parent_id: 'rack' },
-        // A 4U UPS in slot 2 ends at the sixth unit.
-        { id: 'ups', type: 'ups', x: 28, y: 220, parent_id: 'rack' },
+        { id: 'rack', type: 'rack', x: 100, y: 50, rack: { size: 12, width: 10, faces: ['front', 'rear'] } },
+        {
+          id: 'server',
+          type: 'server_v2',
+          // Stored positions are stale; the mount says where it is.
+          x: 0,
+          y: 0,
+          parent_id: 'rack',
+          mount: { slot: 2, units: 2, face: 'front', half: null, side: null },
+        },
+        {
+          id: 'pi',
+          type: 'sbc',
+          x: 0,
+          y: 0,
+          parent_id: 'rack',
+          mount: { slot: 0, units: 1, face: 'rear', half: 'right', side: null },
+        },
+        // No unit yet: it goes in at the bottom, where the canvas puts it.
+        { id: 'ups', type: 'ups', x: 0, y: 0, parent_id: 'rack', mount: { slot: null, units: 2, face: 'front', half: null, side: null } },
       ],
-      edges: [],
+      edges: [{ source: 'server', target: 'pi', type: 'ethernet' }],
     });
-    const rack = picture?.cards.find(card => card.nodeId === 'rack');
-    expect(rack?.height).toBe(rackHeightPx(6));
+    const cards = new Map(picture?.cards.map(card => [card.nodeId, card]));
+    const rack = cards.get('rack')!;
+    const spec = { width: 10 as const };
+    const faces = ['front', 'rear'] as const;
+
+    expect({ width: rack.width, height: rack.height }).toEqual(rackBox({ size: 12, width: 10 }, faces));
+    const expectAt = (id: string, mount: Parameters<typeof mountRect>[2]) => {
+      const rect = mountRect(spec, faces, mount)!;
+      expect(cards.get(id), id).toMatchObject({ x: rack.x + rect.x, y: rack.y + rect.y, width: rect.width, height: rect.height });
+    };
+    expectAt('server', { slot: 2, units: 2, face: 'front', half: null, depth: 'full', side: null });
+    expectAt('pi', { slot: 0, units: 1, face: 'rear', half: 'right', depth: 'half', side: null });
+    expectAt('ups', { slot: 10, units: 2, face: 'front', half: null, depth: 'full', side: null });
   });
 });

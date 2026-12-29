@@ -21,6 +21,8 @@ export type InventorySpecs = {
   rack_units?: number;
   /** A rack: how many units it holds. */
   rack_size?: number;
+  /** A rack: 19-inch, or a 10-inch mini rack. */
+  rack_width?: 10 | 19;
 };
 
 /** One place an item is planned: a device of a build, or a component inside one. */

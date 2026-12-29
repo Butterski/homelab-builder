@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 )
 
@@ -190,7 +191,7 @@ func TestApplyOps_RefsAutoHandlesAndLayout(t *testing.T) {
 		t.Fatalf("position must snap to the grid: %v,%v", nas.X, nas.Y)
 	}
 	for _, other := range result.Input.Nodes {
-		if other.ID != nasID && nodeBox(other).overlaps(nodeBox(nas)) {
+		if other.ID != nasID && nodeBox(other, result.Input.Nodes).overlaps(nodeBox(nas, result.Input.Nodes)) {
 			t.Fatalf("NAS at %v,%v overlaps %s at %v,%v", nas.X, nas.Y, other.Name, other.X, other.Y)
 		}
 	}
@@ -253,7 +254,7 @@ func TestApplyOps_ReplayPlacesNewNodesOnTheCurrentCanvas(t *testing.T) {
 	replayed := mustApply(t, rearranged, result.Resolved...)
 	after := findNode(t, replayed.Input, nasID)
 	for _, other := range replayed.Input.Nodes {
-		if other.ID != nasID && nodeBox(other).overlaps(nodeBox(after)) {
+		if other.ID != nasID && nodeBox(other, replayed.Input.Nodes).overlaps(nodeBox(after, replayed.Input.Nodes)) {
 			t.Fatalf("NAS at %v,%v landed on %s at %v,%v", after.X, after.Y, other.Name, other.X, other.Y)
 		}
 	}
@@ -573,66 +574,6 @@ func TestApplyOps_PowerFeedsUseSockets(t *testing.T) {
 
 // ─── Racks ───────────────────────────────────────────────────────────────────
 
-func TestApplyOps_RackMountingIsFirstFit(t *testing.T) {
-	f := newOpsFixture()
-	result := mustApply(t, f.base,
-		TopologyOp{Op: "add_node", Ref: "rack", Type: "rack", Name: strPtr("Lab Rack"), Details: map[string]any{"rack_size": float64(6)}},
-		TopologyOp{Op: "update_node", Node: f.server, Parent: strPtr("rack")},                            // 2U at slot 0
-		TopologyOp{Op: "add_node", Ref: "nas", Type: "nas", Parent: strPtr("rack")},                      // 2U at slot 2
-		TopologyOp{Op: "add_node", Ref: "pdu", Type: "pdu", Parent: strPtr("rack"), RackSlot: numPtr(5)}, // 1U pinned
-	)
-	rackID := result.Refs["rack"]
-
-	server := findNode(t, result.Input, f.server)
-	if server.ParentID == nil || *server.ParentID != rackID || server.X != 28 || server.Y != 40 || server.Details["rack_position"] != 0 {
-		t.Fatalf("server not mounted at the top: %+v", server)
-	}
-	nas := findNode(t, result.Input, result.Refs["nas"])
-	if nas.Y != 40+2*90 || nas.Details["rack_position"] != 2 {
-		t.Fatalf("NAS should take the first gap (slot 2): %+v", nas)
-	}
-	if pdu := findNode(t, result.Input, result.Refs["pdu"]); pdu.Details["rack_position"] != 5 {
-		t.Fatalf("pinned slot ignored: %+v", pdu)
-	}
-
-	// One free U is left (slot 4); a 2U device no longer fits.
-	if opErr := applyError(t, result.Input, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "router", Parent: strPtr(rackID)}); !strings.Contains(opErr.Message, "is full") {
-		t.Fatalf("unexpected error: %+v", opErr)
-	}
-	if opErr := applyError(t, result.Input, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "switch", Parent: strPtr(rackID), RackSlot: numPtr(2)}); !strings.Contains(opErr.Message, "no room") {
-		t.Fatalf("unexpected error: %+v", opErr)
-	}
-	if opErr := applyError(t, result.Input, ApplyOptions{}, TopologyOp{Op: "update_node", Node: rackID, Details: map[string]any{"rack_size": float64(4)}}); !strings.Contains(opErr.Message, "cannot shrink") {
-		t.Fatalf("unexpected error: %+v", opErr)
-	}
-	if opErr := applyError(t, result.Input, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "rack", Parent: strPtr(rackID)}); !strings.Contains(opErr.Message, "inside other racks") {
-		t.Fatalf("unexpected error: %+v", opErr)
-	}
-	if opErr := applyError(t, result.Input, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "nas", Parent: strPtr(f.sw)}); !strings.Contains(opErr.Message, "not a rack") {
-		t.Fatalf("unexpected error: %+v", opErr)
-	}
-
-	// Un-racking restores an absolute canvas position.
-	rack := findNode(t, result.Input, rackID)
-	unracked := mustApply(t, result.Input, TopologyOp{Op: "update_node", Node: f.server, Parent: strPtr("")})
-	server = findNode(t, unracked.Input, f.server)
-	if server.ParentID != nil || server.X != rack.X+28 || server.Y != rack.Y+40 {
-		t.Fatalf("unexpected position after un-racking: %+v (rack at %v,%v)", server, rack.X, rack.Y)
-	}
-	if _, exists := server.Details["rack_position"]; exists {
-		t.Fatal("rack_position must be cleared when a device leaves its rack")
-	}
-
-	// Removing a rack removes what is mounted in it, as on the canvas.
-	removed := mustApply(t, result.Input, TopologyOp{Op: "remove_node", Node: rackID})
-	if len(removed.Input.Nodes) != 2 {
-		t.Fatalf("rack children should be removed, %d nodes left", len(removed.Input.Nodes))
-	}
-	if len(removed.Input.Edges) != 1 {
-		t.Fatalf("cables to removed devices should go too, %d left", len(removed.Input.Edges))
-	}
-}
-
 // ─── Virtual machines, services and components ───────────────────────────────
 
 func TestApplyOps_VMRules(t *testing.T) {
@@ -802,7 +743,7 @@ func TestApplyOps_CPUNodeAndRackSize(t *testing.T) {
 	if cpu.Type != "cpu" || cpu.Name != "CPU" {
 		t.Fatalf("unexpected CPU node: %+v", cpu)
 	}
-	if got := rackUnitsOf(NodeDTO{Type: "cpu", Details: map[string]any{}}); got != 1 {
+	if got := rack.DeviceUnits("cpu", map[string]any{}); got != 1 {
 		t.Fatalf("CPU default rack size = %dU, want 1U", got)
 	}
 }
@@ -900,7 +841,7 @@ func TestApplyOps_LayoutSpreadsUnconnectedNodes(t *testing.T) {
 	nodes := result.Input.Nodes
 	for i := range nodes {
 		for j := i + 1; j < len(nodes); j++ {
-			if nodeBox(nodes[i]).overlaps(nodeBox(nodes[j])) {
+			if nodeBox(nodes[i], nodes).overlaps(nodeBox(nodes[j], nodes)) {
 				t.Fatalf("%s and %s overlap at %v,%v / %v,%v", nodes[i].Name, nodes[j].Name, nodes[i].X, nodes[i].Y, nodes[j].X, nodes[j].Y)
 			}
 		}

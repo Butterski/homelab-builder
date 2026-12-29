@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge } from '@xyflow/react';
 import type { HardwareNode } from '@/types';
-import { cableRows, interfaceRows } from './table-rows';
+import { cableRows, deviceRows, interfaceRows } from './table-rows';
 
 const node = (id: string, type: HardwareNode['type'], details: HardwareNode['details'] = {}): HardwareNode => ({
   id,
@@ -55,5 +55,32 @@ describe('table rows', () => {
     expect(uplink?.address).toBe('203.0.113.7');
     const unknown = interfaceRows([{ ...router, details: {} }], []).find(row => row.kind === 'uplink');
     expect(unknown?.address).toBe('');
+  });
+
+  it('says where a mounted device sits in its rack, as the rails number it', () => {
+    const rack = { ...node('rack', 'rack', { rack_size: 24 }), name: 'Main rack' };
+    const mounted = (id: string, type: HardwareNode['type'], details: HardwareNode['details']) => ({
+      ...node(id, type, details),
+      parent_id: 'rack',
+    });
+    const rows = deviceRows(
+      [
+        rack,
+        mounted('srv', 'server', { rack_position: 11, rack_units: 2 }),
+        mounted('back', 'switch', { rack_position: 0, rack_face: 'rear' }),
+        mounted('pi', 'sbc', { rack_position: 3, rack_half: 'right' }),
+        mounted('pdu', 'pdu', { rack_mount: 'side', rack_side: 'left', rack_position: 0, rack_units: 24 }),
+        mounted('ups', 'ups', {}),
+      ],
+      [],
+    );
+    expect(Object.fromEntries(rows.map(row => [row.id, row.rack]))).toEqual({
+      rack: '',
+      srv: 'Main rack · U12–U13',
+      back: 'Main rack · U24 · rear',
+      pi: 'Main rack · U21 · right half',
+      pdu: 'Main rack · side',
+      ups: 'Main rack · U1–U2',
+    });
   });
 });

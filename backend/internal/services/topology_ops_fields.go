@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/Butterski/homelab-builder/backend/internal/wiring"
 	"github.com/google/uuid"
 )
@@ -86,7 +88,18 @@ func catalogHardwareDetails(hardware *models.HardwareComponent) (map[string]any,
 	if ports, ok := ParsePortCount(spec["ports"]); ok {
 		details["ports"] = ports
 	}
-	if units, ok := parseRackUnits(spec); ok {
+	if hardware.Category == "rack" {
+		// A rack's units are its size; its width spec says 10 or 19 inches.
+		delete(details, "units")
+		delete(details, "rack_units")
+		if units, ok := parseRackUnits(spec); ok && units <= rack.MaxSize {
+			details["rack_size"] = units
+		}
+		delete(details, "width")
+		if rackWidthOf(spec["width"]) == 10 {
+			details["rack_width"] = 10
+		}
+	} else if units, ok := parseRackUnits(spec); ok {
 		details["rack_units"] = units
 	}
 	delete(details, "poe_budget")
@@ -105,6 +118,23 @@ func catalogHardwareDetails(hardware *models.HardwareComponent) (map[string]any,
 	}
 	return details, power
 }
+
+// rackWidthOf reads a rack's width spec ("10\"", "10 inch", 10); 19 when it says nothing else.
+func rackWidthOf(value any) int {
+	switch v := value.(type) {
+	case float64:
+		if v == 10 {
+			return 10
+		}
+	case string:
+		if match := rackWidthPattern.FindStringSubmatch(v); match != nil {
+			return 10
+		}
+	}
+	return 19
+}
+
+var rackWidthPattern = regexp.MustCompile(`^\s*10(\.0)?\s*(?:"|''|in|inch|inches|-inch)?\s*$`)
 
 func parseRackUnits(spec map[string]any) (int, bool) {
 	for _, key := range []string{"rack_units", "units"} {
@@ -172,6 +202,20 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 	if key == "poe_powered" && (nodeType == nodeTypeInternet || nodeType == "rack" || wiring.IsPowerSource(nodeType)) {
 		return nil, errors.New("details.poe_powered only applies to networked devices")
 	}
+	switch key {
+	case "rack_width", "rack_numbering", "rack_show_rear":
+		if nodeType != "rack" {
+			return nil, fmt.Errorf("details.%s only applies to rack nodes", key)
+		}
+	case "rack_mount", "rack_side":
+		if !rack.CanMountAtSide(nodeType) {
+			return nil, fmt.Errorf("details.%s only applies to a PDU", key)
+		}
+	case "rack_depth":
+		if !rack.IsRackable(nodeType) {
+			return nil, fmt.Errorf("details.rack_depth: a %s cannot be mounted in a rack", nodeType)
+		}
+	}
 	if numberDetailKeys[key] {
 		number, ok := asNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
@@ -211,12 +255,16 @@ func cleanDetailValue(key string, value any, nodeType string) (any, error) {
 			if nodeType != "rack" {
 				return nil, errors.New("details.rack_size only applies to rack nodes")
 			}
-			if number < 1 || number > maxRackSizeU || number != math.Trunc(number) {
-				return nil, fmt.Errorf("details.rack_size must be a whole number from 1 to %d", maxRackSizeU)
+			if number < 1 || number > rack.MaxSize || number != math.Trunc(number) {
+				return nil, fmt.Errorf("details.rack_size must be a whole number from 1 to %d", rack.MaxSize)
 			}
 		case "rack_units":
-			if number < 1 || number > maxRackSizeU || number != math.Trunc(number) {
-				return nil, fmt.Errorf("details.rack_units must be a whole number from 1 to %d", maxRackSizeU)
+			if number < 1 || number > rack.MaxSize || number != math.Trunc(number) {
+				return nil, fmt.Errorf("details.rack_units must be a whole number from 1 to %d", rack.MaxSize)
+			}
+		case "rack_width":
+			if number != 10 && number != 19 {
+				return nil, errors.New("details.rack_width must be 19 or 10 (inches)")
 			}
 		}
 		return number, nil

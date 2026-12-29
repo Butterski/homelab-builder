@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -63,15 +63,19 @@ type TopologyOp struct {
 	Target    string  `json:"target,omitempty"`
 	Parent    *string `json:"parent,omitempty"`
 
-	Type       string         `json:"type,omitempty"`
-	Name       *string        `json:"name,omitempty"`
-	Details    map[string]any `json:"details,omitempty"`
-	IP         *string        `json:"ip,omitempty"`
-	PowerDraw  *float64       `json:"power_draw,omitempty"`
-	X          *float64       `json:"x,omitempty"`
-	Y          *float64       `json:"y,omitempty"`
-	RackSlot   *float64       `json:"rack_slot,omitempty"`
-	HardwareID string         `json:"hardware_id,omitempty"`
+	Type      string         `json:"type,omitempty"`
+	Name      *string        `json:"name,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
+	IP        *string        `json:"ip,omitempty"`
+	PowerDraw *float64       `json:"power_draw,omitempty"`
+	X         *float64       `json:"x,omitempty"`
+	Y         *float64       `json:"y,omitempty"`
+	// RackU is the lowest unit number a mounted device takes, as printed on
+	// its rack; RackFace and RackHalf say which face and half it is on.
+	RackU      *float64 `json:"rack_u,omitempty"`
+	RackFace   *string  `json:"rack_face,omitempty"`
+	RackHalf   *string  `json:"rack_half,omitempty"`
+	HardwareID string   `json:"hardware_id,omitempty"`
 
 	ConnectionType   *string `json:"connection_type,omitempty"`
 	Speed            *string `json:"speed,omitempty"`
@@ -185,7 +189,8 @@ var defaultNodeNames = map[string]string{
 // dhcp_locked is the key address_mode replaced.
 var reservedDetailKeys = map[string]bool{
 	"virtual_network": true, "interfaces": true, "wan_ip": true,
-	"lan_gateway_ip": true, "lan_subnet": true, "rack_position": true,
+	"lan_gateway_ip": true, "lan_subnet": true, "rack_position": true, "rack_items": true,
+	"rack_face": true, "rack_half": true,
 	"dhcp_pool": true, "port_config": true, "vlans": true, "port_networks": true, "power_load": true, "poe_load": true,
 	"address_mode": true, "address_plan": true, "dhcp_locked": true,
 	"storage_pools": true,
@@ -200,6 +205,7 @@ var numberDetailKeys = map[string]bool{
 	"uplink_down_mbps": true, "uplink_up_mbps": true,
 	"nic_count":    true,
 	"poe_budget_w": true, "battery_wh": true,
+	"rack_width": true,
 }
 
 var boolDetailKeys = map[string]bool{
@@ -207,7 +213,7 @@ var boolDetailKeys = map[string]bool{
 	"firewall_enabled": true, "hypervisor_enabled": true, "app_host_enabled": true,
 	"storage_enabled": true, "managed": true,
 	"bmc": true, "holds_data": true,
-	"poe_powered": true,
+	"poe_powered": true, "rack_show_rear": true,
 }
 
 var enumDetailKeys = map[string][]string{
@@ -215,6 +221,10 @@ var enumDetailKeys = map[string][]string{
 	"server_profile": {"general", "hypervisor", "storage", "gateway"},
 	"category":       deviceCategories,
 	"uplink_kind":    {"fiber", "cable", "dsl", "cellular", "satellite", "fixed_wireless", "other"},
+	"rack_numbering": {"bottom", "top"},
+	"rack_depth":     {"full", "half"},
+	"rack_mount":     {"side"},
+	"rack_side":      {"left", "right"},
 }
 
 var rackUnitPattern = regexp.MustCompile(`(?i)(\d+)\s*u`)
@@ -229,6 +239,8 @@ type topologyEditor struct {
 	opts     ApplyOptions
 	refs     map[string]string
 	refKinds map[string]string
+	// allowedClashes are the rack overlaps the base graph already held.
+	allowedClashes map[string]bool
 	// pending lists nodes waiting for automatic placement.
 	pending []string
 }
@@ -247,10 +259,11 @@ func ApplyTopologyOps(base SyncGraphInput, ops []TopologyOp, opts ApplyOptions) 
 		return nil, err
 	}
 	editor := &topologyEditor{
-		graph:    graph,
-		opts:     opts,
-		refs:     map[string]string{},
-		refKinds: map[string]string{},
+		graph:          graph,
+		opts:           opts,
+		refs:           map[string]string{},
+		refKinds:       map[string]string{},
+		allowedClashes: rackClashKeys(base.Nodes),
 	}
 
 	resolved := make([]TopologyOp, len(ops))
@@ -275,6 +288,9 @@ func ApplyTopologyOps(base SyncGraphInput, ops []TopologyOp, opts ApplyOptions) 
 		return nil, &OpError{Index: -1, Message: err.Error()}
 	}
 	if err := validateEdgeEndpoints(editor.graph.Nodes, editor.graph.Edges); err != nil {
+		return nil, &OpError{Index: -1, Message: err.Error()}
+	}
+	if err := validateRacks(editor.graph.Nodes, editor.allowedClashes); err != nil {
 		return nil, &OpError{Index: -1, Message: err.Error()}
 	}
 	return &AppliedTopology{Input: editor.graph, Resolved: resolved, Refs: editor.refs}, nil
@@ -584,6 +600,9 @@ func (ed *topologyEditor) addNode(op TopologyOp) (TopologyOp, error) {
 			return op, err
 		}
 	}
+	if err := checkRackDetails(&node); err != nil {
+		return op, err
+	}
 	ed.graph.Nodes = append(ed.graph.Nodes, node)
 	nodeIdx := len(ed.graph.Nodes) - 1
 
@@ -592,11 +611,13 @@ func (ed *topologyEditor) addNode(op TopologyOp) (TopologyOp, error) {
 	resolved.Type = nodeType
 	switch {
 	case op.Parent != nil && strings.TrimSpace(*op.Parent) != "":
-		rackID, err := ed.rackNode(nodeIdx, *op.Parent, op.RackSlot)
+		rackID, err := ed.rackNode(nodeIdx, *op.Parent, op)
 		if err != nil {
 			return op, err
 		}
 		resolved.Parent = &rackID
+	case op.RackU != nil || op.RackFace != nil || op.RackHalf != nil:
+		return op, errors.New("rack_u, rack_face and rack_half need parent set to a rack")
 	case op.X != nil && op.Y != nil:
 		ed.graph.Nodes[nodeIdx].X = snapToGrid(*op.X)
 		ed.graph.Nodes[nodeIdx].Y = snapToGrid(*op.Y)
@@ -627,6 +648,7 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 		node.Name = name
 	}
 	if len(op.Details) > 0 {
+		before := maps.Clone(node.Details)
 		if err := mergeDetails(node.Details, op.Details, node.Type); err != nil {
 			return op, err
 		}
@@ -654,21 +676,18 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 			}
 		}
 		if node.Type == "rack" {
-			size := rackSizeOf(*node)
-			for _, child := range ed.graph.Nodes {
-				if child.ParentID != nil && *child.ParentID == id && rackSlotOf(child)+rackUnitsOf(child) > size {
-					return op, fmt.Errorf("rack %q cannot shrink to %dU: %q sits in slots %d-%d", node.Name, size, child.Name, rackSlotOf(child), rackSlotOf(child)+rackUnitsOf(child)-1)
-				}
+			if err := ed.reshapeRack(nodeIdx, before); err != nil {
+				return op, err
 			}
 		}
 		if node.ParentID != nil {
-			// A changed height must still fit where the device sits.
-			if rackIdx := ed.nodeIndex(*node.ParentID); rackIdx >= 0 {
-				slot := rackSlotOf(*node)
-				if _, err := allocateRackSlot(ed.graph.Nodes, ed.graph.Nodes[rackIdx], id, node.Name, rackUnitsOf(*node), &slot); err != nil {
-					return op, err
-				}
+			// A changed height, depth or mount must still fit where the device sits.
+			if err := ed.checkMountFits(nodeIdx); err != nil {
+				return op, err
 			}
+			relayoutRack(ed.graph.Nodes, *node.ParentID)
+		} else if err := checkRackDetails(node); err != nil {
+			return op, err
 		}
 	}
 	if err := ed.applyPortConfig(node.Type, node.Details, op.PortConfig); err != nil {
@@ -693,16 +712,15 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 
 	switch {
 	case op.Parent != nil && strings.TrimSpace(*op.Parent) == "":
+		if op.RackU != nil || op.RackFace != nil || op.RackHalf != nil {
+			return op, errors.New("rack_u, rack_face and rack_half need parent set to a rack")
+		}
 		if node.ParentID != nil {
-			if rackIdx := ed.nodeIndex(*node.ParentID); rackIdx >= 0 {
-				node.X += ed.graph.Nodes[rackIdx].X
-				node.Y += ed.graph.Nodes[rackIdx].Y
-			}
-			node.ParentID = nil
-			delete(node.Details, "rack_position")
+			ed.unmount(nodeIdx)
 		}
 		if op.X != nil && op.Y != nil {
 			node.X, node.Y = snapToGrid(*op.X), snapToGrid(*op.Y)
+			ed.dropPending(id)
 		}
 	case op.Parent != nil:
 		rackID, err := ed.resolveNode(*op.Parent, "parent")
@@ -710,22 +728,23 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 			return op, err
 		}
 		resolved.Parent = &rackID
-		alreadyThere := node.ParentID != nil && *node.ParentID == rackID
-		if !alreadyThere || op.RackSlot != nil {
-			if _, err := ed.rackNode(nodeIdx, rackID, op.RackSlot); err != nil {
-				return op, err
-			}
+		// Repeating the rack a device already sits in is not a new mount.
+		if node.ParentID != nil && *node.ParentID == rackID && op.RackU == nil && op.RackFace == nil && op.RackHalf == nil {
+			break
 		}
-	case op.RackSlot != nil:
+		if _, err := ed.rackNode(nodeIdx, rackID, op); err != nil {
+			return op, err
+		}
+	case op.RackU != nil || op.RackFace != nil || op.RackHalf != nil:
 		if node.ParentID == nil {
 			return op, fmt.Errorf("%q is not in a rack; set parent to a rack to mount it", node.Name)
 		}
-		if _, err := ed.rackNode(nodeIdx, *node.ParentID, op.RackSlot); err != nil {
+		if _, err := ed.rackNode(nodeIdx, *node.ParentID, op); err != nil {
 			return op, err
 		}
 	case op.X != nil || op.Y != nil:
 		if node.ParentID != nil {
-			return op, fmt.Errorf("%q is mounted in a rack; move it with rack_slot or set parent to \"\" first", node.Name)
+			return op, fmt.Errorf("%q is mounted in a rack; move it with rack_u or set parent to \"\" first", node.Name)
 		}
 		if op.X != nil {
 			node.X = snapToGrid(*op.X)
@@ -735,39 +754,6 @@ func (ed *topologyEditor) updateNode(op TopologyOp) (TopologyOp, error) {
 		}
 	}
 	return resolved, nil
-}
-
-// rackNode mounts a node in a rack and returns the rack's id.
-func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, slot *float64) (string, error) {
-	rackID, err := ed.resolveNode(parentToken, "parent")
-	if err != nil {
-		return "", err
-	}
-	rack := ed.graph.Nodes[ed.nodeIndex(rackID)]
-	node := &ed.graph.Nodes[nodeIdx]
-	if rack.Type != "rack" {
-		return "", fmt.Errorf("parent %q is a %s, not a rack", rack.Name, rack.Type)
-	}
-	if node.Type == "rack" {
-		return "", errors.New("racks cannot be placed inside other racks")
-	}
-	if floorNodeTypes[node.Type] {
-		return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
-	}
-	var requested *int
-	if slot != nil {
-		value := int(math.Round(*slot))
-		requested = &value
-	}
-	chosen, err := allocateRackSlot(ed.graph.Nodes, rack, node.ID, node.Name, rackUnitsOf(*node), requested)
-	if err != nil {
-		return "", err
-	}
-	node.ParentID = &rackID
-	node.X, node.Y = rackSlotPosition(chosen)
-	node.Details["rack_position"] = chosen
-	ed.dropPending(node.ID)
-	return rackID, nil
 }
 
 func (ed *topologyEditor) dropPending(id string) {

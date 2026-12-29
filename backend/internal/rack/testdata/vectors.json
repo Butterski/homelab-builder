@@ -1,0 +1,1257 @@
+{
+  "racks": [
+    {
+      "details": {},
+      "spec": {
+        "size": 24,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": []
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 328,
+        "height": 702
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 702
+      }
+    },
+    {
+      "details": {
+        "rack_size": 12
+      },
+      "spec": {
+        "size": 12,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": []
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 328,
+        "height": 390
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 390
+      }
+    },
+    {
+      "details": {
+        "rack_size": 42,
+        "rack_width": 10,
+        "rack_numbering": "top"
+      },
+      "spec": {
+        "size": 42,
+        "width": 10,
+        "numbering": "top",
+        "showRear": false,
+        "items": []
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 208,
+        "height": 1170
+      },
+      "box_with_rear": {
+        "width": 444,
+        "height": 1170
+      }
+    },
+    {
+      "details": {
+        "rack_size": 0
+      },
+      "spec": {
+        "size": 24,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": []
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 328,
+        "height": 702
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 702
+      }
+    },
+    {
+      "details": {
+        "rack_size": 61,
+        "rack_width": 23,
+        "rack_numbering": "sideways",
+        "rack_show_rear": "yes"
+      },
+      "spec": {
+        "size": 24,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": []
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 328,
+        "height": 702
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 702
+      }
+    },
+    {
+      "details": {
+        "rack_size": 9,
+        "rack_show_rear": true
+      },
+      "spec": {
+        "size": 9,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": true,
+        "items": []
+      },
+      "faces": [
+        "front",
+        "rear"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 684,
+        "height": 312
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 312
+      }
+    },
+    {
+      "details": {
+        "rack_size": 6,
+        "rack_items": [
+          {
+            "id": "pp",
+            "kind": "patch_panel",
+            "position": 0,
+            "units": 1,
+            "ports": 48
+          },
+          {
+            "id": "bl",
+            "kind": "blank",
+            "position": 5,
+            "label": "  Vent  ",
+            "face": "rear",
+            "half": "left"
+          },
+          {
+            "id": "xx",
+            "kind": "mystery",
+            "position": 1
+          },
+          {
+            "kind": "shelf",
+            "position": 1
+          },
+          {
+            "id": "sh",
+            "kind": "shelf",
+            "position": 9,
+            "units": 3
+          },
+          {
+            "id": "pp2",
+            "kind": "patch_panel",
+            "position": 2,
+            "ports": 500
+          }
+        ]
+      },
+      "spec": {
+        "size": 6,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": [
+          {
+            "id": "pp",
+            "kind": "patch_panel",
+            "label": "Patch panel",
+            "slot": 0,
+            "units": 1,
+            "face": "front",
+            "half": null,
+            "ports": 48
+          },
+          {
+            "id": "bl",
+            "kind": "blank",
+            "label": "Vent",
+            "slot": 5,
+            "units": 1,
+            "face": "rear",
+            "half": "left",
+            "ports": 0
+          },
+          {
+            "id": "sh",
+            "kind": "shelf",
+            "label": "Shelf",
+            "slot": 3,
+            "units": 3,
+            "face": "front",
+            "half": null,
+            "ports": 0
+          },
+          {
+            "id": "pp2",
+            "kind": "patch_panel",
+            "label": "Patch panel",
+            "slot": 2,
+            "units": 1,
+            "face": "front",
+            "half": null,
+            "ports": 96
+          }
+        ]
+      },
+      "faces": [
+        "front",
+        "rear"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 684,
+        "height": 234
+      },
+      "box_with_rear": {
+        "width": 684,
+        "height": 234
+      }
+    }
+  ],
+  "mounts": [
+    {
+      "type": "server",
+      "details": {},
+      "mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "full",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    },
+    {
+      "type": "server",
+      "details": {
+        "rack_position": 3,
+        "rack_units": 1,
+        "rack_face": "rear",
+        "rack_depth": "half"
+      },
+      "mount": {
+        "slot": 3,
+        "units": 1,
+        "face": "rear",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": {
+        "x": 39,
+        "y": 141,
+        "width": 250,
+        "height": 24
+      },
+      "rect_19_both": {
+        "x": 395,
+        "y": 141,
+        "width": 250,
+        "height": 24
+      },
+      "rect_10_both": {
+        "x": 275,
+        "y": 141,
+        "width": 130,
+        "height": 24
+      }
+    },
+    {
+      "type": "switch",
+      "details": {
+        "rack_position": 0
+      },
+      "mount": {
+        "slot": 0,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": {
+        "x": 39,
+        "y": 63,
+        "width": 250,
+        "height": 24
+      },
+      "rect_19_both": {
+        "x": 39,
+        "y": 63,
+        "width": 250,
+        "height": 24
+      },
+      "rect_10_both": {
+        "x": 39,
+        "y": 63,
+        "width": 130,
+        "height": 24
+      }
+    },
+    {
+      "type": "ups",
+      "details": {
+        "rack_position": -1
+      },
+      "mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "full",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    },
+    {
+      "type": "nas",
+      "details": {
+        "rack_position": 2.5,
+        "rack_units": 0
+      },
+      "mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "full",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    },
+    {
+      "type": "minipc",
+      "details": {
+        "rack_position": 4,
+        "rack_half": "right"
+      },
+      "mount": {
+        "slot": 4,
+        "units": 1,
+        "face": "front",
+        "half": "right",
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": {
+        "x": 165,
+        "y": 167,
+        "width": 124,
+        "height": 24
+      },
+      "rect_19_both": {
+        "x": 165,
+        "y": 167,
+        "width": 124,
+        "height": 24
+      },
+      "rect_10_both": {
+        "x": 105,
+        "y": 167,
+        "width": 64,
+        "height": 24
+      }
+    },
+    {
+      "type": "pdu",
+      "details": {
+        "rack_mount": "side",
+        "rack_side": "left",
+        "rack_units": 20,
+        "rack_position": 0,
+        "rack_half": "left"
+      },
+      "mount": {
+        "slot": 0,
+        "units": 20,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": "left"
+      },
+      "rect_19_front": {
+        "x": 1,
+        "y": 63,
+        "width": 10,
+        "height": 518
+      },
+      "rect_19_both": {
+        "x": 1,
+        "y": 63,
+        "width": 10,
+        "height": 518
+      },
+      "rect_10_both": {
+        "x": 1,
+        "y": 63,
+        "width": 10,
+        "height": 518
+      }
+    },
+    {
+      "type": "pdu",
+      "details": {
+        "rack_mount": "side",
+        "rack_position": 2
+      },
+      "mount": {
+        "slot": 2,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": "right"
+      },
+      "rect_19_front": {
+        "x": 317,
+        "y": 115,
+        "width": 10,
+        "height": 24
+      },
+      "rect_19_both": {
+        "x": 317,
+        "y": 115,
+        "width": 10,
+        "height": 24
+      },
+      "rect_10_both": {
+        "x": 197,
+        "y": 115,
+        "width": 10,
+        "height": 24
+      }
+    },
+    {
+      "type": "switch",
+      "details": {
+        "rack_mount": "side",
+        "rack_side": "left",
+        "rack_position": 1
+      },
+      "mount": {
+        "slot": 1,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": {
+        "x": 39,
+        "y": 89,
+        "width": 250,
+        "height": 24
+      },
+      "rect_19_both": {
+        "x": 39,
+        "y": 89,
+        "width": 250,
+        "height": 24
+      },
+      "rect_10_both": {
+        "x": 39,
+        "y": 89,
+        "width": 130,
+        "height": 24
+      }
+    },
+    {
+      "type": "pc",
+      "details": {
+        "rack_face": "sideways",
+        "rack_depth": "deep"
+      },
+      "mount": {
+        "slot": null,
+        "units": 4,
+        "face": "front",
+        "half": null,
+        "depth": "full",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    },
+    {
+      "type": "router",
+      "details": {},
+      "mount": {
+        "slot": null,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    },
+    {
+      "type": "modem",
+      "details": {
+        "rack_units": 3
+      },
+      "mount": {
+        "slot": null,
+        "units": 3,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "rect_19_front": null,
+      "rect_19_both": null,
+      "rect_10_both": null
+    }
+  ],
+  "labels": [
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "slot": 0,
+      "units": 1,
+      "label": "U12",
+      "span": {
+        "low": 12,
+        "high": 12
+      },
+      "slot_for_low": 0
+    },
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "slot": 0,
+      "units": 2,
+      "label": "U11–U12",
+      "span": {
+        "low": 11,
+        "high": 12
+      },
+      "slot_for_low": 0
+    },
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "slot": 11,
+      "units": 1,
+      "label": "U1",
+      "span": {
+        "low": 1,
+        "high": 1
+      },
+      "slot_for_low": 11
+    },
+    {
+      "size": 42,
+      "numbering": "bottom",
+      "slot": 20,
+      "units": 4,
+      "label": "U19–U22",
+      "span": {
+        "low": 19,
+        "high": 22
+      },
+      "slot_for_low": 20
+    },
+    {
+      "size": 12,
+      "numbering": "top",
+      "slot": 0,
+      "units": 1,
+      "label": "U1",
+      "span": {
+        "low": 1,
+        "high": 1
+      },
+      "slot_for_low": 0
+    },
+    {
+      "size": 12,
+      "numbering": "top",
+      "slot": 4,
+      "units": 3,
+      "label": "U5–U7",
+      "span": {
+        "low": 5,
+        "high": 7
+      },
+      "slot_for_low": 4
+    }
+  ],
+  "placements": [
+    {
+      "name": "lab",
+      "rack": {
+        "rack_size": 12,
+        "rack_items": [
+          {
+            "id": "pp",
+            "kind": "patch_panel",
+            "position": 1
+          }
+        ]
+      },
+      "devices": [
+        {
+          "id": "sw",
+          "name": "Core switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 0
+          }
+        },
+        {
+          "id": "srv",
+          "name": "Proxmox 1",
+          "type": "server",
+          "details": {
+            "rack_position": 2
+          }
+        },
+        {
+          "id": "nas",
+          "name": "NAS",
+          "type": "nas",
+          "details": {
+            "rack_position": 3
+          }
+        },
+        {
+          "id": "ups",
+          "name": "UPS",
+          "type": "ups",
+          "details": {}
+        },
+        {
+          "id": "pdu",
+          "name": "PDU",
+          "type": "pdu",
+          "details": {}
+        },
+        {
+          "id": "sw2",
+          "name": "Rear switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 0,
+            "rack_face": "rear"
+          }
+        },
+        {
+          "id": "m1",
+          "name": "Mini 1",
+          "type": "minipc",
+          "details": {
+            "rack_position": 6,
+            "rack_half": "left"
+          }
+        },
+        {
+          "id": "m2",
+          "name": "Mini 2",
+          "type": "minipc",
+          "details": {
+            "rack_position": 6,
+            "rack_half": "right"
+          }
+        },
+        {
+          "id": "m3",
+          "name": "Mini 3",
+          "type": "minipc",
+          "details": {}
+        },
+        {
+          "id": "vp1",
+          "name": "Vertical PDU",
+          "type": "pdu",
+          "details": {
+            "rack_mount": "side",
+            "rack_side": "right",
+            "rack_units": 6,
+            "rack_face": "rear",
+            "rack_position": 1
+          }
+        },
+        {
+          "id": "vp2",
+          "name": "Second PDU",
+          "type": "pdu",
+          "details": {
+            "rack_mount": "side",
+            "rack_side": "right",
+            "rack_units": 4,
+            "rack_face": "rear",
+            "rack_position": 4
+          }
+        }
+      ],
+      "clashes": [
+        [
+          "srv",
+          "nas"
+        ],
+        [
+          "vp1",
+          "vp2"
+        ]
+      ],
+      "placed": {
+        "ups": 10,
+        "pdu": 9,
+        "m3": 5
+      },
+      "used_front": 6,
+      "used_rear": 4
+    },
+    {
+      "name": "full",
+      "rack": {
+        "rack_size": 4
+      },
+      "devices": [
+        {
+          "id": "a",
+          "name": "A",
+          "type": "server",
+          "details": {
+            "rack_position": 0
+          }
+        },
+        {
+          "id": "b",
+          "name": "B",
+          "type": "server",
+          "details": {
+            "rack_position": 2
+          }
+        },
+        {
+          "id": "c",
+          "name": "C",
+          "type": "switch",
+          "details": {}
+        }
+      ],
+      "clashes": [],
+      "placed": {},
+      "used_front": 4,
+      "used_rear": 4
+    },
+    {
+      "name": "depth",
+      "rack": {
+        "rack_size": 6,
+        "rack_show_rear": true
+      },
+      "devices": [
+        {
+          "id": "f",
+          "name": "Front switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 1
+          }
+        },
+        {
+          "id": "r",
+          "name": "Rear switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 1,
+            "rack_face": "rear"
+          }
+        },
+        {
+          "id": "s",
+          "name": "Server",
+          "type": "server",
+          "details": {
+            "rack_position": 3,
+            "rack_face": "rear"
+          }
+        },
+        {
+          "id": "p",
+          "name": "Patch",
+          "type": "switch",
+          "details": {
+            "rack_position": 4
+          }
+        }
+      ],
+      "clashes": [
+        [
+          "s",
+          "p"
+        ]
+      ],
+      "placed": {},
+      "used_front": 3,
+      "used_rear": 3
+    },
+    {
+      "name": "mirror",
+      "rack": {
+        "rack_size": 6,
+        "rack_show_rear": true
+      },
+      "devices": [
+        {
+          "id": "n",
+          "name": "NAS",
+          "type": "nas",
+          "details": {
+            "rack_position": 0,
+            "rack_half": "left"
+          }
+        },
+        {
+          "id": "rl",
+          "name": "Rear left",
+          "type": "switch",
+          "details": {
+            "rack_position": 0,
+            "rack_face": "rear",
+            "rack_half": "left"
+          }
+        },
+        {
+          "id": "rr",
+          "name": "Rear right",
+          "type": "switch",
+          "details": {
+            "rack_position": 1,
+            "rack_face": "rear",
+            "rack_half": "right"
+          }
+        },
+        {
+          "id": "fr",
+          "name": "Front right",
+          "type": "minipc",
+          "details": {
+            "rack_position": 0,
+            "rack_half": "right"
+          }
+        }
+      ],
+      "clashes": [
+        [
+          "n",
+          "rr"
+        ]
+      ],
+      "placed": {},
+      "used_front": 2,
+      "used_rear": 2
+    }
+  ],
+  "free": [
+    {
+      "rack": "lab",
+      "want": {
+        "type": "server",
+        "details": {}
+      },
+      "preferred": 0,
+      "nearest": 7,
+      "first_top": 7,
+      "first_bottom": 10
+    },
+    {
+      "rack": "lab",
+      "want": {
+        "type": "switch",
+        "details": {}
+      },
+      "preferred": 6,
+      "nearest": 5,
+      "first_top": 5,
+      "first_bottom": 11
+    },
+    {
+      "rack": "lab",
+      "want": {
+        "type": "minipc",
+        "details": {
+          "rack_half": "left"
+        }
+      },
+      "preferred": 6,
+      "nearest": 5,
+      "first_top": 5,
+      "first_bottom": 11
+    },
+    {
+      "rack": "lab",
+      "want": {
+        "type": "nas",
+        "details": {
+          "rack_position": 3
+        }
+      },
+      "preferred": 3,
+      "ignore": "nas",
+      "nearest": 4,
+      "first_top": 4,
+      "first_bottom": 10
+    },
+    {
+      "rack": "full",
+      "want": {
+        "type": "switch",
+        "details": {}
+      },
+      "preferred": 1,
+      "nearest": null,
+      "first_top": null,
+      "first_bottom": null
+    },
+    {
+      "rack": "depth",
+      "want": {
+        "type": "switch",
+        "details": {
+          "rack_face": "rear"
+        }
+      },
+      "preferred": 4,
+      "nearest": 5,
+      "first_top": 0,
+      "first_bottom": 5
+    },
+    {
+      "rack": "depth",
+      "want": {
+        "type": "server",
+        "details": {}
+      },
+      "preferred": 0,
+      "nearest": null,
+      "first_top": null,
+      "first_bottom": null
+    },
+    {
+      "rack": "mirror",
+      "want": {
+        "type": "switch",
+        "details": {
+          "rack_face": "rear",
+          "rack_half": "right"
+        }
+      },
+      "preferred": 0,
+      "nearest": 2,
+      "first_top": 2,
+      "first_bottom": 5
+    },
+    {
+      "rack": "mirror",
+      "want": {
+        "type": "switch",
+        "details": {
+          "rack_face": "rear",
+          "rack_half": "left"
+        }
+      },
+      "preferred": 1,
+      "nearest": 1,
+      "first_top": 1,
+      "first_bottom": 5
+    },
+    {
+      "rack": "mirror",
+      "want": {
+        "type": "server",
+        "details": {
+          "rack_half": "right"
+        }
+      },
+      "preferred": 0,
+      "nearest": 1,
+      "first_top": 1,
+      "first_bottom": 4
+    }
+  ],
+  "resizes": [
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "to": 24,
+      "things": [
+        {
+          "id": "a",
+          "name": "Top switch",
+          "slot": 0,
+          "units": 1
+        },
+        {
+          "id": "b",
+          "name": "Server",
+          "slot": 6,
+          "units": 2
+        },
+        {
+          "id": "c",
+          "name": "UPS",
+          "slot": 10,
+          "units": 2
+        }
+      ],
+      "result": {
+        "slots": {
+          "a": 12,
+          "b": 18,
+          "c": 22
+        }
+      }
+    },
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "to": 6,
+      "things": [
+        {
+          "id": "a",
+          "name": "Top switch",
+          "slot": 0,
+          "units": 1
+        },
+        {
+          "id": "b",
+          "name": "Server",
+          "slot": 6,
+          "units": 2
+        },
+        {
+          "id": "c",
+          "name": "UPS",
+          "slot": 10,
+          "units": 2
+        }
+      ],
+      "result": {
+        "error": "Top switch would no longer fit in 6 units"
+      }
+    },
+    {
+      "size": 12,
+      "numbering": "bottom",
+      "to": 9,
+      "things": [
+        {
+          "id": "a",
+          "name": "Top switch",
+          "slot": 0,
+          "units": 1
+        },
+        {
+          "id": "b",
+          "name": "Server",
+          "slot": 6,
+          "units": 2
+        },
+        {
+          "id": "c",
+          "name": "UPS",
+          "slot": 10,
+          "units": 2
+        }
+      ],
+      "result": {
+        "error": "Top switch would no longer fit in 9 units"
+      }
+    },
+    {
+      "size": 12,
+      "numbering": "top",
+      "to": 8,
+      "things": [
+        {
+          "id": "a",
+          "name": "Top switch",
+          "slot": 0,
+          "units": 1
+        },
+        {
+          "id": "b",
+          "name": "Server",
+          "slot": 6,
+          "units": 2
+        },
+        {
+          "id": "c",
+          "name": "UPS",
+          "slot": 10,
+          "units": 2
+        }
+      ],
+      "result": {
+        "error": "UPS would no longer fit in 8 units"
+      }
+    },
+    {
+      "size": 12,
+      "numbering": "top",
+      "to": 5,
+      "things": [
+        {
+          "id": "a",
+          "name": "Top switch",
+          "slot": 0,
+          "units": 1
+        },
+        {
+          "id": "b",
+          "name": "Server",
+          "slot": 6,
+          "units": 2
+        },
+        {
+          "id": "c",
+          "name": "UPS",
+          "slot": 10,
+          "units": 2
+        }
+      ],
+      "result": {
+        "error": "Server would no longer fit in 5 units"
+      }
+    }
+  ],
+  "rackable": [
+    {
+      "type": "server",
+      "rackable": true
+    },
+    {
+      "type": "switch",
+      "rackable": true
+    },
+    {
+      "type": "pdu",
+      "rackable": true
+    },
+    {
+      "type": "ups",
+      "rackable": true
+    },
+    {
+      "type": "rack",
+      "rackable": false
+    },
+    {
+      "type": "vps",
+      "rackable": false
+    },
+    {
+      "type": "console",
+      "rackable": false
+    },
+    {
+      "type": "lan_table",
+      "rackable": false
+    },
+    {
+      "type": "cpu",
+      "rackable": false
+    },
+    {
+      "type": "gpu",
+      "rackable": false
+    },
+    {
+      "type": "disk",
+      "rackable": false
+    },
+    {
+      "type": "hba",
+      "rackable": false
+    },
+    {
+      "type": "pcie",
+      "rackable": false
+    },
+    {
+      "type": "ram",
+      "rackable": false
+    }
+  ]
+}

@@ -1,12 +1,13 @@
 package services
 
 import (
-	"fmt"
 	"math"
+
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 )
 
-// Canvas geometry, mirrored from the builder (rack-node-constants.ts and the
-// rendered node cards) so server-placed nodes land where a person would drop them.
+// Canvas geometry, mirrored from the builder (the rendered node cards; racks
+// come from package rack) so server-placed nodes land where a person would drop them.
 const (
 	layoutGrid        = 20.0
 	layoutStepX       = 280.0
@@ -15,21 +16,8 @@ const (
 	layoutNodeHeight  = 210.0
 	layoutOriginX     = 80.0
 	layoutOriginY     = 80.0
-	rackUnitHeightPx  = 90.0
-	rackWidthPx       = 280.0
-	rackHeaderPx      = 40.0
-	rackFooterPx      = 8.0
-	rackRailWidthPx   = 28.0
-	defaultRackSizeU  = 24
-	maxRackSizeU      = 60
 	layoutSearchSteps = 12
 )
-
-var defaultRackUnits = map[string]int{
-	"server": 2, "server_v2": 2, "firewall": 1, "vps": 1, "switch": 1, "router": 2,
-	"nas": 2, "pc": 4, "minipc": 1, "sbc": 1, "access_point": 1, "ups": 4, "pdu": 1,
-	"hba": 1, "gpu": 2, "cpu": 1, "disk": 1, "pcie": 1, "iot": 1, "modem": 1,
-}
 
 type layoutBox struct{ x, y, w, h float64 }
 
@@ -41,79 +29,46 @@ func snapToGrid(value float64) float64 {
 	return math.Round(value/layoutGrid) * layoutGrid
 }
 
-func rackSizeOf(rack NodeDTO) int {
-	if size, ok := asNumber(rack.Details["rack_size"]); ok && size >= 1 {
-		return int(size)
-	}
-	return defaultRackSizeU
-}
-
-func rackUnitsOf(node NodeDTO) int {
-	if units, ok := asNumber(node.Details["rack_units"]); ok && units >= 1 {
-		return int(units)
-	}
-	if units, ok := defaultRackUnits[node.Type]; ok {
-		return units
-	}
-	return 1
-}
-
-// rackSlotOf returns the U slot a racked node occupies (0 = top).
-func rackSlotOf(node NodeDTO) int {
-	if slot, ok := asNumber(node.Details["rack_position"]); ok && slot >= 0 {
-		return int(slot)
-	}
-	slot := int(math.Round((node.Y - rackHeaderPx) / rackUnitHeightPx))
-	if slot < 0 {
-		return 0
-	}
-	return slot
-}
-
-// allocateRackSlot finds where a device of the given height fits in a rack.
-// requested pins a specific slot; nil takes the first gap from the top.
-func allocateRackSlot(nodes []NodeDTO, rack NodeDTO, deviceID, deviceName string, units int, requested *int) (int, error) {
-	size := rackSizeOf(rack)
-	if units > size {
-		return 0, fmt.Errorf("%q needs %dU but rack %q only has %dU", deviceName, units, rack.Name, size)
-	}
-	occupied := make([]bool, size)
+// rackDevices lists the devices mounted in a rack, in graph order.
+func rackDevices(nodes []NodeDTO, rackID string) []rack.Device {
+	devices := []rack.Device{}
 	for _, node := range nodes {
-		if node.ParentID == nil || *node.ParentID != rack.ID || node.ID == deviceID {
+		if node.ParentID != nil && *node.ParentID == rackID {
+			devices = append(devices, rack.Device{ID: node.ID, Name: node.Name, Type: node.Type, Details: node.Details})
+		}
+	}
+	return devices
+}
+
+// rackLayout is a rack's settings and the faces it is drawn with.
+func rackLayout(nodes []NodeDTO, r NodeDTO) (rack.Spec, []string) {
+	spec := rack.SpecOf(r.Details)
+	return spec, rack.FacesOf(spec, rackDevices(nodes, r.ID))
+}
+
+// relayoutRack puts every placed device of a rack at its panel, as the canvas
+// draws it: the faces, and so the rear's x, follow what is mounted.
+func relayoutRack(nodes []NodeDTO, rackID string) {
+	idx := -1
+	for i := range nodes {
+		if nodes[i].ID == rackID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	spec, faces := rackLayout(nodes, nodes[idx])
+	for i := range nodes {
+		node := &nodes[i]
+		if node.ParentID == nil || *node.ParentID != rackID {
 			continue
 		}
-		start := rackSlotOf(node)
-		for slot := start; slot < start+rackUnitsOf(node) && slot < size; slot++ {
-			occupied[slot] = true
+		if rect, ok := rack.MountRect(spec, faces, rack.MountOf(node.Type, node.Details)); ok {
+			node.X, node.Y = rect.X, rect.Y
 		}
 	}
-	fits := func(start int) bool {
-		if start < 0 || start+units > size {
-			return false
-		}
-		for slot := start; slot < start+units; slot++ {
-			if occupied[slot] {
-				return false
-			}
-		}
-		return true
-	}
-	if requested != nil {
-		if !fits(*requested) {
-			return 0, fmt.Errorf("rack %q has no room for %dU at slot %d (slots are 0-%d from the top)", rack.Name, units, *requested, size-1)
-		}
-		return *requested, nil
-	}
-	for start := 0; start+units <= size; start++ {
-		if fits(start) {
-			return start, nil
-		}
-	}
-	return 0, fmt.Errorf("rack %q is full: no free %dU gap in %dU", rack.Name, units, size)
-}
-
-func rackSlotPosition(slot int) (float64, float64) {
-	return rackRailWidthPx, rackHeaderPx + float64(slot)*rackUnitHeightPx
 }
 
 // absolutePosition resolves a node's canvas position; racked nodes store
@@ -127,10 +82,11 @@ func absolutePosition(node NodeDTO, byID map[string]NodeDTO) (float64, float64) 
 	return node.X, node.Y
 }
 
-func nodeBox(node NodeDTO) layoutBox {
+func nodeBox(node NodeDTO, nodes []NodeDTO) layoutBox {
 	if node.Type == "rack" {
-		height := rackHeaderPx + float64(rackSizeOf(node))*rackUnitHeightPx + rackFooterPx
-		return layoutBox{node.X, node.Y, rackWidthPx, height}
+		spec, faces := rackLayout(nodes, node)
+		width, height := rack.Box(spec, faces)
+		return layoutBox{node.X, node.Y, width, height}
 	}
 	return layoutBox{node.X, node.Y, layoutNodeWidth, layoutNodeHeight}
 }
@@ -157,7 +113,7 @@ func placeNodes(nodes []NodeDTO, edges []EdgeDTO, pending []string) {
 			if waiting[node.ID] || node.ParentID != nil {
 				continue
 			}
-			boxes = append(boxes, nodeBox(node))
+			boxes = append(boxes, nodeBox(node, nodes))
 		}
 		return boxes
 	}
@@ -228,7 +184,7 @@ func placeNodes(nodes []NodeDTO, edges []EdgeDTO, pending []string) {
 		}
 
 		node := &nodes[i]
-		size := nodeBox(*node)
+		size := nodeBox(*node, nodes)
 		place := func(x, y float64) bool {
 			candidate := layoutBox{snapToGrid(x), snapToGrid(y), size.w, size.h}
 			if !isFree(candidate, boxes) {
@@ -246,7 +202,7 @@ func placeNodes(nodes []NodeDTO, edges []EdgeDTO, pending []string) {
 				x = maxX + 60
 			}
 			for step := 0; step < layoutSearchSteps*4 && !placed; step++ {
-				placed = place(x+float64(step)*(rackWidthPx+40), minY)
+				placed = place(x+float64(step)*(size.w+40), minY)
 			}
 		case len(boxes) == 0:
 			placed = place(layoutOriginX, layoutOriginY)

@@ -53,7 +53,7 @@ func (s *BuildService) Create(userID uuid.UUID, input SyncGraphInput) (*models.B
 		if err := tx.Create(build).Error; err != nil {
 			return err
 		}
-		_, err := s.syncGraph(tx, build.ID, input)
+		_, err := s.syncGraph(tx, build.ID, input, nil)
 		return err
 	})
 
@@ -116,12 +116,28 @@ func (s *BuildService) SaveAndCalculateTx(tx *gorm.DB, buildID, userID uuid.UUID
 	if build.UserID != userID {
 		return errors.New("unauthorized")
 	}
-	return s.saveRevisionTx(tx, &build, input, ipService)
+	return s.saveRevisionTx(tx, &build, input, ipService, nil)
+}
+
+// SaveSnapshotTx is SaveAndCalculateTx for a graph that was stored before: a
+// version being restored or a gallery entry being forked. The rack overlaps
+// the snapshot itself holds are kept, as a save keeps those of the build.
+func (s *BuildService) SaveSnapshotTx(tx *gorm.DB, buildID, userID uuid.UUID, input SyncGraphInput, ipService *IPService) error {
+	var build models.Build
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&build, "id = ?", buildID).Error; err != nil {
+		return err
+	}
+	if build.UserID != userID {
+		return errors.New("unauthorized")
+	}
+	return s.saveRevisionTx(tx, &build, input, ipService, rackClashKeys(input.Nodes))
 }
 
 // saveRevisionTx writes the next revision of a locked build: its metadata, its
 // graph and the addresses calculated for it.
-func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input SyncGraphInput, ipService *IPService) error {
+// tolerated lists rack clash pairs the graph may hold besides those of the
+// build as stored.
+func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input SyncGraphInput, ipService *IPService, tolerated map[string]bool) error {
 	if input.Revision != build.Revision {
 		return fmt.Errorf("%w: expected %d, received %d", ErrBuildRevisionConflict, build.Revision, input.Revision)
 	}
@@ -149,7 +165,7 @@ func (s *BuildService) saveRevisionTx(tx *gorm.DB, build *models.Build, input Sy
 	if err := tx.Save(build).Error; err != nil {
 		return err
 	}
-	componentDraw, err := s.syncGraph(tx, build.ID, input)
+	componentDraw, err := s.syncGraph(tx, build.ID, input, tolerated)
 	if err != nil {
 		return err
 	}
@@ -205,7 +221,7 @@ func validateProxmoxNodeNames(nodes []NodeDTO) error {
 
 // syncGraph replaces the stored graph of a build with input. It returns the
 // summed power draw of each node's internal components.
-func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraphInput) (map[uuid.UUID]float64, error) {
+func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraphInput, tolerated map[string]bool) (map[uuid.UUID]float64, error) {
 	if err := validateVirtualNetworks(input.Nodes); err != nil {
 		return nil, err
 	}
@@ -225,6 +241,16 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 		return nil, err
 	}
 	if err := validateEdgeEndpoints(input.Nodes, input.Edges); err != nil {
+		return nil, err
+	}
+	allowedClashes, err := storedRackClashKeys(tx, buildID)
+	if err != nil {
+		return nil, err
+	}
+	for key := range tolerated {
+		allowedClashes[key] = true
+	}
+	if err := validateRacks(input.Nodes, allowedClashes); err != nil {
 		return nil, err
 	}
 
@@ -889,7 +915,7 @@ func (s *BuildService) UpdateByShareToken(token string, input SyncGraphInput, ip
 		}
 		// A save through a share link never changes the kind or the plan.
 		input.Kind, input.GamingPlan = "", nil
-		if err := s.saveRevisionTx(tx, &build, input, ipService); err != nil {
+		if err := s.saveRevisionTx(tx, &build, input, ipService, nil); err != nil {
 			return err
 		}
 		buildID = build.ID

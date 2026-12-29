@@ -17,6 +17,8 @@ import {
 } from '@/features/builder/lib/power-ports';
 import { nodePowerWatts } from '@/features/builder/lib/power-totals';
 import { computeSites, siteByNode, type Site } from '@/features/builder/lib/sites';
+import { rackSpecOf, unitLabel } from '@/features/builder/lib/rack/geometry';
+import { placeUnplaced, rackContents } from '@/features/builder/lib/rack/occupancy';
 
 export type DeviceRow = {
   id: string;
@@ -141,6 +143,40 @@ function peerMap(nodes: readonly HardwareNode[], edges: readonly Edge[]): Map<st
   return map;
 }
 
+/**
+ * Where each mounted device sits, as "Main rack · U12–U13", with " · rear",
+ * " · left half" or " · side" where it applies. A device without a unit is
+ * where the canvas puts it, in the first gap that fits.
+ */
+function rackPlaces(nodes: HardwareNode[]): Map<string, string> {
+  const byRack = new Map<string, HardwareNode[]>();
+  for (const node of nodes) {
+    if (!node.parent_id) continue;
+    const list = byRack.get(node.parent_id);
+    if (list) list.push(node);
+    else byRack.set(node.parent_id, [node]);
+  }
+  const places = new Map<string, string>();
+  for (const rack of nodes) {
+    const devices = rack.type === 'rack' ? byRack.get(rack.id) : undefined;
+    if (!devices) continue;
+    const spec = rackSpecOf(rack.details);
+    const contents = rackContents(spec, devices);
+    const placed = placeUnplaced(spec, contents);
+    for (const device of devices) {
+      const mount = contents.mounts.get(device.id)!;
+      const slot = mount.slot ?? placed.get(device.id);
+      const parts = [rack.name];
+      if (mount.side) parts.push('side');
+      else if (slot !== undefined) parts.push(unitLabel(spec, slot, mount.units));
+      if (mount.face === 'rear') parts.push('rear');
+      if (mount.half) parts.push(`${mount.half} half`);
+      places.set(device.id, parts.join(' · '));
+    }
+  }
+  return places;
+}
+
 function entriesById(plan: AddressPlan | undefined): Map<string, PlanEntry> {
   return new Map((plan?.entries ?? []).map(entry => [entry.id, entry]));
 }
@@ -155,7 +191,7 @@ export function deviceRows(
   const entries = entriesById(plan);
   const networks = new Map((plan?.networks ?? []).map(network => [network.id, network.name]));
   const siteOf = siteByNode(sites ?? computeSites(nodes, edges));
-  const names = new Map(nodes.map(node => [node.id, node.name]));
+  const racks = rackPlaces(nodes);
   const tagNames = new Map(tags.map(tag => [tag.id, tag.name]));
   return nodes.map(node => {
     const details = node.details ?? {};
@@ -172,7 +208,7 @@ export function deviceRows(
       ip: node.ip ?? '',
       ipv6: entry?.ipv6 ?? text(details.ipv6_address),
       mac: node.mac_address ?? '',
-      rack: node.parent_id ? (names.get(node.parent_id) ?? '') : '',
+      rack: racks.get(node.id) ?? '',
       powerW: nodePowerWatts(node),
       tags: (details.tags ?? []).map(id => tagNames.get(id) ?? '').filter(Boolean).join(', '),
       inventory: text(details.inventory_label),

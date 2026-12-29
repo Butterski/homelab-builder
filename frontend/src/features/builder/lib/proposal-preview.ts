@@ -104,7 +104,6 @@ export function buildProposalPreview(proposal: Proposal, live: FlowBuild): Propo
         y: (rack?.position.y ?? 0) + ghost.position.y,
       };
       delete ghost.parentId;
-      delete ghost.extent;
     }
     nodes.push(ghost);
   }

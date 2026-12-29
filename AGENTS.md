@@ -23,6 +23,7 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
    - [LLM Access: MCP Server and Assistant](#llm-access-mcp-server-and-assistant)
    - [Gaming Builds](#gaming-builds)
    - [Inventory and Proxmox Import](#inventory-and-proxmox-import)
+   - [Racks](#racks)
 5. [Frontend Architecture](#frontend-architecture)
 6. [Data Model](#data-model)
 7. [IP Assignment Algorithm](#ip-assignment-algorithm)
@@ -56,6 +57,7 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **Internet node, lines and sites**: an `internet` node (one per build) stands for the outside world; the speed of a line is `uplink_down_mbps` / `uplink_up_mbps` / `uplink_kind` on the device cabled to it (the WAN device). Each network behind a line of its own is a site, derived from the graph and outlined on the canvas. Path to another device shows every hop and the slowest link
 - **Several NICs, BMC and bonds**: servers, NAS, PCs, mini PCs and SBCs take up to 4 NICs (`nic-N` handles) and a `bmc` handle; each cabled interface gets an address in the network it is cabled to, and bonds carry traffic on their first member
 - **PoE, UPS runtime and heat**: a switch, router or firewall with `poe_budget_w` powers devices on its ports; a UPS reports its runtime at the load it carries; the power panel and racks show heat in BTU/h
+- **Racks**: a rack is an elevation drawn to scale (1U = 26 px), 19-inch or 10-inch, seen from the front and, when something is mounted at the back, from the rear beside it. Every mounted device is a front panel of its units; accessories (patch panel, blanking panel, shelf, cable manager, brush panel), half-width devices and vertical PDUs take their place too. U1 is at the bottom unless the rack is numbered from the top (see [Racks](#racks))
 - **Storage pools**: disks of a host grouped into pools (single to RAID-Z3, RAID 10) with usable size and tolerance; guests sit on a pool
 - **Backup plan**: `settings.backups` holds jobs (restic, Proxmox Backup Server, other); a report checks every holder of data against 3-2-1, and the export writes the jobs
 - **Monitoring and dashboard files**: Prometheus, Gatus and Homepage files for everything planned
@@ -102,6 +104,7 @@ homelab-builder/
 │   │   ├── netguard/           # which addresses the server may call for a user (the LLM and the Proxmox client)
 │   │   ├── preview/            # the 1200×630 PNG link preview of a build (pure)
 │   │   ├── proxmox/            # read-only Proxmox VE client, pasted exports, host matching, plan against reality; pvetest/ is the made-up cluster
+│   │   ├── rack/               # rack geometry, unit numbers and occupancy (pure); features/builder/lib/rack is the same in TypeScript
 │   │   ├── secrets/            # AES-256-GCM sealing of stored provider keys
 │   │   ├── services/           # business logic; most tests live here
 │   │   ├── stacks/             # the service registry: image at an exact tag, ports, volumes, environment, companions, checks (pure)
@@ -458,11 +461,11 @@ Change them together.
 | Rule | Backend save | Change-set engine | Canvas |
 |---|---|---|---|
 | Wi-Fi association: `access_point` to `pc` / `minipc` / `sbc` / `console` is always wireless, needs no hub and does not take the access point's port | `build_service.go` (`validateEdgeEndpoints`) | `topology_ops_connections.go`, `topology_ports.go` | `connection-rules.ts` |
-| A `lan_table` has one cabled uplink; `lan_table` and `console` cannot sit in a rack | `build_service.go` | `topology_ops.go`, `topology_ops_connections.go` | `connection-rules.ts`, `visual-builder.tsx` |
+| A `lan_table` has one cabled uplink; floor types (`console`, `device`, `lan_table`, `power_outlet`, `internet`), racks and VPS cannot sit in a rack | `build_service.go`, `rack_validation.go` | `topology_ops.go`, `topology_ops_rack.go` | `connection-rules.ts`, `lib/rack/geometry.ts` (`isRackable`) |
 | Table defaults: switch size for the seats, power draw | `topology_gaming.go` | `topology_gaming.go` | `features/gaming/lib/table.ts` |
 | Game server sizing and ports | `gaming/sizing.go` | `topology_ops_guests.go` | `features/gaming/lib/sizing.ts` |
 
-A new node type has to be added in: hlbIPAM `core/types.go`; backend `build_service.go` (known types), `ip_service.go` (`nonNetworkTypes` if it has no address), `topology_ops.go` (addable types, default names), `taxonomy.go`, `testutil/pgtest.go` (the IPAM stub); `assistant/instructions.go` and `tools_proposals.go`; frontend `types/index.ts`, `lib/hardware-config.ts`, `lib/hardware-taxonomy.ts`, and in `features/builder`: `hardware-node.tsx`, `hardware-toolbox.tsx`, `lib/layout/structure.ts` (`UPSTREAM_RANK`, `TYPE_ORDER`) and, if its card is built differently, `lib/layout/from-flow.ts` (`estimateNodeSize`).
+A new node type has to be added in: hlbIPAM `core/types.go`; backend `build_service.go` (known types), `ip_service.go` (`nonNetworkTypes` if it has no address), `topology_ops.go` (addable types, default names), `taxonomy.go`, `testutil/pgtest.go` (the IPAM stub); `assistant/instructions.go` and `tools_proposals.go`; frontend `types/index.ts`, `lib/hardware-config.ts`, `lib/hardware-taxonomy.ts`, and in `features/builder`: `hardware-node.tsx`, `hardware-toolbox.tsx`, `lib/layout/structure.ts` (`UPSTREAM_RANK`, `TYPE_ORDER`) and, if its card is built differently, `lib/layout/from-flow.ts` (`estimateNodeSize`). If it can be mounted in a rack: its height and depth in `lib/rack/geometry.ts` (`DEFAULT_DEVICE_U`, `FULL_DEPTH_TYPES`) and in `backend/internal/rack` (the same tables; regenerate the vectors, see [Racks](#racks)).
 
 ---
 
@@ -571,6 +574,58 @@ Three things a cable can say besides its speed: where a device gets its power, w
 
 ---
 
+## Racks
+
+A rack is an elevation drawn to scale: 1U is 26 px, so a 42U rack is about as tall as two cards. Every mounted device is a front panel exactly the height of its units, with its ports and sockets on the panel. When something is mounted at the back, or the owner asks for it, the rear stands beside the front.
+
+### Pieces
+
+|Package / file|Responsibility|
+|---|---|
+|`features/builder/lib/rack/geometry.ts`|Stored keys, limits and defaults; unit numbers and labels (`unitLabel`: "U12", "U12–U13"); the drawing (`rackBox`, `mountRect`, `stripRect`); where a pointer lands (`mountTargetAt`); the handles of a panel (`panelHandles`)|
+|`lib/rack/occupancy.ts`|What takes which units (`rackContents`), clashes, free slots, placing devices without a unit (`placeUnplaced`), a resize that keeps unit numbers (`slotsAfterResize`), units used per face, the faces drawn (`facesOf`)|
+|`lib/rack/canvas.ts`|The one React Flow node of a device, rack or mounted device (`flowNodeOf`, `flowNodesOf`); the load step (`settleRacks`, `repairClashes`); `relayoutRacks` after a rack changes|
+|`lib/rack/view.ts`, `drop.ts`, `edits.ts`, `library-drag.ts`|What a rack card shows, worked out once per graph (`rackCanvas`); where a drag lands and why it cannot; the rack edits behind the store actions; what is dragged from the library|
+|`lib/rack/cables.ts`|The route of a cable with a mounted end: inside the rack and out of it. The canvas (`lib/cable-path.ts`) and the layout engine use the same function|
+|`components/rack-node.tsx`, `rack-panel.tsx`, `rack-fields.tsx`|The rack card (rails, side channels, trays, accessories, depth shadows, the drop preview); a device panel or vertical strip; the rack blocks of the properties panel|
+|`backend/internal/rack/`|The same rules in Go, importing nothing internal|
+|`services/rack_validation.go`, `topology_ops_rack.go`|Save validation; `rack_u`, `rack_face` and `rack_half` of the change-set engine|
+
+### Data
+
+- **Rack:** `rack_size` (1..60, default 24), `rack_width` (19 or 10), `rack_numbering` (`top` puts U1 at the top; U1 is at the bottom otherwise), `rack_show_rear`, `rack_items`.
+- **Accessories** (`rack_items`): `{id, kind, label?, position, units, face?, half?, ports?}`, kinds `patch_panel`, `blank`, `shelf`, `cable_manager`, `brush`. An accessory is not a node: it takes units and has no cables. Only the owner writes them.
+- **A mounted device:** `parent_id` is the rack. `details.rack_position` is the unit row its top takes, 0-based from the top of the rack whatever the numbering. Then `rack_units` (else `DEFAULT_DEVICE_U` of its type), `rack_face` (`front` or `rear`), `rack_half` (`left` or `right`), `rack_depth` (servers, NAS, UPS and PCs fill the depth unless they say `half`), and for a PDU `rack_mount: 'side'` with `rack_side`: a vertical strip in a side channel that takes no units, `rack_units` being its length.
+- **The x/y of a mounted device are derived.** The canvas places it at `mountRect` and ignores what is stored; the backend works them out with the same rules. React Flow needs a rack before its devices in `nodes`, and a mounted device has no `extent`, so it can be dragged out.
+- **Not mountable:** floor types, racks and VPS.
+
+### Rules
+
+- **Clashes.** Two things clash when their rows overlap, they overlap sideways (a half-width device takes one half), and they are on the same face or one of them fills the depth. Strips clash only with strips in the same channel of the same face.
+- **Unit labels** come from `unitLabel` everywhere: canvas, properties panel, setup guide, table view, `rack-plan.csv`, the proposal diff and the LLM tools. `rack_u` in a tool call is the lowest unit as printed on that rack.
+- **Resizing** keeps every unit number: with U1 at the bottom everything moves by the units added. A resize that would push something out is refused with its name.
+- **A device without a unit** goes into the first free gap from the top; a UPS or a PDU from the bottom.
+- **Save.** Keys, accessories, bounds and the VPS rule are checked strictly. A clash is refused only when the save adds it: clashes a build already holds (the old canvas let a full rack take a device) are kept, so such a build still saves and takes proposals. The canvas repairs them when it opens the build: the first device in node order keeps its units, a later one moves to the nearest free units or out beside the rack, and the repair is saved once.
+- **LLM tools.** `add_node` and `update_node` take `parent`, `rack_u`, `rack_face` and `rack_half`; `parent: ""` takes a device out, beside the rack. `get_build` shows `rack_u` on mounted devices and `rack_info` (size, width, numbering, free units per face, accessories) on racks.
+
+### On the canvas
+
+- **Panels.** Inputs sit on the ears: the uplink, extra NICs and BMC on the left, power inlets on the right; a half-width panel has both on its outer ear. Outputs sit along the bottom edge. A strip takes power at its top and has its sockets on the side facing the equipment.
+- **Cables in a rack** run only in the seam under a panel, in a side channel (4 lanes; a device's cables share lane `slot % 4`) and in the trays under the header and above the plinth. A cable never crosses a panel, and it leaves the rack on the side that faces its other end: straight out of an outer channel on that side, else along the nearer tray to that side.
+- **Mounting.** Drop a device from the library, or drag a card onto a face: the preview outlines the units it will take, red when nothing fits. Drag a panel out of the rack to take it out; ArrowUp and ArrowDown move it to the next free units. When several cards are dragged together, mounted devices go back to their units. Every rack action is one undo step and is refused during a review.
+- **A rack card** reads the store only for its own drop preview and selected accessory; what it shows (faces, units used, power, heat, depth shadows, clashes) comes from `rackCanvas`, once per graph.
+
+### Rules that exist in more than one place
+
+|Rule|Frontend|Backend|
+|---|---|---|
+|Geometry, defaults, numbering, clashes, free slots, resizing|`lib/rack/geometry.ts`, `occupancy.ts`|`internal/rack`|
+|What the canvas writes and the save accepts|`lib/rack/edits.ts`, `components/rack-fields.tsx`|`services/rack_validation.go`|
+
+Both sides test against `backend/internal/rack/testdata/vectors.json`. `frontend/src/features/builder/lib/rack/vectors.test.ts` writes it when run with `RACK_VECTORS=write`; after a deliberate change, rewrite it, then make `go test ./internal/rack/` pass.
+
+---
+
 ## Frontend Architecture
 
 ### State Management (Zustand)
@@ -675,7 +730,7 @@ What is left on the canvas is React Flow measuring a thousand cards and their ha
 #### Dialogs and what cards and cables show
 
 - **A dialog loads when it opens.** Every dialog over the canvas (readiness report, address plan, traffic, backups, import, table view, history, game plan, publish, the tour) is `React.lazy` and mounted only while its store says open; `useCloseDialogsOnLeave` closes the panel stores when the builder unmounts. A panel must not close itself in an unmount effect: StrictMode mounts it twice and it would close as it opens.
-- **Worked out per graph, handed through data.** The Internet line and bond badges of the cables (`lib/cable-badges.ts`), the fill and heat of each rack (`rackFills` in `lib/rack-slots.ts`), `simpleMode` and the site outlines (`sitesToOutline`, cached per cables array and a signature of id, type, name and site name) are computed once in `Flow` and reach each card and cable in its data. A card or cable never reads the builder store for them (pitfall 42). The shared and gallery canvases use the same functions (`lib/shared-flow.ts`).
+- **Worked out per graph, handed through data.** The Internet line and bond badges of the cables (`lib/cable-badges.ts`), what each rack card shows (`rackCanvas` in `lib/rack/view.ts`), `simpleMode` and the site outlines (`sitesToOutline`, cached per cables array and a signature of id, type, name and site name) are computed once in `Flow` and reach each card and cable in its data. A card or cable never reads the builder store for them (pitfall 42). The shared and gallery canvases use the same functions (`lib/shared-flow.ts`).
 - **No dialog restyles the whole page** (pitfall 57). Zone labels keep a readable size at any zoom through `--zone-zoom`, written to the zone layer only when the zoom changes.
 
 Measured on 1000 devices in a headless Chromium without GPU rasterisation, against 1.5 (5 rotated rounds with an A/A control) and with devtools traces:
@@ -711,7 +766,9 @@ Measured on 1000 devices in a headless Chromium without GPU rasterisation, again
 - adding one device does not reshuffle the rest;
 - 300 devices are placed within the time budget of the test.
 
-**Not promised.** A secondary link (a UPS feeding several rows, a second uplink, a tunnel, the cable that closes a loop) may cross others: these are counted apart as `otherCrossings` and `otherCableHits`, and a feeder goes on the side where they are fewer. A cable into a racked device passes the devices above it in that rack. A cable between two ports, or between two top handles, is routed by React Flow and counted in `wrappedCables`. All of it holds for the step line style; with bezier or straight lines the result is still free of overlaps.
+**Racks.** A rack is one unit at the size of `rackBox`; its devices never move inside it. A cable with a mounted end is routed by `lib/rack/cables.ts`, the function the canvas uses: inside the rack it never crosses a panel, and it leaves on the side that faces its other end. A group of devices fed from a rack stands on the side its cables leave, just under their exit. The random networks include racks with one or two faces and half-width and rear devices.
+
+**Not promised.** A secondary link (a UPS feeding several rows, a second uplink, a tunnel, the cable that closes a loop) may cross others: these are counted apart as `otherCrossings` and `otherCableHits`, and a feeder goes on the side where they are fewer. Cables inside one rack may cross each other; they count as `otherCrossings`. A cable between two ports, or between two top handles, is routed by React Flow and counted in `wrappedCables`. All of it holds for the step line style; with bezier or straight lines the result is still free of overlaps.
 
 **The cable rule.** A step cable runs sideways 30 px under its port, or 20 px above its target when there is less room (`stepBusY` in `route.ts`). `custom-edge.tsx` and `proposal-edge.tsx` hand that value to React Flow as `centerY` through `lib/cable-path.ts`, and the engine routes with the same function. `route.test.ts` compares the engine's points with the installed `getSmoothStepPath`, so a React Flow upgrade that changes routing fails a test instead of quietly breaking the layout (pitfall 22). The rule draws every canvas, also one the engine never arranged. Where devices are stacked in a column and fed from the side, which is what Polish and the LAN party planner produced before the engine, the drop to a lower device now passes every card above it instead of about half of them, while cables cross each other less. Measured on 80 such canvases: 72 of 458 cables run over more cards than before and none over fewer; cable crossings fell from 522 to 306. One Polish removes both.
 
@@ -739,7 +796,7 @@ docker run --rm -v "$PWD:/repo" -v hlb-frontend-node-modules:/repo/frontend/node
 - **Design.** Built from the app's own tokens and faces, so it reads as the same product. The header of `landing.css` states the rules: no accent colour, no gradients, no glow; every heading in a left rail, the thing itself beside it. Colour belongs to the plan: the device cards in the demo, and two status colours in the tables. The monospace face is for addresses, figures and code. The one picture in `public/landing/` is shown in greyscale and blended into the ground. The scanner of [avoid-ai-design](https://github.com/funboy322/avoid-ai-design) (`scripts/detect.mjs`) reported nothing on this folder when it was written; run it again after a redesign.
 - **ASCII rack** (`lib/ascii-rack.ts`, `components/ascii-rack.tsx`). The picture in the opening is a server rack in 3D drawn with ASCII characters, turning slowly; its lights blink and the fans on its back spin. It is our own renderer, about 300 lines and no dependency: one ray per character cell against a handful of boxes, the angle to the light picks a character from a ramp, and each face of a device adds its detail (`front`, `back`, `flank`). The result is three strings on one grid (shading, green lights, amber lights). `renderRack(angle, time, cols, rows)` is pure, so React renders one still frame (that is what the prerendered page and a browser without JavaScript show) and a loop at 30 frames a second rewrites the text while the rack is on screen. A frame takes about 1.5 ms. It can be paused and dragged round. When the system asks for reduced motion (on Windows: "Animation effects" off, which many people set for speed) the rack stands still with its lights blinking slowly, and the same button starts it. The cell shape in `landing.css` (`.lp-rack`: 0.6 em wide, line height 1.1) and `CELL_ASPECT` in the renderer belong together. Detail on a face must stay coarse: a rack unit is about three characters high.
 - **Motion** (`components/use-live.ts`, the last block of `landing.css`). Besides the rack, three things move, each once, when its block is first seen, and each shows something being worked out: the addresses in the table are handed out from the router outward, the load bars fill to their value, Compose reports its containers. There are no fade-up reveals. `useLive` arms a block only when motion is welcome, so with reduced motion, without JavaScript and in the prerendered copy these blocks show their final state.
-- **Demo** (`components/landing-demo.tsx`, `lib/demo-plan.ts`). The guided planners (`buildHomelabPlan`, `buildLanPartyPlan`), `mapBuildToFlow`, the builder's `HardwareNode` and `CustomEdge`, and `computeLayout` run in the browser; nothing is saved. A plan is arranged once more after its cards have been measured, since the planner works from estimated sizes. Addresses come from `lib/demo-addresses.ts`, a copy of the role zones, because no server calculates anything for a guest. A rack is not offered: `RackNode` draws its contents from the builder store, which the demo does not fill. The demo is loaded when it scrolls near (it brings React Flow). "Keep this plan" stores the planner's path in `sessionStorage` (`AFTER_LOGIN_KEY`), and `AppContent` opens it after sign-in.
+- **Demo** (`components/landing-demo.tsx`, `lib/demo-plan.ts`). The guided planners (`buildHomelabPlan`, `buildLanPartyPlan`), `mapBuildToFlow`, the builder's `HardwareNode` and `CustomEdge`, and `computeLayout` run in the browser; nothing is saved. A plan is arranged once more after its cards have been measured, since the planner works from estimated sizes. Addresses come from `lib/demo-addresses.ts`, a copy of the role zones, because no server calculates anything for a guest. A rack is not offered: the demo's canvas has no rack card. The demo is loaded when it scrolls near (it brings React Flow). "Keep this plan" stores the planner's path in `sessionStorage` (`AFTER_LOGIN_KEY`), and `AppContent` opens it after sign-in.
 - **Prerender.** `npm run build` ends with `vite build --ssr src/prerender.tsx` and `scripts/prerender.mjs`. The script writes the page into `dist/index.html` as `#prerender` next to the empty `#root`, adds the canonical link and the FAQ structured data, and keeps the untouched shell as `dist/app.html`. A crawler that runs no JavaScript (most AI crawlers) reads the whole page. In the browser `#root` stays hidden until `LandingPage` has drawn itself; `releasePrerender` then removes the copy and carries the scroll position over. A script in `index.html` hides the copy at once on any host but the public site, and for a browser that holds a token or has seen an instance without login (`LOCAL_INSTANCE_KEY`), so signed-in users and self-hosters never see the landing page flash by.
 - **nginx** (`frontend/nginx.conf`). `/` serves `index.html`, the known routes of the app serve `app.html`, and anything else is a real 404 (`public/404.html`). Responses are gzipped (the entry script goes from 685 KB to 218 KB, a 1000-device build from the API from 1 MB to 127 KB) and `/assets/`, whose names carry a hash, is cached for a year.
 - `useAuth` reads one module-level auth state shared by every caller: `/auth/me` is asked once per page load, and a change (theme settings, preferences) is seen everywhere. It starts with `loading` false when the auth config is known, login is on and there is no token: a guest gets the landing page without a loading screen in between.
@@ -1173,7 +1230,10 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/features/backups/**/*.test.ts(x)` | - | The backup panel on the real store, nothing writable during a review; the holds-data rule and the registry's stateful services (reads `stacks/data.go`) |
 | `frontend/src/features/table-view/**/*.test.ts(x)` | - | Rows (parallel cables, power handles), CSV round trip, renaming and a CSV import as one undo step on the real store |
 | `frontend/src/features/imports/**/*.test.tsx`, `features/gallery/gallery.test.tsx` | - | A paste becomes a proposal on the canvas, notes, an error; the gallery list, fork, a visitor, the publish dialog, admin route |
-| `frontend/src/features/builder/lib/cable-badges.test.ts`, `lib/rack-slots.test.ts`, `hooks/use-close-dialogs-on-leave.store.test.ts`, `features/gallery/lib/gallery-picture.test.ts` | - | One badge per bond and per Internet line, worked out per graph; rack slots and fills; dialogs closed when the builder unmounts; a rack's height in a gallery miniature |
+| `frontend/src/features/builder/lib/cable-badges.test.ts`, `hooks/use-close-dialogs-on-leave.store.test.ts`, `features/gallery/lib/gallery-picture.test.ts` | - | One badge per bond and per Internet line, worked out per graph; dialogs closed when the builder unmounts; a rack and its devices in a gallery miniature |
+| `frontend/src/features/builder/lib/rack/*.test.ts`, `backend/internal/rack/vectors_test.go` | - , `rack` | Unit numbers both ways, faces, half-width rects, pointer targets, panel handles; clashes front and rear, free gaps, unplaced devices, resizing; both languages against `vectors.json`; cable routes that never cross a panel and leave on the facing side, over more than 1000 handle pairs |
+| `frontend/src/features/builder/store/builder-store.racks.test.ts`, `components/rack-node.test.tsx`, `components/rack-panel.test.tsx` | - | On the real store: placing and repairing on load (saved once, or not at all), mount, move, take out, rear, resize keeping units, a refused resize, duplicates, accessories, undo, the review lock; the rack card's faces, labels, height and drop preview; panel handles, simple mode, narrow panels, strips |
+| `internal/services/topology_ops_rack_test.go`, `rack_files_test.go`, `internal/assistant/rack_view_test.go` | `services`, `assistant` | `rack_u`, face and half, first fit from top or bottom, take out, a resize that moves or refuses, clashes a build already had are kept; validation messages; `rack-plan.csv`, the share picture; what `get_build` and the outline show |
 | `frontend/e2e/*.spec.ts` | - | Browser tests on the whole stack (`make test-e2e`): a project saves and reloads, a proposal over MCP is applied, a version brings a deleted device back, the Config Generator writes the per-host compose file and downloads the bundle, an nmap scan is imported through a proposal, a shared link carries its preview image |
 
 ### Test Database
@@ -1556,6 +1616,10 @@ Opening a dialog or a menu over a canvas of 1000 devices cost up to 1.2 s of sty
 
 Before adding a rule with a universal selector beside a combinator, or a custom property on `html`/`body`, trace a dialog open on a large canvas (devtools Performance, "Recalculate style" over the element count).
 
+### 58. A mounted device is placed by its unit, never by its x/y
+
+`details.rack_position` says where a mounted device is; its x/y follow from `mountRect`. Whatever moves a mounted device (a drag, an arrow key, the properties panel, an LLM operation, a resize of its rack) writes the unit and lets the position be worked out, through `lib/rack/edits.ts` on the canvas and `internal/rack` on the server. Before the redesign the stored y was a second copy that nothing kept in step, so the guide, the CSV and the assistant could disagree with the drawing. React Flow also needs the rack before its devices in `nodes`: a device mounted into a rack that comes later in the array jumps across the canvas.
+
 ## Fixed Bugs (Historical)
 
 These bugs were diagnosed and fixed; tests guard against regression.
@@ -1609,6 +1673,7 @@ These bugs were diagnosed and fixed; tests guard against regression.
 | 45 | `build_service.go` | The build answer, the generated files and the export followed Postgres's storage order, so an unchanged build could produce files in another order after a save | Every build read orders like `loadTopology` (pitfall 18) |
 | 46 | `index.css` | Every dialog or menu opened over a large canvas restyled the whole page | Pitfall 57 |
 | 47 | `sidebar.tsx` | At 800 px of height the sidebar cut off Gallery and Homelab Guide | The middle of the sidebar scrolls (`min-h-0`) |
+| 48 | `rack-node.tsx`, `visual-builder.tsx`, `rack_validation.go` | Racks were 90 px per unit (a 42U rack 3,800 px tall), held full cards wider than the rack, ran cables through the devices below, numbered U1 at the top, and kept a mounted device inside for ever (`extent: 'parent'`); the Position field did not move the card, a full rack took a device anyway and the save checked no slots | Racks redrawn to scale with panels, side channels and both faces; mounting by unit with a preview, taking out by dragging; slots checked on save (see [Racks](#racks)) |
 
 ---
 

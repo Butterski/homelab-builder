@@ -8,6 +8,7 @@ import {
   powerInputLeft,
   powerOutputLeft,
 } from '../power-ports';
+import { exitLeg, panelHandleSide, type Leg, type MountedEnd, type RackPlace, type StripRows } from '../rack/cables';
 
 /**
  * A unit is what the layout moves as one piece: a card, or a rack together
@@ -20,7 +21,7 @@ export interface Unit {
   type: HardwareType;
   name: string;
   isRack: boolean;
-  /** Size of the box around the node and, for a rack, around what sticks out of it. */
+  /** Size of the box around the node. */
   width: number;
   height: number;
   /** Where the node itself sits inside that box. */
@@ -35,15 +36,35 @@ export interface Unit {
   estimated: boolean;
 }
 
+/**
+ * How a cable on a device in a rack leaves the rack (lib/rack/cables.ts), on
+ * either side, relative to the unit's box. It takes the side facing the other
+ * end.
+ */
+export interface RackExit {
+  left: Leg;
+  right: Leg;
+  /** The handle on the panel. */
+  handleAt: Point;
+  /** The middle of the rack: the other end left of it is on the left. */
+  middleX: number;
+}
+
 /** One end of a cable: which card and port it is attached to, and where that is in the unit's box. */
 export interface LinkEnd {
   unit: string;
   node: string;
   handle: string;
+  /** The edge the cable leaves from. For a device in a rack, the side of its usual exit. */
   side: Side;
-  /** Port number for a bottom handle; -1 for the handle on top. */
+  /** An output (a port, a socket): it is drawn above the input it feeds. */
+  out: boolean;
+  /** Port number for an output; -1 for an input. */
   port: number;
+  /** Where the cable leaves the unit: the handle of a card, the usual exit of a rack. */
   at: Point;
+  /** Set for a device in a rack: its exits on both sides. */
+  rack?: RackExit;
 }
 
 /** A cable between two different units, as drawn: `from` is the edge's source. */
@@ -71,10 +92,6 @@ const TOP_ANCHOR = 3;
 const HUB_PORT_ANCHOR = 4;
 const SINGLE_PORT_ANCHOR = 6;
 
-function sideOfHandle(handle: string): Side {
-  return handle === TOP_HANDLE || handle.startsWith(POWER_IN_PREFIX) || isSecondaryHandle(handle) ? 'top' : 'bottom';
-}
-
 function portOfHandle(handle: string): number {
   const socket = powerHandleIndex(handle, POWER_OUT_PREFIX);
   if (socket >= 0) return socket;
@@ -96,10 +113,20 @@ function handleAnchor(node: LayoutNode, handle: string): Point {
     return { x: (node.width * powerOutputLeft(socket, count)) / 100, y: node.height + HUB_PORT_ANCHOR };
   }
   if (isSecondaryHandle(handle)) return { x: (node.width * topHandleLeft(handle)) / 100, y: -TOP_ANCHOR };
-  if (sideOfHandle(handle) === 'top') return { x: node.width / 2, y: -TOP_ANCHOR };
+  if (handle === TOP_HANDLE) return { x: node.width / 2, y: -TOP_ANCHOR };
   if (!node.spreadPorts) return { x: node.width / 2, y: node.height + SINGLE_PORT_ANCHOR };
   const port = Math.min(portOfHandle(handle), Math.max(0, node.ports - 1));
   return { x: (node.width * (port + 1)) / (node.ports + 1), y: node.height + HUB_PORT_ANCHOR };
+}
+
+/** A handle of a mounted device relative to its panel: as `panelHandles` placed it, else the middle of its edge. */
+function panelAnchor(node: LayoutNode, handle: string): { side: MountedEnd['handle']['side']; x: number; y: number } {
+  const panel = node.panel as NonNullable<LayoutNode['panel']>;
+  const found = panel.handles.find(entry => entry.id === handle);
+  if (found) return found;
+  const side = panelHandleSide(handle, panel.mount);
+  if (side === 'left' || side === 'right') return { side, x: side === 'left' ? 0 : node.width, y: node.height / 2 };
+  return { side, x: node.width / 2, y: side === 'top' ? 0 : node.height };
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -118,51 +145,46 @@ export function buildUnits(graph: LayoutGraph): UnitGraph {
   const unitOf = new Map<string, string>();
   /** Where each node sits inside its unit's box. */
   const offsetOf = new Map<string, Point>();
+  /** Each rack that has its settings, where it stands in its own box. */
+  const placeOf = new Map<string, RackPlace>();
 
   for (const node of graph.nodes) {
     // A device whose rack is missing from the graph is laid out on its own.
     if (node.parentId && byId.has(node.parentId)) continue;
 
     const members = (childrenOf.get(node.id) ?? []).toSorted((a, b) => a.id.localeCompare(b.id));
-    // React Flow keeps a racked card inside the rack; a card wider than the
-    // rack ends up sticking out on the left.
-    const placed = members.map(member => ({
-      node: member,
-      x: clamp(member.x, 0, node.width - member.width),
-      y: clamp(member.y, 0, node.height - member.height),
-    }));
-    const left = Math.min(0, ...placed.map(member => member.x));
-    const top = Math.min(0, ...placed.map(member => member.y));
-    const right = Math.max(node.width, ...placed.map(member => member.x + member.node.width));
-    const bottom = Math.max(node.height, ...placed.map(member => member.y + member.node.height));
-
     const unit: Unit = {
       id: node.id,
       type: node.type,
       name: node.name,
       isRack: node.type === 'rack',
-      width: right - left,
-      height: bottom - top,
-      nodeDX: -left,
-      nodeDY: -top,
-      x: node.x + left,
-      y: node.y + top,
-      cards: [{ nodeId: node.id, x: -left, y: -top, width: node.width, height: node.height }],
+      width: node.width,
+      height: node.height,
+      nodeDX: 0,
+      nodeDY: 0,
+      x: node.x,
+      y: node.y,
+      cards: [{ nodeId: node.id, x: 0, y: 0, width: node.width, height: node.height }],
       zoneRoot: node.zoneRoot,
       estimated: node.estimated || members.some(member => member.estimated),
     };
     unitOf.set(node.id, node.id);
-    offsetOf.set(node.id, { x: -left, y: -top });
-    for (const member of placed) {
-      unit.cards.push({
-        nodeId: member.node.id,
-        x: member.x - left,
-        y: member.y - top,
-        width: member.node.width,
-        height: member.node.height,
-      });
-      unitOf.set(member.node.id, node.id);
-      offsetOf.set(member.node.id, { x: member.x - left, y: member.y - top });
+    offsetOf.set(node.id, { x: 0, y: 0 });
+    for (const member of members) {
+      // A panel fits its rack; anything else is kept inside it.
+      const x = member.panel ? member.x : clamp(member.x, 0, Math.max(0, node.width - member.width));
+      const y = member.panel ? member.y : clamp(member.y, 0, Math.max(0, node.height - member.height));
+      unit.cards.push({ nodeId: member.id, x, y, width: member.width, height: member.height });
+      unitOf.set(member.id, node.id);
+      offsetOf.set(member.id, { x, y });
+    }
+    if (node.rack) {
+      const strips: StripRows[] = [];
+      for (const member of members) {
+        const mount = member.panel?.mount;
+        if (mount?.side) strips.push({ face: mount.face, side: mount.side, slot: mount.slot, units: mount.units });
+      }
+      placeOf.set(node.id, { x: 0, y: 0, spec: node.rack.spec, faces: node.rack.faces, strips });
     }
     units.set(unit.id, unit);
   }
@@ -172,14 +194,35 @@ export function buildUnits(graph: LayoutGraph): UnitGraph {
     const unit = unitOf.get(nodeId);
     const offset = offsetOf.get(nodeId);
     if (!node || !unit || !offset) return null;
+    // Uplink, extra NICs, BMC and power inputs take a cable in; every other handle gives one out.
+    const out = !(handle === TOP_HANDLE || handle.startsWith(POWER_IN_PREFIX) || isSecondaryHandle(handle));
+    const port = out ? portOfHandle(handle) : -1;
+    const rack = node.panel && node.parentId ? placeOf.get(node.parentId) : undefined;
+    if (node.panel && rack) {
+      const anchor = panelAnchor(node, handle);
+      const mounted: MountedEnd = {
+        rackId: unit,
+        rack,
+        mount: node.panel.mount,
+        handle: { side: anchor.side, x: offset.x + anchor.x, y: offset.y + anchor.y },
+      };
+      const exits: RackExit = {
+        left: exitLeg(mounted, 'left'),
+        right: exitLeg(mounted, 'right'),
+        handleAt: { x: mounted.handle.x, y: mounted.handle.y },
+        middleX: (units.get(unit) as Unit).width / 2,
+      };
+      const usual = exits.right;
+      return { unit, node: nodeId, handle, side: usual.side, out, port, at: usual.exit, rack: exits };
+    }
     const anchor = handleAnchor(node, handle);
-    const side = sideOfHandle(handle);
     return {
       unit,
       node: nodeId,
       handle,
-      side,
-      port: side === 'top' ? -1 : portOfHandle(handle),
+      side: out ? 'bottom' : 'top',
+      out,
+      port,
       at: { x: offset.x + anchor.x, y: offset.y + anchor.y },
     };
   };
@@ -193,6 +236,11 @@ export function buildUnits(graph: LayoutGraph): UnitGraph {
   }
 
   return { units, order: [...units.keys()].sort(), links, unitOf };
+}
+
+/** The lowest a cable on this end leaves its unit, whichever side it takes. */
+export function exitHeight(end: LinkEnd): number {
+  return end.rack ? Math.max(end.rack.left.exit.y, end.rack.right.exit.y) : end.at.y;
 }
 
 /** Edge ids change on every save, so cables are ordered by what they connect. */

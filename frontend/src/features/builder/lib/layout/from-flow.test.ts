@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import type { HardwareNode, HardwareType } from '../../../../types';
 import { buildLayoutGraph, estimateNodeSize, layoutGraphFromFlow } from './from-flow';
+import { mountRect, rackBox, rackSpecOf } from '../rack/geometry';
 
 function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {}): HardwareNode {
   return {
@@ -19,10 +20,8 @@ function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {
 
 describe('estimateNodeSize', () => {
   it('sizes a rack by its height in units', () => {
-    expect(estimateNodeSize(device('rack', 'rack', { details: { rack_size: 12 } }))).toEqual({
-      width: 280,
-      height: 40 + 12 * 90 + 8,
-    });
+    const details = { rack_size: 12 };
+    expect(estimateNodeSize(device('rack', 'rack', { details }))).toEqual(rackBox(rackSpecOf(details), ['front']));
   });
 
   it('widens a hub with many ports and a card that shows its guests', () => {
@@ -93,7 +92,33 @@ describe('buildLayoutGraph', () => {
     const byId = Object.fromEntries(graph.nodes.map(node => [node.id, node]));
     expect(byId.seen).toMatchObject({ x: 10, y: 20, width: 231, height: 187, estimated: false });
     expect(byId.new.estimated).toBe(true);
-    expect(byId.rack).toMatchObject({ height: 40 + 6 * 90 + 8, estimated: false });
+    expect(byId.rack).toMatchObject({ ...rackBox(rackSpecOf({ rack_size: 6 }), ['front']), estimated: false });
+  });
+
+  it('draws a rack with its rear when a device is mounted there, and every device as its panel', () => {
+    const rack = { rack_size: 12 };
+    const front = { rack_position: 2, rack_units: 1, ports: 24 };
+    const rear = { rack_position: 4, rack_face: 'rear', rack_half: 'right' } as const;
+    const graph = buildLayoutGraph(
+      [
+        { hardware: device('rack', 'rack', { details: rack }), x: 100, y: 50 },
+        // What was measured for a panel does not count: the mount says where it is.
+        { hardware: device('sw', 'switch', { details: front, parent_id: 'rack' }), x: 0, y: 0, parentId: 'rack', measured: { width: 768, height: 120 } },
+        { hardware: device('pi', 'sbc', { details: rear, parent_id: 'rack' }), x: 0, y: 0, parentId: 'rack' },
+        // No unit yet: it takes the first free one from the top.
+        { hardware: device('nas', 'nas', { details: {}, parent_id: 'rack' }), x: 0, y: 0, parentId: 'rack' },
+      ],
+      [],
+    );
+    const byId = Object.fromEntries(graph.nodes.map(node => [node.id, node]));
+    const spec = rackSpecOf(rack);
+    const faces = ['front', 'rear'] as const;
+    expect(byId.rack).toMatchObject({ x: 100, y: 50, ...rackBox(spec, faces), rack: { faces } });
+    expect(byId.sw).toMatchObject({ ...mountRect(spec, faces, { slot: 2, units: 1, face: 'front', half: null, depth: 'half', side: null }), estimated: false });
+    expect(byId.sw.panel?.handles.filter(handle => handle.side === 'bottom')).toHaveLength(24);
+    expect(byId.pi).toMatchObject(mountRect(spec, faces, { slot: 4, units: 1, face: 'rear', half: 'right', depth: 'half', side: null })!);
+    expect(byId.nas.panel?.mount).toMatchObject({ slot: 0, face: 'front' });
+    expect(byId.sw.width).toBeLessThan(byId.rack.width);
   });
 
   it('reads the medium of every cable and the power handles of every card', () => {
@@ -194,7 +219,9 @@ describe('layoutGraphFromFlow', () => {
     const graph = layoutGraphFromFlow(nodes, edges, hardware);
 
     expect(graph.nodes.map(node => node.id)).toEqual(['rack', 'srv', 'pc']);
-    expect(graph.nodes[1]).toMatchObject({ parentId: 'rack', x: 28, y: 40, estimated: false });
+    // A device in a rack is where its mount says; without a unit it takes the first free one.
+    const placed = mountRect(rackSpecOf({ rack_size: 6 }), ['front'], { slot: 0, units: 2, face: 'front', half: null, depth: 'full', side: null })!;
+    expect(graph.nodes[1]).toMatchObject({ parentId: 'rack', x: placed.x, y: placed.y, width: placed.width, estimated: false });
     expect(graph.nodes[2]).toMatchObject({ x: 900, y: 300, estimated: true });
     expect(graph.edges).toEqual([
       { id: 'e1', source: 'srv', target: 'pc', sourceHandle: 'eth0', targetHandle: 'target-0', medium: 'wireless' },

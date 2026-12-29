@@ -34,7 +34,7 @@ import {
 import { getHostLoad } from '../lib/resource-usage';
 import { getNodePortCount, maxPortCount, parsePortCount } from '../lib/port-count';
 import { withPortCount } from '../lib/port-config';
-import { DEFAULT_DEVICE_U } from './rack-node-constants';
+import { MountFields, MountInRackField, RackSettingsFields } from './rack-fields';
 import { useHardware } from '../../catalog/api/use-hardware';
 import { HardwareBlueprintCreator } from '../../catalog/components/hardware-blueprint-creator';
 import { Textarea } from '../../../components/ui/textarea';
@@ -541,7 +541,6 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
   } = getHostLoad(selectedNode.details, selectedNode.vms, selectedNode.internal_components);
   // A router runs its services on what it has; only compute hosts are sized against their guests.
   const hasWarning = isComputeNode(selectedNode.type) && (cpuWarning || ramWarning || storageWarning);
-  const rackChildren = isRack ? hardwareNodes.filter(n => n.parent_id === selectedNode.id) : [];
 
   return (
     <>
@@ -749,142 +748,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           <InternetLineFields node={selectedNode} />
 
-          {/* ── Rack-specific properties ── */}
-          {isRack && (
-            <div className="space-y-3 border-t pt-3">
-              <div className="space-y-2">
-                <Label htmlFor="rackSize" className={FIELD_LABEL}>
-                  Rack size
-                </Label>
-                <select
-                  id="rackSize"
-                  className="w-full h-8 text-xs rounded-md border border-input bg-background px-3 py-1 cursor-pointer"
-                  value={selectedNode.details?.rack_size || 24}
-                  onChange={e => {
-                    const newSize = Number(e.target.value);
-                    updateHardware(selectedNode.id, {
-                      details: { ...selectedNode.details, rack_size: newSize },
-                    });
-                  }}
-                >
-                  <option value={4}>4U, wall mount</option>
-                  <option value={12}>12U, small cabinet</option>
-                  <option value={24}>24U, standard homelab</option>
-                  <option value={42}>42U, full height</option>
-                  <option value={48}>48U, extended</option>
-                </select>
-              </div>
-
-              {/* U Occupancy Bar */}
-              {(() => {
-                const rackSize = selectedNode.details?.rack_size || 24;
-                const usedU = rackChildren.reduce(
-                  (sum, n) => sum + (n.details?.rack_units || DEFAULT_DEVICE_U[n.type] || 1),
-                  0,
-                );
-                const pct = Math.min(100, Math.round((usedU / rackSize) * 100));
-                const isWarn = pct > 80;
-                return (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-muted-foreground">Occupancy</span>
-                      <span
-                        className={`text-xs font-mono ${isWarn ? 'text-status-warn' : 'text-muted-foreground'}`}
-                      >
-                        {usedU} of {rackSize}U ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-muted overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${isWarn ? 'bg-status-warn' : 'bg-primary'}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Child devices list */}
-              {(() => {
-                if (rackChildren.length === 0)
-                  return (
-                    <p className="text-xs text-muted-foreground italic py-2">
-                      Drop devices into this rack to mount them.
-                    </p>
-                  );
-                return (
-                  <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">Mounted devices</span>
-                    <div className="space-y-1 max-h-32 overflow-y-auto">
-                      {rackChildren.map(child => (
-                        <button
-                          key={child.id}
-                          type="button"
-                          className="flex items-center justify-between px-2 py-1 rounded text-xs bg-muted/50 hover:bg-muted w-full text-left"
-                          onClick={() => selectNode(child.id)}
-                        >
-                          <span className="truncate">{child.name}</span>
-                          <span className="text-muted-foreground font-mono ml-2 shrink-0">
-                            {child.details?.rack_units || DEFAULT_DEVICE_U[child.type] || 1}U
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          )}
-
-          {/* ── In-rack device fields ── */}
-          {isInRack && !isRack && (
-            <div className="space-y-3 border-t pt-3">
-              <span className="text-xs font-medium">In a rack</span>
-              <div className="space-y-1">
-                <Label htmlFor="rackUnits" className={FIELD_LABEL}>
-                  Height (U)
-                </Label>
-                <Input
-                  id="rackUnits"
-                  type="number"
-                  min={1}
-                  max={16}
-                  value={
-                    selectedNode.details?.rack_units || DEFAULT_DEVICE_U[selectedNode.type] || 1
-                  }
-                  onChange={e => {
-                    const val = Number(e.target.value);
-                    if (val >= 1 && val <= 16) {
-                      updateHardware(selectedNode.id, {
-                        details: { ...selectedNode.details, rack_units: val },
-                      });
-                    }
-                  }}
-                  className="h-8 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="rackPos" className={FIELD_LABEL}>
-                  Position (U from the top)
-                </Label>
-                <Input
-                  id="rackPos"
-                  type="number"
-                  min={0}
-                  value={selectedNode.details?.rack_position || 0}
-                  onChange={e => {
-                    const val = Number(e.target.value);
-                    if (val >= 0) {
-                      updateHardware(selectedNode.id, {
-                        details: { ...selectedNode.details, rack_position: val },
-                      });
-                    }
-                  }}
-                  className="h-8 text-xs"
-                />
-              </div>
-            </div>
-          )}
+          {isRack && <RackSettingsFields key={`rack:${selectedNode.id}`} rack={selectedNode} />}
+          {isInRack && !isRack && <MountFields key={`mount:${selectedNode.id}`} device={selectedNode} />}
+          {!isInRack && !isRack && <MountInRackField device={selectedNode} />}
 
           {(isNewServer || selectedNode.type === 'firewall' || selectedNode.type === 'vps') && (
             <div className="space-y-3 border rounded-md p-3">
@@ -1213,13 +1079,12 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
                               const pCount = parsePortCount(item.spec.ports);
                               if (pCount !== undefined) commitPorts(pCount);
                             }
+                            // A mounted device takes the height of the model when it still fits.
                             if (parsed.rackUnits !== undefined && selectedNode.parent_id) {
-                              const latest = useBuilderStore
+                              const error = useBuilderStore
                                 .getState()
-                                .hardwareNodes.find(node => node.id === selectedNode.id);
-                              updateHardware(selectedNode.id, {
-                                details: { ...latest?.details, rack_units: parsed.rackUnits },
-                              });
+                                .updateMount(selectedNode.id, { units: parsed.rackUnits });
+                              if (error) toast.info(`${error}; the height stays as it was.`);
                             }
                             setModelSearchOpen(false);
                           }}

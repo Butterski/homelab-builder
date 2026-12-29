@@ -10,7 +10,8 @@ import type {
   Service,
   VirtualMachine,
 } from '../../../types';
-import { DEFAULT_DEVICE_U } from '../../builder/components/rack-node-constants';
+import { RACK_ITEM_KINDS, rackSpecOf, unitLabel, type RackItem, type RackSpec } from '../../builder/lib/rack/geometry';
+import { placeUnplaced, rackContents } from '../../builder/lib/rack/occupancy';
 import { gamingSetupSteps } from '../../gaming/lib/setup-steps';
 import { diskSizes, storagePoolsOf } from '../../builder/lib/storage';
 import { formatCapacity, poolLayoutLabel, poolTolerance, poolUsableGb } from '../../builder/lib/pool-layouts';
@@ -212,50 +213,120 @@ function depths(nodes: HardwareNode[], cables: SetupLink[]): Map<string, number>
 
 // ─── Sections ────────────────────────────────────────────────────────────────
 
-function rackSection(nodes: HardwareNode[]): SetupSection | null {
+/** Something fitted into the units of a rack, with where it sits. */
+interface RackWork {
+  id: string;
+  text: string;
+  slot: number;
+  units: number;
+  full: boolean;
+  face: 'front' | 'rear';
+  half: 'left' | 'right' | null;
+  name: string;
+}
+
+/** "a 24-port patch panel", "a blanking panel", with the owner's label when it has one. */
+function itemName(item: RackItem): string {
+  const kind = RACK_ITEM_KINDS[item.kind];
+  const what = item.kind === 'patch_panel' ? `a ${item.ports}-port patch panel` : `a ${kind.label.toLowerCase()}`;
+  return item.label === kind.label ? what : `${what}, ${item.label},`;
+}
+
+function itemWork(rackId: string, spec: RackSpec, item: RackItem): RackWork {
+  return {
+    id: `rack:${rackId}:item:${item.id}`,
+    text:
+      `Fit ${itemName(item)} at ${unitLabel(spec, item.slot, item.units)}${item.half ? `, ${item.half} half` : ''}` +
+      `${item.face === 'rear' ? ', at the rear' : ''}.`,
+    slot: item.slot,
+    units: item.units,
+    full: false,
+    face: item.face,
+    half: item.half,
+    name: item.label,
+  };
+}
+
+/**
+ * Lower first, as a rack is filled: by the row its bottom sits in, then the
+ * taller and full-depth device first, the front before the rear.
+ */
+function bottomUp(a: RackWork, b: RackWork): number {
+  return (
+    b.slot + b.units - (a.slot + a.units) ||
+    b.units - a.units ||
+    Number(b.full) - Number(a.full) ||
+    (a.face === b.face ? 0 : a.face === 'front' ? -1 : 1) ||
+    (a.half ?? '').localeCompare(b.half ?? '') ||
+    byName(a, b)
+  );
+}
+
+/**
+ * One section per rack that holds something: what goes where, from the bottom
+ * up. A device without a unit gets the gap the canvas gives it.
+ */
+function rackSections(nodes: HardwareNode[]): SetupSection[] {
   const racks = nodes.filter(node => node.type === 'rack').sort(byName);
-  const rows: SetupTable['rows'] = [];
-  const several = racks.length > 1;
+  const sections: SetupSection[] = [];
   for (const rack of racks) {
-    const mounted = nodes
+    const spec = rackSpecOf(rack.details);
+    const devices = nodes
       .filter(node => node.parent_id === rack.id)
-      .sort((a, b) => (a.details?.rack_position ?? 0) - (b.details?.rack_position ?? 0));
-    for (const device of mounted) {
-      const units = device.details?.rack_units || DEFAULT_DEVICE_U[device.type] || 1;
-      const top = (device.details?.rack_position ?? 0) + 1;
-      const unit = units > 1 ? `U${top} to U${top + units - 1}` : `U${top}`;
-      rows.push({
-        id: `mount:${device.id}`,
-        label: `${device.name} is mounted in ${rack.name} at ${unit}`,
-        cells: [
-          ...(several ? [{ text: rack.name }] : []),
-          { text: unit, figure: true },
-          { text: device.name },
-          { text: `${units}U`, figure: true },
-        ],
+      .map(node => ({ id: node.id, name: node.name, type: node.type, details: node.details }));
+    if (devices.length === 0 && spec.items.length === 0) continue;
+    const contents = rackContents(spec, devices);
+    const placed = placeUnplaced(spec, contents);
+    const work: RackWork[] = spec.items.map(item => itemWork(rack.id, spec, item));
+    const strips: Array<SetupStep & { face: string; side: string; slot: number; name: string }> = [];
+    const noRoom: string[] = [];
+    for (const device of devices) {
+      const mount = contents.mounts.get(device.id)!;
+      const slot = mount.slot ?? placed.get(device.id);
+      if (slot === undefined) {
+        noRoom.push(device.name);
+        continue;
+      }
+      const id = `rack:${rack.id}:${device.id}`;
+      if (mount.side) {
+        strips.push({
+          id,
+          text: `Fix the vertical PDU ${device.name} in the ${mount.face} ${mount.side} channel.`,
+          face: mount.face,
+          side: mount.side,
+          slot,
+          name: device.name,
+        });
+        continue;
+      }
+      work.push({
+        id,
+        text: `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}${mount.half ? `, ${mount.half} half` : ''}, at the ${mount.face}.`,
+        slot,
+        units: mount.units,
+        full: mount.depth === 'full',
+        face: mount.face,
+        half: mount.half,
+        name: device.name,
       });
     }
-  }
-  if (rows.length === 0) return null;
-  const only = racks.find(rack => nodes.some(node => node.parent_id === rack.id));
-  return {
-    id: 'rack',
-    title: several ? 'Mount the racks' : 'Mount the rack',
-    intro:
-      (!several && only ? `${only.name}, ${only.details?.rack_size || 24}U. ` : '') +
-      'Units are counted from the top, as on the canvas.',
-    steps: [],
-    table: {
-      caption: 'Where each device sits in the rack',
-      columns: [
-        ...(several ? [{ label: 'Rack' }] : []),
-        { label: 'Unit', figure: true },
-        { label: 'Device' },
-        { label: 'Height', figure: true },
+    strips.sort((a, b) => a.face.localeCompare(b.face) || a.side.localeCompare(b.side) || a.slot - b.slot || byName(a, b));
+    sections.push({
+      id: `rack:${rack.id}`,
+      title: rack.name,
+      intro:
+        `${rack.name}, ${spec.size}U, ${spec.width}-inch. ` +
+        `Units are numbered from the ${spec.numbering}, as on the rails. Work from the bottom up, heaviest first.`,
+      ...(noRoom.length > 0 ? { warning: `No room is left in ${rack.name} for ${noRoom.join(', ')}.` } : {}),
+      steps: [
+        ...work.sort(bottomUp).map(({ id, text }) => ({ id, text })),
+        ...strips.map(({ id, text }) => ({ id, text })),
       ],
-      rows,
-    },
-  };
+    });
+  }
+  if (sections.length === 1) sections[0].title = 'Mount the rack';
+  else for (const section of sections) section.title = `Mount ${section.title}`;
+  return sections;
 }
 
 function cablingSection(nodes: HardwareNode[], links: SetupLink[]): SetupSection | null {
@@ -796,7 +867,7 @@ export function buildSetupPlan(input: SetupInput): SetupSection[] {
   const hosts = nodes.filter(isHost).sort((a, b) => compareAddresses(a.ip, b.ip) || byName(a, b));
 
   const sections: Array<SetupSection | null> = [
-    rackSection(nodes),
+    ...rackSections(nodes),
     cablingSection(nodes, links),
     networkSection(nodes),
     ...hosts.map(host => hostSection(host, routers, services)),

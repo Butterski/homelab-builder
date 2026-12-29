@@ -1,4 +1,6 @@
 import type { HardwareType } from '../../../../types';
+import type { PlacedMount } from '../rack/cables';
+import type { PanelHandle, RackFace, RackSpec } from '../rack/geometry';
 
 export type Point = { x: number; y: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -6,8 +8,12 @@ export type Rect = { x: number; y: number; width: number; height: number };
 /** How a link is carried. A power feed runs from a socket of a UPS, PDU or outlet to a power input. */
 export type Medium = 'ethernet' | 'wireless' | 'vpn' | 'power';
 
-/** Which edge of a card a cable is attached to: the uplink handle is on top, ports are below. */
-export type Side = 'top' | 'bottom';
+/**
+ * Which edge a cable is attached to: on a card the uplink handle is on top and
+ * the ports below; a cable to a device in a rack leaves the rack on its left or
+ * right edge.
+ */
+export type Side = 'top' | 'bottom' | 'left' | 'right';
 
 export type LayoutStyle = 'hierarchy' | 'compact';
 
@@ -36,6 +42,13 @@ export interface LayoutNode {
   powerOutputs?: number;
   /** Whether the card has the uplink and ethernet ports; power sources do not. Default true. */
   networkPorts?: boolean;
+  /** A rack: its settings and the faces it is drawn with. Its size is `rackBox` of them. */
+  rack?: { spec: RackSpec; faces: RackFace[] };
+  /**
+   * A device mounted in its rack: where, and its handles relative to the panel.
+   * Its x, y, width and height are then `mountRect` of that mount.
+   */
+  panel?: { mount: PlacedMount; handles: PanelHandle[] };
 }
 
 export interface LayoutEdge {

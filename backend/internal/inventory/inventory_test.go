@@ -37,6 +37,7 @@ func TestNormalizeRejectsWhatCannotBeStored(t *testing.T) {
 		"negative memory": {Type: "minipc", Name: "x", Specs: Specs{RAMGB: -4}},
 		"a NUL in a name": {Type: "minipc", Name: "bad\x00name"},
 		"endless notes":   {Type: "minipc", Name: "x", Notes: strings.Repeat("n", maxNotesLength+1)},
+		"23-inch rack":    {Type: "rack", Name: "x", Specs: Specs{RackSize: 12, RackWidth: 23}},
 	}
 	for name, item := range cases {
 		if _, err := item.Normalize(); !errors.Is(err, ErrInvalid) {
@@ -89,6 +90,10 @@ func TestNodeDetailsDescribeTheMachine(t *testing.T) {
 	sw := Item{Kind: KindDevice, Type: "switch", Name: "TP-Link SG108", Specs: Specs{Ports: 8, PortSpeed: "1 GbE"}}
 	if got := sw.NodeDetails("s")["ports"]; got != 8 {
 		t.Fatalf("a switch brings its ports: %v", got)
+	}
+	mini := Item{Type: "rack", Name: "DeskPi", Specs: Specs{RackSize: 8, RackWidth: 10}}
+	if got := mini.NodeDetails("r"); got["rack_size"] != 8 || got["rack_width"] != 10 {
+		t.Fatalf("a 10-inch rack brings its size and width: %v", got)
 	}
 	// Only cores are known: they are what the host offers.
 	cores := Item{Type: "sbc", Name: "Pi", Specs: Specs{CPUCores: 4}}

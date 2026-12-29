@@ -9,6 +9,36 @@ import {
   type PlannerAnswers,
 } from './types';
 import { randomUUID } from '../../../../lib/uuid';
+import { facesOf, placeUnplaced, rackContents } from '../rack/occupancy';
+import { mountOf, mountRect, rackSpecOf } from '../rack/geometry';
+
+/** Rack gear in the order it is mounted: from the top, except the UPS, which goes in from the bottom. */
+const RACKED_TYPES = ['switch', 'router', 'server_v2', 'nas', 'ups'];
+
+/**
+ * Mounts the core gear of a plan in its rack, each in the first gap that fits
+ * as the canvas would place it: the switch at the top over the patch panel,
+ * the router, the servers and the NAS under it, the UPS at the bottom.
+ */
+function mountInRack(rack: PlannedNode, nodes: PlannedNode[]) {
+  const spec = rackSpecOf(rack.details);
+  const gear = RACKED_TYPES.flatMap(type => nodes.filter(node => node.type === type));
+  const contents = rackContents(
+    spec,
+    gear.map(node => ({ id: node.id, name: node.name, type: node.type, details: node.details })),
+  );
+  const slots = placeUnplaced(spec, contents);
+  const mounted = gear.filter(node => slots.has(node.id));
+  const faces = facesOf(spec, mounted);
+  for (const node of mounted) {
+    const mount = { ...mountOf(node.type, node.details), slot: slots.get(node.id)! };
+    const rect = mountRect(spec, faces, mount)!;
+    node.parent_id = rack.id;
+    node.details = { ...node.details, rack_position: mount.slot, rack_units: mount.units };
+    node.x = rect.x;
+    node.y = rect.y;
+  }
+}
 
 const SERVICE_BY_GOAL: Record<Goal, string[]> = {
   backup: ['restic', 'duplicati', 'syncthing'],
@@ -118,29 +148,30 @@ export function buildHomelabPlan(
       x: 630,
       y: 70,
       power_draw: 0,
-      details: { rack_size: 12, planner_role: 'enclosure' },
+      details: {
+        rack_size: 12,
+        rack_width: 19,
+        rack_items: [{ id: randomUUID(), kind: 'patch_panel', position: 1, units: 1, ports: 24 }],
+        planner_role: 'enclosure',
+      },
       vms: [],
       internal_components: [],
     });
   }
 
   const primaryType = answers.footprint === 'rack' ? 'server_v2' : 'minipc';
-  const primaryID = addCompute(
+  addCompute(
     primaryType,
     answers.footprint === 'rack' ? 'Primary Virtualization Server' : 'Primary Mini PC',
-    rackID ? 22 : 680,
-    rackID ? 70 : 150,
+    680,
+    150,
     {
       cpu: answers.budget === 'starter' ? 4 : answers.budget === 'balanced' ? 8 : 16,
       ram: answers.budget === 'starter' ? 16 : answers.budget === 'balanced' ? 32 : 64,
       storage: answers.budget === 'starter' ? 512 : 1000,
       ports: answers.budget === 'enthusiast' ? 4 : 2,
-      ...(rackID ? { rack_units: 2, rack_position: 1 } : {}),
     },
   );
-  if (rackID) {
-    nodes[nodes.findIndex(node => node.id === primaryID)].parent_id = rackID;
-  }
 
   if (answers.reliability === 'resilient') {
     addCompute(
@@ -238,6 +269,9 @@ export function buildHomelabPlan(
       direction: 'lan',
     });
   }
+
+  const rack = nodes.find(node => node.id === rackID);
+  if (rack) mountInRack(rack, nodes);
 
   const computeNodes = nodes.filter(node => computeIDs.includes(node.id));
   answers.goals.forEach((goal, index) => {

@@ -4,29 +4,16 @@ import { connectionCount, useBatchedNodeInternals } from '../lib/node-internals'
 import { estimateNodeSize } from '../lib/layout/from-flow';
 import {
   Server,
-  Router,
-  CircuitBoard,
   HardDrive,
-  Wifi,
-  Monitor,
   Box,
   Cpu,
   Container,
   Layers,
   Plug,
-  PlugZap,
-  Battery,
   AlertTriangle,
-  Printer,
-  Globe,
-  Shield,
   Cloud,
   Network,
-  Gamepad2,
-  Armchair,
   ChevronDown,
-  CircleDot,
-  Earth,
 } from 'lucide-react';
 import { deviceCategoryOf } from '../lib/device-categories';
 import { Card } from '../../../components/ui/card';
@@ -59,13 +46,13 @@ import {
   powerOutputCount,
   powerOutputLeft,
 } from '../lib/power-ports';
-import { defaultRole, readPortConfig, readVlans, type PortRole } from '../lib/port-config';
+import { defaultRole, readPortConfig, readVlans } from '../lib/port-config';
 import { interfaceName, secondaryHandles } from '../lib/host-interfaces';
 import { topHandleLeft } from '../lib/interface-handles';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { plural } from '../../../lib/format';
-import { RACK_DEVICE_GAP_PX, RACK_U_HEIGHT_PX } from './rack-node-constants';
-import { rackUnitsOf } from '../lib/rack-slots';
+import { FALLBACK_CONFIG, POWER_COLOR, ROLE_COLORS, TYPE_CONFIG } from './device-look';
+import { RackPanel } from './rack-panel';
 
 type HardwareNodeData = {
   onOpenVirtualNetwork?: () => void;
@@ -80,147 +67,6 @@ type HardwareNodeData = {
   simpleMode?: boolean;
   /** Set by the canvas: the device is cabled to the provider (wanDevices). */
   isLine?: boolean;
-};
-
-// ─── Per-type icon + color ─────────────────────────────────────────────────────
-const TYPE_CONFIG: Partial<
-  Record<HardwareType, { icon: React.ElementType; iconColor: string; color: string }>
-> = {
-  router: {
-    icon: Router,
-    iconColor: 'text-purple-400',
-    color: '#a855f7',
-  },
-  switch: {
-    icon: CircuitBoard,
-    iconColor: 'text-blue-400',
-    color: '#3b82f6',
-  },
-  server: {
-    icon: Server,
-    iconColor: 'text-orange-400',
-    color: '#f97316',
-  },
-  server_v2: {
-    icon: Server,
-    iconColor: 'text-orange-400',
-    color: '#f97316',
-  },
-  firewall: {
-    icon: Shield,
-    iconColor: 'text-red-400',
-    color: '#ef4444',
-  },
-  vps: {
-    icon: Cloud,
-    iconColor: 'text-sky-400',
-    color: '#38bdf8',
-  },
-  nas: {
-    icon: HardDrive,
-    iconColor: 'text-green-400',
-    color: '#22c55e',
-  },
-  pc: {
-    icon: Monitor,
-    iconColor: 'text-cyan-400',
-    color: '#06b6d4',
-  },
-  minipc: {
-    icon: Monitor,
-    iconColor: 'text-sky-400',
-    color: '#0ea5e9',
-  },
-  sbc: {
-    icon: Cpu,
-    iconColor: 'text-lime-400',
-    color: '#84cc16',
-  },
-  access_point: {
-    icon: Wifi,
-    iconColor: 'text-yellow-400',
-    color: '#eab308',
-  },
-  gpu: {
-    icon: Layers,
-    iconColor: 'text-pink-400',
-    color: '#ec4899',
-  },
-  cpu: {
-    icon: Cpu,
-    iconColor: 'text-amber-400',
-    color: '#f59e0b',
-  },
-  hba: {
-    icon: Plug,
-    iconColor: 'text-indigo-400',
-    color: '#6366f1',
-  },
-  disk: {
-    icon: HardDrive,
-    iconColor: 'text-gray-400',
-    color: '#6b7280',
-  },
-  ups: {
-    icon: Battery,
-    iconColor: 'text-emerald-400',
-    color: '#10b981',
-  },
-  pcie: {
-    icon: Plug,
-    iconColor: 'text-violet-400',
-    color: '#8b5cf6',
-  },
-  pdu: {
-    icon: Plug,
-    iconColor: 'text-rose-400',
-    color: '#f43f5e',
-  },
-  power_outlet: {
-    icon: PlugZap,
-    iconColor: 'text-red-400',
-    color: '#ef4444',
-  },
-  iot: {
-    icon: Printer,
-    iconColor: 'text-yellow-600',
-    color: '#ca8a04',
-  },
-  modem: {
-    icon: Globe,
-    iconColor: 'text-blue-600',
-    color: '#2563eb',
-  },
-  rack: {
-    icon: Server,
-    iconColor: 'text-violet-400',
-    color: '#7c3aed',
-  },
-  console: {
-    icon: Gamepad2,
-    iconColor: 'text-fuchsia-400',
-    color: '#d946ef',
-  },
-  lan_table: {
-    icon: Armchair,
-    iconColor: 'text-amber-400',
-    color: '#f59e0b',
-  },
-  device: {
-    icon: CircleDot,
-    iconColor: 'text-teal-400',
-    color: '#14b8a6',
-  },
-  internet: {
-    icon: Earth,
-    iconColor: 'text-sky-300',
-    color: '#0ea5e9',
-  },
-};
-const FALLBACK_CONFIG = {
-  icon: Server,
-  iconColor: 'text-gray-400',
-  color: '#6b7280',
 };
 
 const TYPE_LABEL: Record<HardwareType, string> = {
@@ -374,16 +220,6 @@ function ComponentChip({ component }: { component: HardwareComponent }) {
   );
 }
 
-const POWER_COLOR = '#ef4444';
-
-const ROLE_COLORS: Record<PortRole, string> = {
-  wan: '#f59e0b',
-  lan: '#10b981',
-  dmz: '#f97316',
-  vpn: '#14b8a6',
-  unused: '#52525b',
-};
-
 // ─── Main node card ────────────────────────────────────────────────────────────
 const CONTAINER_STEP = 10; // mirrors ROLE_ZONE step for compute types
 const POOL_HINT_NODE_TYPES: HardwareType[] = [
@@ -431,7 +267,7 @@ function drawnFar(state: ReactFlowState, id: string): boolean {
   );
 }
 
-export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) => {
+const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
   const far = useStore(useCallback((state: ReactFlowState) => drawnFar(state, id), [id]));
   // A far card keeps the size React Flow measured, so its handles, and the
   // cables on them, stay where they are.
@@ -634,8 +470,6 @@ export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) =
     dhcpPool?.start && dhcpPool.end
       ? `.${dhcpPool.start.split('.').pop()}-.${dhcpPool.end.split('.').pop()}`
       : '';
-  // In a rack a device takes the units it is mounted in, so it never covers the next one.
-  const rackUnits = parentId ? rackUnitsOf({ type: nodeData.type, details }) : 0;
 
   // Calculate dynamic width for high-port-count switches/routers/etc
   const dynamicMinWidth =
@@ -820,7 +654,6 @@ export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) =
             : maxResourceUsage >= 0.8 || hasIpWarning
               ? 'hardware-node-warning border-orange-500'
               : '',
-          rackUnits > 0 ? 'hardware-node-racked' : '',
           selected ? 'scale-[1.015]' : '',
           natEnabled ? 'hardware-node-nat' : '',
           firewallEnabled ? 'hardware-node-firewall' : '',
@@ -830,7 +663,6 @@ export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) =
           {
             '--node-accent': cfg.color,
             ...(dynamicMinWidth > 192 ? { minWidth: `${dynamicMinWidth}px` } : {}),
-            ...(rackUnits > 0 ? { maxHeight: rackUnits * RACK_U_HEIGHT_PX - RACK_DEVICE_GAP_PX } : {}),
           } as React.CSSProperties
         }
       >
@@ -1283,6 +1115,21 @@ export const HardwareNode = memo(({ id, data, selected, parentId }: NodeProps) =
   // The card shows neither, so a card that is only moved is not rendered again.
 }, (previous, next) =>
   previous.id === next.id && previous.data === next.data && previous.selected === next.selected,
+);
+
+DeviceCard.displayName = 'DeviceCard';
+
+/**
+ * A device on the canvas: its card, or its front panel while it is mounted in
+ * a rack. Each is a component of its own, so the hooks of either run in order.
+ */
+export const HardwareNode = memo(
+  (props: NodeProps) => (props.parentId ? <RackPanel {...props} /> : <DeviceCard {...props} />),
+  (previous, next) =>
+    previous.id === next.id &&
+    previous.data === next.data &&
+    previous.selected === next.selected &&
+    previous.parentId === next.parentId,
 );
 
 HardwareNode.displayName = 'HardwareNode';

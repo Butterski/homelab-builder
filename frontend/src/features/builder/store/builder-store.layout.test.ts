@@ -126,7 +126,8 @@ describe('polishing the layout', () => {
     expect(nodes.find(node => node.id === NAS)!.selected).toBe(true);
     // Racks still come before what is in them, and the server kept its slot.
     expect(nodes.findIndex(node => node.id === RACK)).toBeLessThan(nodes.findIndex(node => node.id === SERVER));
-    expect(positionOf(SERVER)).toEqual({ x: 28, y: 40 });
+    // Its stored x/y mean nothing: it stands on its units (U5–U6 of 6, from the top).
+    expect(positionOf(SERVER)).toEqual({ x: 39, y: 63 });
     expect(nodes.find(node => node.id === SERVER)!.parentId).toBe(RACK);
     // The device list follows the canvas.
     for (const node of nodes) {

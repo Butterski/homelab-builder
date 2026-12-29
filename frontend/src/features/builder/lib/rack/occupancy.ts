@@ -1,0 +1,281 @@
+import type { HardwareType } from '../../../../types';
+import {
+  fillsFromBottom,
+  mountOf,
+  rackFaces,
+  type Mount,
+  type RackDepth,
+  type RackFace,
+  type RackHalf,
+  type RackSide,
+  type RackSpec,
+} from './geometry';
+
+// Which units of a rack are taken, and where something still fits. Two things
+// clash when their unit rows overlap, they overlap sideways (a half-width
+// device takes one half), and they are on the same face or either one fills
+// the depth of the rack. Vertical strips only clash with strips in the same
+// side channel of the same face. The backend applies the same rules on save
+// (backend/internal/rack).
+
+/** The faces a rack is drawn with, given the devices mounted in it. */
+export function facesOf(spec: RackSpec, devices: ReadonlyArray<{ type: HardwareType | string; details?: unknown }>): RackFace[] {
+  return rackFaces(
+    spec,
+    devices.some(device => mountOf(device.type, device.details).face === 'rear'),
+  );
+}
+
+/** Something that takes units: a device panel or an accessory. */
+export interface Block {
+  id: string;
+  kind: 'device' | 'item';
+  name: string;
+  slot: number;
+  units: number;
+  face: RackFace;
+  half: RackHalf | null;
+  depth: RackDepth;
+}
+
+/** A vertical strip in a side channel. */
+export interface Strip {
+  id: string;
+  name: string;
+  slot: number;
+  units: number;
+  face: RackFace;
+  side: RackSide;
+}
+
+/** What a device needs to fit somewhere. */
+export interface Want {
+  units: number;
+  face: RackFace;
+  half: RackHalf | null;
+  depth: RackDepth;
+}
+
+export interface MountedDevice {
+  id: string;
+  name: string;
+  type: HardwareType | string;
+  details?: unknown;
+}
+
+/** The contents of a rack, from its accessories and the devices whose parent it is. */
+export interface RackContents {
+  blocks: Block[];
+  strips: Strip[];
+  /** Devices without a unit yet, in the order given. */
+  unplaced: MountedDevice[];
+  mounts: Map<string, Mount>;
+}
+
+export function rackContents(spec: RackSpec, devices: readonly MountedDevice[]): RackContents {
+  const blocks: Block[] = spec.items.map(item => ({
+    id: item.id,
+    kind: 'item',
+    name: item.label,
+    slot: item.slot,
+    units: item.units,
+    face: item.face,
+    half: item.half,
+    depth: 'half',
+  }));
+  const strips: Strip[] = [];
+  const unplaced: MountedDevice[] = [];
+  const mounts = new Map<string, Mount>();
+  for (const device of devices) {
+    const mount = mountOf(device.type, device.details);
+    mounts.set(device.id, mount);
+    if (mount.slot === null) {
+      unplaced.push(device);
+      continue;
+    }
+    if (mount.side) {
+      strips.push({ id: device.id, name: device.name, slot: mount.slot, units: mount.units, face: mount.face, side: mount.side });
+      continue;
+    }
+    blocks.push({
+      id: device.id,
+      kind: 'device',
+      name: device.name,
+      slot: mount.slot,
+      units: mount.units,
+      face: mount.face,
+      half: mount.half,
+      depth: mount.depth,
+    });
+  }
+  return { blocks, strips, unplaced, mounts };
+}
+
+const rowsOverlap = (a: { slot: number; units: number }, b: { slot: number; units: number }) =>
+  a.slot < b.slot + b.units && b.slot < a.slot + a.units;
+
+const halvesOverlap = (a: RackHalf | null, b: RackHalf | null) => a === null || b === null || a === b;
+
+/** The half of the other face a half takes: the rear is seen from the rear, so left and right swap. */
+export function mirroredHalf(half: RackHalf | null): RackHalf | null {
+  return half === 'left' ? 'right' : half === 'right' ? 'left' : null;
+}
+
+/**
+ * Whether two things in the units of a rack take the same space. On the same
+ * face their halves overlap as drawn; across faces (through a full-depth
+ * device) the front's left half is the rear's right half.
+ */
+export function blocksClash(a: Omit<Block, 'id' | 'kind' | 'name'>, b: Omit<Block, 'id' | 'kind' | 'name'>): boolean {
+  if (!rowsOverlap(a, b)) return false;
+  if (a.face === b.face) return halvesOverlap(a.half, b.half);
+  return (a.depth === 'full' || b.depth === 'full') && halvesOverlap(a.half, mirroredHalf(b.half));
+}
+
+export function stripsClash(a: Omit<Strip, 'id' | 'name'>, b: Omit<Strip, 'id' | 'name'>): boolean {
+  return a.face === b.face && a.side === b.side && rowsOverlap(a, b);
+}
+
+/** Every pair that takes the same space, each pair once, in order. */
+export function clashes(contents: Pick<RackContents, 'blocks' | 'strips'>): Array<[{ id: string; name: string }, { id: string; name: string }]> {
+  const pairs: Array<[{ id: string; name: string }, { id: string; name: string }]> = [];
+  const { blocks, strips } = contents;
+  for (let i = 0; i < blocks.length; i++)
+    for (let j = i + 1; j < blocks.length; j++) if (blocksClash(blocks[i], blocks[j])) pairs.push([blocks[i], blocks[j]]);
+  for (let i = 0; i < strips.length; i++)
+    for (let j = i + 1; j < strips.length; j++) if (stripsClash(strips[i], strips[j])) pairs.push([strips[i], strips[j]]);
+  return pairs;
+}
+
+/** Whether `want` fits with its top in `slot`, ignoring the thing with id `ignoreId` (the one being moved). */
+export function fitsAt(
+  spec: Pick<RackSpec, 'size'>,
+  blocks: readonly Block[],
+  want: Want,
+  slot: number,
+  ignoreId?: string | null,
+): boolean {
+  if (!Number.isInteger(slot) || slot < 0 || slot + want.units > spec.size) return false;
+  const place = { ...want, slot };
+  return blocks.every(block => block.id === ignoreId || !blocksClash(place, block));
+}
+
+/** The slot nearest to `preferred` where `want` fits (upwards first on a tie); null when the rack has no room for it. */
+export function nearestFreeSlot(
+  spec: Pick<RackSpec, 'size'>,
+  blocks: readonly Block[],
+  want: Want,
+  preferred: number,
+  ignoreId?: string | null,
+): number | null {
+  for (let distance = 0; distance < spec.size; distance++) {
+    if (fitsAt(spec, blocks, want, preferred - distance, ignoreId)) return preferred - distance;
+    if (fitsAt(spec, blocks, want, preferred + distance, ignoreId)) return preferred + distance;
+  }
+  return null;
+}
+
+/** The first slot from the top (or from the bottom) where `want` fits; null when there is none. */
+export function firstFreeSlot(
+  spec: Pick<RackSpec, 'size'>,
+  blocks: readonly Block[],
+  want: Want,
+  from: 'top' | 'bottom',
+  ignoreId?: string | null,
+): number | null {
+  const last = spec.size - want.units;
+  for (let step = 0; step <= last; step++) {
+    const slot = from === 'top' ? step : last - step;
+    if (fitsAt(spec, blocks, want, slot, ignoreId)) return slot;
+  }
+  return null;
+}
+
+/** The slot nearest to `preferred` where a strip of `units` fits in its channel; null when there is none. */
+export function nearestFreeStripSlot(
+  spec: Pick<RackSpec, 'size'>,
+  strips: readonly Strip[],
+  want: { units: number; face: RackFace; side: RackSide },
+  preferred: number,
+  ignoreId?: string | null,
+): number | null {
+  const fits = (slot: number) =>
+    slot >= 0 &&
+    slot + want.units <= spec.size &&
+    strips.every(strip => strip.id === ignoreId || !stripsClash({ ...want, slot }, strip));
+  for (let distance = 0; distance < spec.size; distance++) {
+    if (fits(preferred - distance)) return preferred - distance;
+    if (fits(preferred + distance)) return preferred + distance;
+  }
+  return null;
+}
+
+/** What a device of `type` with these details needs to fit, at the face and width it asks for. */
+export function wantOf(mount: Mount): Want {
+  return { units: mount.units, face: mount.face, half: mount.half, depth: mount.depth };
+}
+
+/**
+ * Units for the devices that have none: in the order given, each takes the
+ * first gap that fits, from the top, or from the bottom for a UPS or a PDU.
+ * A device that fits nowhere is left out of the result.
+ */
+export function placeUnplaced(spec: Pick<RackSpec, 'size'>, contents: RackContents): Map<string, number> {
+  const blocks = [...contents.blocks];
+  const strips = [...contents.strips];
+  const placed = new Map<string, number>();
+  for (const device of contents.unplaced) {
+    const mount = contents.mounts.get(device.id) as Mount;
+    if (mount.side) {
+      const slot = nearestFreeStripSlot(spec, strips, { units: mount.units, face: mount.face, side: mount.side }, 0);
+      if (slot === null) continue;
+      strips.push({ id: device.id, name: device.name, slot, units: mount.units, face: mount.face, side: mount.side });
+      placed.set(device.id, slot);
+      continue;
+    }
+    const want = wantOf(mount);
+    const slot = firstFreeSlot(spec, blocks, want, fillsFromBottom(device.type) ? 'bottom' : 'top');
+    if (slot === null) continue;
+    blocks.push({ id: device.id, kind: 'device', name: device.name, slot, ...want });
+    placed.set(device.id, slot);
+  }
+  return placed;
+}
+
+/**
+ * The slots everything takes when the rack becomes `size` units tall, so that
+ * every device keeps its unit number: with U1 at the bottom everything moves
+ * down by the units added; with U1 at the top nothing moves. The error names
+ * the first thing that would no longer fit.
+ */
+export function slotsAfterResize(
+  spec: Pick<RackSpec, 'size' | 'numbering'>,
+  size: number,
+  things: ReadonlyArray<{ id: string; name: string; slot: number; units: number }>,
+): { slots: Map<string, number> } | { error: string } {
+  const shift = spec.numbering === 'top' ? 0 : size - spec.size;
+  const slots = new Map<string, number>();
+  for (const thing of things) {
+    const slot = thing.slot + shift;
+    if (slot < 0 || slot + thing.units > size) {
+      return { error: `${thing.name} would no longer fit in ${size} units` };
+    }
+    slots.set(thing.id, slot);
+  }
+  return { slots };
+}
+
+/**
+ * Units taken on a face: by what is mounted there, and by full-depth devices
+ * mounted on the other face.
+ */
+export function usedUnits(spec: Pick<RackSpec, 'size'>, blocks: readonly Block[], face: RackFace): number {
+  const taken = new Array<boolean>(spec.size).fill(false);
+  for (const block of blocks) {
+    if (block.face !== face && block.depth !== 'full') continue;
+    for (let row = block.slot; row < block.slot + block.units && row < spec.size; row++) {
+      if (row >= 0) taken[row] = true;
+    }
+  }
+  return taken.filter(Boolean).length;
+}

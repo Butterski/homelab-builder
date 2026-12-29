@@ -35,6 +35,8 @@ import {
   Earth,
 } from 'lucide-react';
 import { DEVICE_CATEGORIES } from '../lib/device-categories';
+import { RACK_ITEM_KINDS, type RackItemKind } from '../lib/rack/geometry';
+import { RACK_ITEM_DRAG, noteLibraryDrag } from '../lib/rack/library-drag';
 import type { BuilderTag, HardwareNode, HardwareSpec, HardwareType } from '../../../types';
 import { Card } from '../../../components/ui/card';
 import { canNodeHostVMs } from '../../../lib/hardware-config';
@@ -94,6 +96,8 @@ type PresetItem = {
   icon: React.ElementType;
   sub: string;
   data: object;
+  /** Set on an accessory: it goes into the units of a rack, it is no device. */
+  rackItem?: { kind: RackItemKind; ports?: number };
 };
 
 const FAVORITE_ICONS: Partial<Record<HardwareType, React.ElementType>> = {
@@ -148,6 +152,23 @@ const HOME_PRESETS: PresetItem[] = DEVICE_CATEGORIES.filter(
         ? { category: category.id, poe_powered: true }
         : { category: category.id },
   },
+}));
+
+/** The accessories of a rack: dropped onto one, they take its units. */
+const ACCESSORY_PRESETS: PresetItem[] = [
+  { kind: 'patch_panel' as const, label: 'Patch panel 24', ports: 24 },
+  { kind: 'patch_panel' as const, label: 'Patch panel 48', ports: 48 },
+  { kind: 'blank' as const, label: 'Blanking panel' },
+  { kind: 'shelf' as const, label: 'Shelf' },
+  { kind: 'cable_manager' as const, label: 'Cable manager' },
+  { kind: 'brush' as const, label: 'Brush panel' },
+].map(({ kind, label, ports }) => ({
+  label,
+  type: 'rack' as HardwareType,
+  icon: LayoutGrid,
+  sub: `Accessory · ${RACK_ITEM_KINDS[kind].units}U · drop onto a rack`,
+  data: {},
+  rackItem: { kind, ...(ports ? { ports } : {}) },
 }));
 
 /** Tiles and presets simple mode leaves out of the toolbox. */
@@ -541,47 +562,29 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
     ],
   },
   {
-    category: 'Server Racks',
+    category: 'Rack',
     items: [
-      {
-        label: '4U Wall Mount',
+      ...[12, 24, 42].map(size => ({
+        label: `Rack ${size}U`,
         type: 'rack' as HardwareType,
         icon: BoxSelect,
-        sub: '4U · Desktop / Wall mount',
-        data: {
-          name: '4U Rack',
-          details: { model: '4U Wall Mount Enclosure', rack_size: 4 },
-        },
-      },
-      {
-        label: '12U Cabinet',
+        sub: `19-inch · ${size}U`,
+        data: { name: `${size}U rack`, details: { rack_size: size } },
+      })),
+      ...[8, 12].map(size => ({
+        label: `Mini rack ${size}U`,
         type: 'rack' as HardwareType,
         icon: BoxSelect,
-        sub: '12U · Small cabinet',
-        data: {
-          name: '12U Cabinet',
-          details: { model: '12U Network Cabinet', rack_size: 12 },
-        },
-      },
+        sub: `10-inch · ${size}U`,
+        data: { name: `${size}U mini rack`, details: { rack_size: size, rack_width: 10 } },
+      })),
+      ...ACCESSORY_PRESETS,
       {
-        label: '24U Half Rack',
-        type: 'rack' as HardwareType,
-        icon: BoxSelect,
-        sub: '24U · Standard homelab',
-        data: {
-          name: '24U Rack',
-          details: { model: '24U Server Rack', rack_size: 24 },
-        },
-      },
-      {
-        label: '42U Full Rack',
-        type: 'rack' as HardwareType,
-        icon: BoxSelect,
-        sub: '42U · Full height',
-        data: {
-          name: '42U Rack',
-          details: { model: '42U Full Server Rack', rack_size: 42 },
-        },
+        label: 'Vertical PDU (0U)',
+        type: 'pdu',
+        icon: Plug,
+        sub: 'In a side channel, as long as the rack',
+        data: { name: 'Vertical PDU', details: { rack_mount: 'side', outlets: 12 } },
       },
     ],
   },
@@ -848,7 +851,20 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     };
   }, []);
 
-  const onDragStart = (event: React.DragEvent, nodeType: HardwareType, data?: object) => {
+  // The canvas draws the rack preview from what is noted here: a browser shows a drag's data only on drop.
+  const onDragStart = (
+    event: React.DragEvent,
+    nodeType: HardwareType,
+    data?: object,
+    rackItem?: PresetItem['rackItem'],
+  ) => {
+    if (rackItem) {
+      event.dataTransfer.setData(RACK_ITEM_DRAG, JSON.stringify(rackItem));
+      event.dataTransfer.effectAllowed = 'move';
+      noteLibraryDrag({ kind: 'item', itemKind: rackItem.kind, ...(rackItem.ports ? { ports: rackItem.ports } : {}) });
+      return;
+    }
+    noteLibraryDrag({ kind: 'device', type: nodeType, details: (data as Partial<HardwareNode> | undefined)?.details });
     event.dataTransfer.setData('application/reactflow', nodeType);
     if (data) {
       event.dataTransfer.setData(
@@ -857,6 +873,24 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       );
     }
     event.dataTransfer.effectAllowed = 'move';
+  };
+
+  const onDragEnd = () => {
+    noteLibraryDrag(null);
+    useBuilderStore.getState().setRackDrop(null);
+  };
+
+  // A clicked accessory goes into the selected rack, in its first free gap.
+  const addAccessory = (rackItem: NonNullable<PresetItem['rackItem']>) => {
+    const rack = hardwareNodes.find(node => node.id === selectedNodeId && node.type === 'rack');
+    if (!rack) {
+      toast.info('Select a rack, or drop an accessory onto a rack');
+      return;
+    }
+    const error = useBuilderStore
+      .getState()
+      .addRackItem(rack.id, rackItem.kind, rackItem.ports ? { ports: rackItem.ports } : {});
+    if (error) toast.error(error);
   };
 
   const addToolToCanvas = (nodeType: HardwareType, rawData: object = {}) => {
@@ -1035,6 +1069,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                           title={taken ? 'A project has one Internet node' : undefined}
                           disabled={taken}
                           onDragStart={e => onDragStart(e, tool.type)}
+                          onDragEnd={onDragEnd}
                           draggable={!taken}
                         >
                           <Icon className={`size-4 mb-1.5 ${tool.color}`} />
@@ -1086,8 +1121,13 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                                     type="button"
                                     key={preset.label}
                                     className="flex min-h-11 w-full cursor-grab items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-primary/5 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                                    onClick={() => addToolToCanvas(preset.type, preset.data)}
-                                    onDragStart={e => onDragStart(e, preset.type, preset.data)}
+                                    onClick={() =>
+                                      preset.rackItem
+                                        ? addAccessory(preset.rackItem)
+                                        : addToolToCanvas(preset.type, preset.data)
+                                    }
+                                    onDragStart={e => onDragStart(e, preset.type, preset.data, preset.rackItem)}
+                                    onDragEnd={onDragEnd}
                                     draggable
                                   >
                                     <Icon className="size-3.5 text-primary shrink-0" />
@@ -1181,6 +1221,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                                     key={svc.id}
                                     className="group flex cursor-grab items-center justify-between gap-2 bg-card px-2.5 py-2 transition-colors hover:bg-primary/5 active:cursor-grabbing"
                                     onDragStart={e => {
+                                      noteLibraryDrag(null);
                                       e.dataTransfer.setData('application/reactflow', 'server_v2');
                                       e.dataTransfer.setData('service-drag', 'true');
                                       e.dataTransfer.setData(
