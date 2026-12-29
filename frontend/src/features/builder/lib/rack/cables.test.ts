@@ -5,11 +5,15 @@ import { cableRoute } from '../layout/route';
 import type { Side } from '../layout/types';
 import {
   exitLeg,
+  LANE_PITCH_PX,
   laneX,
   panelHandleSide,
   plinthY,
+  RACK_CABLE_KEY,
   rackCableRoute,
+  rackedEnds,
   sideTowards,
+  withRackCables,
   TRAY_Y,
   type CableEnd,
   type MountedEnd,
@@ -17,9 +21,13 @@ import {
   type RackPlace,
 } from './cables';
 import {
+  elevationWidth,
+  faceLeft,
   mountOf,
   mountRect,
   RACK_BODY_TOP,
+  RACK_DUCT_PX,
+  stripRect,
   panelHandles,
   rackBox,
   rackItemsOf,
@@ -146,6 +154,50 @@ describe('panelHandleSide', () => {
       const mount = { ...mountOf(device.type, device.details), slot: 0 };
       for (const handle of panelHandles(device.type, device.details, mount, { width: 100, height: 26 })) {
         expect(panelHandleSide(handle.id, mount), `${device.id} ${handle.id}`).toBe(handle.side);
+      }
+    }
+  });
+});
+
+describe('rackedEnds', () => {
+  const devices = (rack: Record<string, unknown>) => [
+    { id: 'rack', name: 'Rack', type: 'rack', details: { rack_size: 12, ...rack } },
+    { id: 'sw', name: 'Switch', type: 'switch', parent_id: 'rack', details: { rack_position: 3 } },
+    { id: 'pc', name: 'PC', type: 'pc' },
+  ];
+  const cables = [{ id: 'c', source: 'sw', target: 'pc', sourceHandle: 'eth0', targetHandle: 'target-0' }];
+
+  it('hands a cable what it needs of the rack of a mounted device', () => {
+    const ends = rackedEnds(devices({}));
+    expect(ends.get('sw')).toMatchObject({ rackId: 'rack', faces: ['front'], mount: { slot: 3, face: 'front' } });
+    const [drawn] = withRackCables(cables, ends);
+    expect(drawn.data?.[RACK_CABLE_KEY]).toMatchObject({ source: { rackId: 'rack' } });
+    // Nothing changed: the same object, so the cable does not render again.
+    expect(withRackCables(cables, rackedEnds(devices({})))[0]).toBe(drawn);
+  });
+
+  it('leaves a classic rack out: a cable from a card in it is an ordinary card cable', () => {
+    const ends = rackedEnds(devices({ rack_style: 'classic' }));
+    expect(ends.size).toBe(0);
+    expect(withRackCables(cables, ends)).toBe(cables);
+  });
+});
+
+describe('laneX', () => {
+  it('spreads the lanes evenly over the part of a channel a strip leaves free', () => {
+    for (const faces of [['front'], ['front', 'rear']] as RackFace[][]) {
+      for (const face of faces) {
+        const spec = rackSpecOf({});
+        const left = faceLeft(spec, faces, face);
+        const strip = stripRect(spec, faces, { slot: 0, units: 1, face, side: 'left' });
+        const xs = [0, 1, 2, 3].map(lane => laneX(spec, faces, { face, side: 'left' }, lane));
+        // Clear of the strip and of the rail, with the same room between them.
+        expect(xs[0]).toBeGreaterThan(strip.x + strip.width + 2);
+        expect(xs[3]).toBeLessThan(left + RACK_DUCT_PX - 2);
+        expect(new Set(xs.slice(1).map((x, i) => Math.round((x - xs[i]) * 1000)))).toEqual(new Set([Math.round(LANE_PITCH_PX * 1000)]));
+        // The right channel mirrors the left one.
+        const right = [0, 1, 2, 3].map(lane => laneX(spec, faces, { face, side: 'right' }, lane));
+        right.forEach((x, lane) => expect(2 * left + elevationWidth(spec.width) - x).toBeCloseTo(xs[lane], 9));
       }
     }
   });

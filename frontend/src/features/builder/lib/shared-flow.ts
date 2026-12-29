@@ -21,19 +21,21 @@ export function flowOfHardware(
 ): { hardwareNodes: HardwareNode[]; nodes: Node[]; edges: Edge[] } {
   const hardwareNodes = repairClashes(settleRacks(devices));
   const lines = new Set(wanDevices(hardwareNodes, cables).map(device => device.id));
-  const { racks, panels } = rackCanvas(hardwareNodes);
+  const { racks, panels, classicCards } = rackCanvas(hardwareNodes);
   const cabled = cabledHandles(cables);
   const nodes = flowNodesOf(hardwareNodes).map(node => {
     const rackView = racks.get(node.id);
     const panel = panels.get(node.id);
-    if (!rackView && !panel && !lines.has(node.id)) return node;
+    const classicUnits = classicCards.get(node.id);
+    if (!rackView && !panel && classicUnits === undefined && !lines.has(node.id)) return node;
     return {
       ...node,
-      ...(panel ? { draggable: false } : {}),
+      ...(panel || classicUnits !== undefined ? { draggable: false } : {}),
       data: {
         ...node.data,
         ...(rackView ? { rackView, fixedItems: true } : {}),
         ...(panel ? { ...panel, cabled: cabled.get(node.id) ?? '' } : {}),
+        ...(classicUnits !== undefined ? { classicUnits } : {}),
         ...(lines.has(node.id) ? { isLine: true } : {}),
       },
     };

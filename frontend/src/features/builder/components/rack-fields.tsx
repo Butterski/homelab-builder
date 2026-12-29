@@ -9,12 +9,14 @@ import { TickBox } from '../../../components/ui/tick-box';
 import { cn } from '../../../lib/utils';
 import { useBuilderStore } from '../store/builder-store';
 import { besideRack, devicesByRack } from '../lib/rack/canvas';
-import { isRackable } from '../lib/rack/geometry';
+import { isClassicRack, isRackable } from '../lib/rack/geometry';
 import {
   MAX_RACK_SIZE,
   RACK_ITEM_KINDS,
   RACK_SIZES,
   canMountAtSide,
+  classicSlotOf,
+  deviceUnitsOf,
   mountOf,
   rackSpecOf,
   slotForLowestUnit,
@@ -28,6 +30,9 @@ import {
 import { facesOf, rackContents, usedUnits } from '../lib/rack/occupancy';
 import { firstPlaceFor, type ItemPatch, type MountPatch, type RackPatch } from '../lib/rack/edits';
 import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
+import { Maximize2 } from 'lucide-react';
+import { useRackView } from '../store/rack-view';
+import { switchToNewView } from '../lib/rack/switch-view';
 
 // The rack sections of the properties panel: a rack's own settings and what is
 // in it, the place of a mounted device, and mounting a device that is not.
@@ -242,7 +247,19 @@ export function RackSettingsFields({ rack }: { rack: HardwareNode }) {
 
   return (
     <section className="space-y-3 border-t pt-3" aria-label="Rack">
-      <h3 className={SECTION_HEADING}>Rack</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className={SECTION_HEADING}>Rack</h3>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 text-xs"
+          onClick={() => useRackView.getState().open(rack.id)}
+        >
+          <Maximize2 className="size-3.5" aria-hidden="true" />
+          Open rack view
+        </Button>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <CommitSelect
           label="Width"
@@ -491,7 +508,10 @@ export function MountFields({ device }: { device: HardwareNode }) {
 
 /** Mounts a device that can be mounted but is not, in the first free gap of a rack. */
 export function MountInRackField({ device }: { device: HardwareNode }) {
-  const racks = useBuilderStore(useShallow(state => state.hardwareNodes.filter(node => node.type === 'rack')));
+  // A classic rack takes cards by drag only, as before.
+  const racks = useBuilderStore(
+    useShallow(state => state.hardwareNodes.filter(node => node.type === 'rack' && !isClassicRack(node.details))),
+  );
   const [rackId, setRackId] = useState('');
   const id = useId();
   if (!isRackable(device.type) || racks.length === 0) return null;
@@ -523,6 +543,148 @@ export function MountInRackField({ device }: { device: HardwareNode }) {
       <Button type="button" size="sm" className="h-8" onClick={mount}>
         Mount
       </Button>
+    </section>
+  );
+}
+
+// ─── Classic racks ──────────────────────────────────────────────────────────
+
+/** The sizes a classic rack offered. */
+const CLASSIC_SIZES: ReadonlyArray<readonly [number, string]> = [
+  [4, '4U, wall mount'],
+  [12, '12U, small cabinet'],
+  [24, '24U, standard homelab'],
+  [42, '42U, full height'],
+  [48, '48U, extended'],
+];
+
+/** The switch to the new view, offered wherever a classic rack is edited. */
+function SwitchToNewView({ rack }: { rack: HardwareNode }) {
+  return (
+    <div className="space-y-1.5 rounded-md border p-2">
+      <p className="text-[11px] text-muted-foreground">
+        This rack uses the classic view. The new view draws it to scale, with its front and rear, accessories and
+        half-width devices; every device keeps its units. Undo takes it back.
+      </p>
+      <Button type="button" size="sm" className="h-8 w-full text-xs" onClick={() => switchToNewView(rack.id)}>
+        Switch to the new view
+      </Button>
+    </div>
+  );
+}
+
+/** A classic rack's fields, as they were: its size, the units in use and what is in it, plus the switch. */
+export function ClassicRackFields({ rack }: { rack: HardwareNode }) {
+  const devices = useRackDevices(rack.id);
+  const id = useId();
+  const size = rackSpecOf(rack.details).size;
+  const store = useBuilderStore.getState;
+  const usedU = devices.reduce((sum, device) => sum + deviceUnitsOf(device.type, device.details, 'classic'), 0);
+  const pct = Math.min(100, Math.round((usedU / size) * 100));
+  const isWarn = pct > 80;
+  const sizes = CLASSIC_SIZES.some(([value]) => value === size) ? CLASSIC_SIZES : [...CLASSIC_SIZES, [size, `${size}U`] as const];
+
+  return (
+    <section className="space-y-3 border-t pt-3" aria-label="Rack">
+      <h3 className={SECTION_HEADING}>Rack</h3>
+      <SwitchToNewView rack={rack} />
+      <div className="space-y-2">
+        <Label htmlFor={id} className={FIELD_LABEL}>
+          Rack size
+        </Label>
+        <select
+          id={id}
+          className={SELECT}
+          value={size}
+          onChange={event =>
+            store().updateHardware(rack.id, { details: { ...rack.details, rack_size: Number(event.target.value) } })
+          }
+        >
+          {sizes.map(([value, text]) => (
+            <option key={value} value={value}>
+              {text}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">Occupancy</span>
+          <span className={cn('font-mono text-xs', isWarn ? 'text-status-warn' : 'text-muted-foreground')}>
+            {usedU} of {size}U ({pct}%)
+          </span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-muted">
+          <div className={cn('h-full rounded-full', isWarn ? 'bg-status-warn' : 'bg-primary')} style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      {devices.length === 0 ? (
+        <p className="py-2 text-xs italic text-muted-foreground">Drop devices into this rack to mount them.</p>
+      ) : (
+        <div className="space-y-1">
+          <span className="text-xs text-muted-foreground">Mounted devices</span>
+          <ul className="max-h-32 space-y-1 overflow-y-auto">
+            {devices.map(device => (
+              <li key={device.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between rounded bg-muted/50 px-2 py-1 text-left text-xs hover:bg-muted"
+                  onClick={() => store().selectNode(device.id)}
+                >
+                  <span className="truncate">{device.name}</span>
+                  <span className="ml-2 shrink-0 font-mono text-muted-foreground">
+                    {deviceUnitsOf(device.type, device.details, 'classic')}U
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A card in a classic rack: its height and its row, numbered from the top as on the rack's rail. */
+export function ClassicMountFields({ device }: { device: HardwareNode }) {
+  const rack = useBuilderStore(state => state.hardwareNodes.find(node => node.id === device.parent_id));
+  if (!rack) return null;
+  const size = rackSpecOf(rack.details).size;
+  const units = deviceUnitsOf(device.type, device.details, 'classic');
+  const row = classicSlotOf(device.details, device.y);
+  const store = useBuilderStore.getState;
+  return (
+    <section className="space-y-3 border-t pt-3" aria-label="Rack">
+      <h3 className={SECTION_HEADING}>In a rack</h3>
+      <p className="text-xs text-muted-foreground">{rack.name} uses the classic view.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <CommitField
+          label="Height (U)"
+          type="number"
+          min={1}
+          max={size}
+          value={String(units)}
+          commit={text => {
+            const next = wholeNumber(text);
+            if (!(next >= 1 && next <= size)) return `The height must be a whole number from 1 to ${size}`;
+            store().updateHardware(device.id, { details: { ...device.details, rack_units: next } });
+            return null;
+          }}
+        />
+        <CommitField
+          label="Position (U from the top)"
+          type="number"
+          min={1}
+          max={size}
+          value={String(row + 1)}
+          commit={text => {
+            const next = wholeNumber(text);
+            if (!(next >= 1 && next <= size)) return `The position must be a whole number from 1 to ${size}`;
+            return store().mountClassic(device.id, rack.id, next - 1);
+          }}
+        />
+      </div>
+      <SwitchToNewView rack={rack} />
     </section>
   );
 }

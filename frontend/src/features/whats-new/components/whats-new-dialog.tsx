@@ -285,10 +285,18 @@ function InYourProjects({
       <h3 id={headingId} className="text-lg font-semibold">
         In your projects
       </h3>
-      <p className="text-sm leading-relaxed">
-        Cables from before power wiring were turned into power cables when this version started.
-        A UPS used to take a network cable that stood for its power feed; it has sockets now.
-      </p>
+      {notices.some(notice => notice.kind === 'power_cables') && (
+        <p className="text-sm leading-relaxed">
+          Cables from before power wiring were turned into power cables when this version started.
+          A UPS used to take a network cable that stood for its power feed; it has sockets now.
+        </p>
+      )}
+      {notices.some(notice => notice.kind === 'classic_racks') && (
+        <p className="text-sm leading-relaxed">
+          Racks are now drawn to scale, front and rear, with each mounted device as its front panel.
+          Racks made before keep the look they had until you switch them.
+        </p>
+      )}
       <div className="grid gap-4 pt-1">
         {notices.map(notice => {
           const buildId = notice.build_id;

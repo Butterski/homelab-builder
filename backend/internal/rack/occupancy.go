@@ -39,7 +39,7 @@ func ContentsOf(spec Spec, devices []Device) Contents {
 		c.Blocks = append(c.Blocks, Block{ID: item.ID, Kind: "item", Name: item.Label, Slot: item.Slot, Units: item.Units, Face: item.Face, Half: item.Half, Depth: Half})
 	}
 	for _, d := range devices {
-		m := MountOf(d.Type, d.Details)
+		m := MountOf(d.Type, d.Details, spec.Style)
 		c.Mounts[d.ID] = m
 		switch {
 		case m.Slot == nil:

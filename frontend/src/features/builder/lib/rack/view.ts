@@ -2,7 +2,7 @@ import type { Edge } from '@xyflow/react';
 import type { HardwareNode, HardwareNodeValidationIssue } from '../../../../types';
 import { heatBtuPerHour, nodePowerWatts } from '../power-totals';
 import { devicesByRack } from './canvas';
-import { isRackable, rackSpecOf, type RackFace, type RackHalf, type RackWidth } from './geometry';
+import { deviceUnitsOf, isClassicMountable, isRackable, rackSpecOf, type RackFace, type RackHalf, type RackWidth } from './geometry';
 import { clashes, facesOf, mirroredHalf, rackContents, usedUnits } from './occupancy';
 
 // What a rack card and the panels in it show of the graph around them. The
@@ -41,6 +41,8 @@ export interface PanelView {
 export interface RackCanvas {
   racks: Map<string, RackView>;
   panels: Map<string, PanelView>;
+  /** The cards in classic racks, with the units each is capped to. */
+  classicCards: Map<string, number>;
 }
 
 /**
@@ -50,10 +52,34 @@ export interface RackCanvas {
 export function rackCanvas(hardware: readonly HardwareNode[], ignored: ReadonlySet<string> = new Set()): RackCanvas {
   const racks = new Map<string, RackView>();
   const panels = new Map<string, PanelView>();
+  const classicCards = new Map<string, number>();
   const byRack = devicesByRack(hardware);
   for (const rack of hardware) {
     if (rack.type !== 'rack') continue;
     const spec = rackSpecOf(rack.details);
+    if (spec.style === 'classic') {
+      // As the classic card counted them: every card's units added up (they may overlap), and their heat.
+      let used = 0;
+      let watts = 0;
+      for (const device of byRack.get(rack.id) ?? []) {
+        if (!isClassicMountable(device.type)) continue;
+        const units = deviceUnitsOf(device.type, device.details, 'classic');
+        classicCards.set(device.id, units);
+        if (ignored.has(device.id)) continue;
+        used += units;
+        watts += nodePowerWatts(device);
+      }
+      const view = {
+        faces: ['front'] as RackFace[],
+        used: { front: used, rear: 0 },
+        watts: Math.round(watts),
+        heatBtu: heatBtuPerHour(watts),
+        shadows: [],
+        clashIds: [],
+      };
+      racks.set(rack.id, { ...view, key: JSON.stringify(view) });
+      continue;
+    }
     const drawn = (byRack.get(rack.id) ?? []).filter(device => isRackable(device.type));
     const devices = drawn.filter(device => !ignored.has(device.id));
     const faces = facesOf(spec, devices);
@@ -92,7 +118,7 @@ export function rackCanvas(hardware: readonly HardwareNode[], ignored: ReadonlyS
     };
     racks.set(rack.id, { ...view, key: JSON.stringify(view) });
   }
-  return { racks, panels };
+  return { racks, panels, classicCards };
 }
 
 /**

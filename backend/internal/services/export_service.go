@@ -215,7 +215,8 @@ func exportPortMap(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
 	return encodeCSV(rows)
 }
 
-// exportRackPlan lists what each rack holds: devices and accessories, by
+// exportRackPlan lists what each rack holds (a classic rack has one face,
+// the front, numbered from the top): devices and accessories, by
 // rack name (then id), front before rear, from the top of the rack down.
 func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
 	type line struct {
@@ -224,11 +225,13 @@ func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte 
 		row                []string
 	}
 	devices := map[uuid.UUID][]rack.Device{}
+	ys := map[string]float64{} // a card in a classic rack may have only its y
 	for _, node := range build.Nodes {
 		if node.ParentID == nil || nodes[*node.ParentID].Type != "rack" {
 			continue
 		}
 		details, _ := detailsMap(node.Details)
+		ys[node.ID.String()] = node.Y
 		devices[*node.ParentID] = append(devices[*node.ParentID], rack.Device{ID: node.ID.String(), Name: node.Name, Type: node.Type, Details: details})
 	}
 	var lines []line
@@ -246,7 +249,11 @@ func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte 
 			add(item.Face, item.Slot, rack.UnitLabel(spec, item.Slot, item.Units), item.Label, item.Kind, item.Units)
 		}
 		for _, d := range devices[rackNode.ID] {
-			m := rack.MountOf(d.Type, d.Details)
+			m := rack.MountOf(d.Type, d.Details, spec.Style)
+			if m.Slot == nil && spec.Style == rack.StyleClassic {
+				row := rack.ClassicSlotOf(d.Details, ys[d.ID])
+				m.Slot = &row
+			}
 			slot, position := spec.Size, "unplaced"
 			if m.Slot != nil {
 				slot = *m.Slot

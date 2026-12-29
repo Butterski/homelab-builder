@@ -73,9 +73,22 @@ describe('a mounted device', () => {
     expect(handles().find(handle => handle.id === 'target-0')).toMatchObject({ side: 'left', x: 0 });
     expect(handles().find(handle => handle.id === 'pwr-in-0')).toMatchObject({ side: 'right', x: rect.width });
     expect(handles().filter(handle => handle.side === 'bottom')).toHaveLength(8);
-    // Cabled ports are lit.
-    expect(container.querySelectorAll('.rack-panel-port.is-cabled')).toHaveLength(1);
+    // Every port and inlet is drawn under its handle, and the cabled ones are lit.
+    expect(container.querySelectorAll('.rack-panel-port')).toHaveLength(8);
+    expect(container.querySelectorAll('.rack-panel-inlet')).toHaveLength(2);
+    expect(container.querySelector('.rack-panel-port.is-cabled')?.getAttribute('title')).toBe('eth1');
+    expect(container.querySelector('.rack-panel-inlet.is-cabled')?.getAttribute('title')).toBe('Uplink');
     expect(screen.getAllByTestId('handle').filter(handle => handle.classList.contains('is-cabled'))).toHaveLength(2);
+  });
+
+  it('gives each port a handle as wide as the room to the next one, so neighbours never overlap', () => {
+    mounted('switch', { rack_position: 0, ports: 24 });
+    const ports = screen.getAllByTestId('handle').filter(handle => handle.dataset.position === 'bottom');
+    const pitch = parseFloat(ports[1].style.left) - parseFloat(ports[0].style.left);
+    for (const port of ports) {
+      expect(parseFloat(port.style.width)).toBeLessThan(pitch);
+      expect(parseFloat(port.style.width)).toBeGreaterThanOrEqual(10);
+    }
   });
 
   it('has no power handles in simple mode', () => {
@@ -92,13 +105,19 @@ describe('a mounted device', () => {
     }
   });
 
-  it('gives a narrow panel to its name: no icon and no address', () => {
-    const { container } = mounted('sbc', { rack_position: 0, rack_half: 'left' }, { rackWidth: 10, ip: '192.168.1.40' });
+  it('gives a half-width panel of a 10-inch rack to its name, smaller when it is long, whole on hover', () => {
+    const { container, unmount } = mounted('sbc', { rack_position: 0, rack_half: 'left' }, { rackWidth: 10, ip: '192.168.1.40' });
     const panel = container.querySelector('.rack-panel') as HTMLElement;
-    expect(parseFloat(panel.style.width)).toBeLessThan(90);
+    expect(parseFloat(panel.style.width)).toBeLessThan(100);
     expect(container.querySelector('.rack-panel-icon')).toBeNull();
     expect(screen.getByText('Core switch')).toHaveClass('rack-panel-name');
+    expect(container.querySelector('.rack-panel-text')).toHaveClass('is-long-name');
+    expect(panel.title).toBe('Core switch');
     expect(screen.queryByText('192.168.1.40')).toBeNull();
+    unmount();
+
+    const short = mounted('sbc', { rack_position: 0, rack_half: 'left' }, { rackWidth: 10, label: 'Pi 5 A' });
+    expect(short.container.querySelector('.rack-panel-text')).not.toHaveClass('is-long-name');
   });
 
   it('is a vertical strip at the side, powered at the top, sockets facing the equipment', () => {

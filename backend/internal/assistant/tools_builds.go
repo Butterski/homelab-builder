@@ -162,9 +162,12 @@ type nodeView struct {
 }
 
 type rackView struct {
-	Size        int                 `json:"size"`
-	Width       int                 `json:"width_inches"`
-	Numbering   string              `json:"numbering"`
+	Size      int    `json:"size"`
+	Width     int    `json:"width_inches"`
+	Numbering string `json:"numbering"`
+	// Classic is a rack made before the elevation: one column of cards, U1
+	// at the top, no rear, halves or accessories. Only the owner can switch it.
+	Classic     bool                `json:"classic,omitempty"`
 	FreeUnits   map[string]int      `json:"free_units"`
 	Accessories []rackAccessoryView `json:"accessories,omitempty"`
 }
@@ -198,6 +201,10 @@ func describeRack(rackNode services.NodeDTO, nodes []services.NodeDTO) *rackView
 	}
 	if spec.Numbering == "top" {
 		view.Numbering = "U1 at the top"
+	}
+	if spec.Style == rack.StyleClassic {
+		view.Classic = true
+		delete(view.FreeUnits, rack.Rear)
 	}
 	for _, item := range spec.Items {
 		view.Accessories = append(view.Accessories, rackAccessoryView{
@@ -354,7 +361,7 @@ func describeBuild(build *models.Build) (*buildView, error) {
 		hidden := map[string]bool{}
 		if parent, ok := byID[derefString(node.ParentID)]; ok && parent.Type == "rack" {
 			spec := rack.SpecOf(parent.Details)
-			m := rack.MountOf(node.Type, node.Details)
+			m := rack.MountOf(node.Type, node.Details, spec.Style)
 			entry.Rack = parent.ID
 			entry.RackUnits = m.Units
 			if m.Slot != nil {
@@ -371,7 +378,7 @@ func describeBuild(build *models.Build) (*buildView, error) {
 		}
 		if node.Type == "rack" {
 			entry.RackInfo = describeRack(node, input.Nodes)
-			hidden = map[string]bool{"rack_size": true, "rack_width": true, "rack_numbering": true, "rack_items": true}
+			hidden = map[string]bool{"rack_size": true, "rack_width": true, "rack_numbering": true, "rack_items": true, "rack_style": true}
 		}
 		entry.Details = map[string]any{}
 		for key, value := range node.Details {

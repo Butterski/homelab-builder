@@ -113,6 +113,13 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		if err != nil {
 			log.Printf("Warning: converting cables saved before power wiring: %v", err)
 		}
+		classic, err := services.MarkClassicRacks(db)
+		if classic.Racks+classic.Versions+classic.GalleryEntries > 0 {
+			log.Printf("Racks made before the rack elevation kept as classic racks: %d racks in %d builds, %d versions, %d gallery entries", classic.Racks, classic.Builds, classic.Versions, classic.GalleryEntries)
+		}
+		if err != nil {
+			log.Printf("Warning: marking classic racks: %v", err)
+		}
 		modes, err := services.ConvertLegacyAddressModes(db)
 		if modes.Builds > 0 {
 			log.Printf("Address settings saved before address modes: %d builds, %d devices, %d guests converted", modes.Builds, modes.Nodes, modes.Guests)

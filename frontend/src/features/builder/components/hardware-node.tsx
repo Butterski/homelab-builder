@@ -53,6 +53,7 @@ import { BrandIcon } from '../../icons/components/brand-icon';
 import { plural } from '../../../lib/format';
 import { FALLBACK_CONFIG, POWER_COLOR, ROLE_COLORS, TYPE_CONFIG } from './device-look';
 import { RackPanel } from './rack-panel';
+import { CLASSIC_DEVICE_GAP_PX, CLASSIC_UNIT_PX } from '../lib/rack/geometry';
 
 type HardwareNodeData = {
   onOpenVirtualNetwork?: () => void;
@@ -67,6 +68,8 @@ type HardwareNodeData = {
   simpleMode?: boolean;
   /** Set by the canvas: the device is cabled to the provider (wanDevices). */
   isLine?: boolean;
+  /** Set by the canvas for a card in a classic rack: the units it is capped to. */
+  classicUnits?: number;
 };
 
 const TYPE_LABEL: Record<HardwareType, string> = {
@@ -428,6 +431,8 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
   const connectedEdgeCount = useBuilderStore(s => connectionCount(s.proposalPreview?.edges ?? s.edges, id));
   // The line row shows while this node is the WAN device and its line has a speed.
   const isLine = nodeData.isLine === true && Boolean(lineDown || lineUp);
+  // In a classic rack a card takes the units it is mounted in, so it never covers the next one.
+  const rackUnits = nodeData.classicUnits ?? 0;
 
   // Double-rAF defers the call past ReactFlow's own internal render cycle.
   // useLayoutEffect fires before ReactFlow re-processes its node graph, so it
@@ -658,11 +663,13 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
           natEnabled ? 'hardware-node-nat' : '',
           firewallEnabled ? 'hardware-node-firewall' : '',
           nodeData.type === 'vps' ? 'hardware-node-cloud' : '',
+          rackUnits > 0 ? 'hardware-node-racked' : '',
         )}
         style={
           {
             '--node-accent': cfg.color,
             ...(dynamicMinWidth > 192 ? { minWidth: `${dynamicMinWidth}px` } : {}),
+            ...(rackUnits > 0 ? { maxHeight: rackUnits * CLASSIC_UNIT_PX - CLASSIC_DEVICE_GAP_PX } : {}),
           } as React.CSSProperties
         }
       >
@@ -1121,10 +1128,12 @@ DeviceCard.displayName = 'DeviceCard';
 
 /**
  * A device on the canvas: its card, or its front panel while it is mounted in
- * a rack. Each is a component of its own, so the hooks of either run in order.
+ * an elevation; in a classic rack it stays its card (capped to its units).
+ * Each is a component of its own, so the hooks of either run in order.
  */
 export const HardwareNode = memo(
-  (props: NodeProps) => (props.parentId ? <RackPanel {...props} /> : <DeviceCard {...props} />),
+  (props: NodeProps) =>
+    props.parentId && typeof props.data.classicUnits !== 'number' ? <RackPanel {...props} /> : <DeviceCard {...props} />,
   (previous, next) =>
     previous.id === next.id &&
     previous.data === next.data &&

@@ -296,7 +296,7 @@ func rackPlace(node models.Node, rackNode models.Node) string {
 	rackDetails, _ := detailsMap(rackNode.Details)
 	details, _ := detailsMap(node.Details)
 	spec := rack.SpecOf(rackDetails)
-	m := rack.MountOf(node.Type, details)
+	m := rack.MountOf(node.Type, details, spec.Style)
 	if m.Slot == nil {
 		return ""
 	}

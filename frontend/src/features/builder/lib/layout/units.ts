@@ -21,7 +21,7 @@ export interface Unit {
   type: HardwareType;
   name: string;
   isRack: boolean;
-  /** Size of the box around the node. */
+  /** Size of the box around the node and, for a classic rack, around the cards that stick out of it. */
   width: number;
   height: number;
   /** Where the node itself sits inside that box. */
@@ -153,31 +153,46 @@ export function buildUnits(graph: LayoutGraph): UnitGraph {
     if (node.parentId && byId.has(node.parentId)) continue;
 
     const members = (childrenOf.get(node.id) ?? []).toSorted((a, b) => a.id.localeCompare(b.id));
+    // A panel fits its rack. A card in a classic rack is kept inside it by
+    // React Flow; one wider than the rack ends up sticking out on the left, and
+    // the unit's box takes it in.
+    const placed = members.map(member => ({
+      node: member,
+      x: member.panel ? member.x : clamp(member.x, 0, node.width - member.width),
+      y: member.panel ? member.y : clamp(member.y, 0, node.height - member.height),
+    }));
+    const left = Math.min(0, ...placed.map(member => member.x));
+    const top = Math.min(0, ...placed.map(member => member.y));
+    /** How far what sticks out reaches left of and above the node. */
+    const dx = Math.max(0, -left);
+    const dy = Math.max(0, -top);
+    const right = Math.max(node.width, ...placed.map(member => member.x + member.node.width));
+    const bottom = Math.max(node.height, ...placed.map(member => member.y + member.node.height));
     const unit: Unit = {
       id: node.id,
       type: node.type,
       name: node.name,
       isRack: node.type === 'rack',
-      width: node.width,
-      height: node.height,
-      nodeDX: 0,
-      nodeDY: 0,
-      x: node.x,
-      y: node.y,
-      cards: [{ nodeId: node.id, x: 0, y: 0, width: node.width, height: node.height }],
+      width: right - left,
+      height: bottom - top,
+      nodeDX: dx,
+      nodeDY: dy,
+      x: node.x + left,
+      y: node.y + top,
+      cards: [{ nodeId: node.id, x: dx, y: dy, width: node.width, height: node.height }],
       zoneRoot: node.zoneRoot,
       estimated: node.estimated || members.some(member => member.estimated),
     };
     unitOf.set(node.id, node.id);
-    offsetOf.set(node.id, { x: 0, y: 0 });
-    for (const member of members) {
-      // A panel fits its rack; anything else is kept inside it.
-      const x = member.panel ? member.x : clamp(member.x, 0, Math.max(0, node.width - member.width));
-      const y = member.panel ? member.y : clamp(member.y, 0, Math.max(0, node.height - member.height));
-      unit.cards.push({ nodeId: member.id, x, y, width: member.width, height: member.height });
-      unitOf.set(member.id, node.id);
-      offsetOf.set(member.id, { x, y });
+    offsetOf.set(node.id, { x: dx, y: dy });
+    for (const member of placed) {
+      const x = member.x + dx;
+      const y = member.y + dy;
+      unit.cards.push({ nodeId: member.node.id, x, y, width: member.node.width, height: member.node.height });
+      unitOf.set(member.node.id, node.id);
+      offsetOf.set(member.node.id, { x, y });
     }
+    // An elevation holds panels only, so its box is the rack's own.
     if (node.rack) {
       const strips: StripRows[] = [];
       for (const member of members) {

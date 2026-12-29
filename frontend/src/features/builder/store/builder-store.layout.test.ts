@@ -23,6 +23,7 @@ vi.mock('../api/proposals', () => ({
 
 import { useBuilderStore } from './builder-store';
 import type { Build } from '../api/builds';
+import { unitsRect } from '../lib/rack/geometry';
 import type { Proposal } from '../api/proposals';
 
 const ROUTER = '11111111-1111-4111-8111-111111111111';
@@ -127,7 +128,8 @@ describe('polishing the layout', () => {
     // Racks still come before what is in them, and the server kept its slot.
     expect(nodes.findIndex(node => node.id === RACK)).toBeLessThan(nodes.findIndex(node => node.id === SERVER));
     // Its stored x/y mean nothing: it stands on its units (U5–U6 of 6, from the top).
-    expect(positionOf(SERVER)).toEqual({ x: 39, y: 63 });
+    const top = unitsRect({ width: 19 }, ['front'], { slot: 0, units: 2, face: 'front', half: null });
+    expect(positionOf(SERVER)).toEqual({ x: top.x, y: top.y });
     expect(nodes.find(node => node.id === SERVER)!.parentId).toBe(RACK);
     // The device list follows the canvas.
     for (const node of nodes) {

@@ -743,7 +743,7 @@ func TestApplyOps_CPUNodeAndRackSize(t *testing.T) {
 	if cpu.Type != "cpu" || cpu.Name != "CPU" {
 		t.Fatalf("unexpected CPU node: %+v", cpu)
 	}
-	if got := rack.DeviceUnits("cpu", map[string]any{}); got != 1 {
+	if got := rack.DeviceUnits("cpu", map[string]any{}, rack.StyleElevation); got != 1 {
 		t.Fatalf("CPU default rack size = %dU, want 1U", got)
 	}
 }

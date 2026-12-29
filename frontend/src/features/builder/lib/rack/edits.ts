@@ -1,6 +1,6 @@
 import type { HardwareNode, HardwareSpec } from '../../../../types';
 import { randomUUID } from '../../../../lib/uuid';
-import { unmountedDetails } from './canvas';
+import { besideRack, canMountIn, repairClashes, unmountedDetails } from './canvas';
 import {
   MAX_ITEM_LABEL,
   MAX_PATCH_PORTS,
@@ -8,9 +8,14 @@ import {
   MAX_RACK_SIZE,
   RACK_ITEM_KINDS,
   canMountAtSide,
+  classicSlotOf,
+  deviceUnitsOf,
   fillsFromBottom,
+  isClassicMountable,
+  isClassicRack,
   isRackable,
   mountOf,
+  rackSizeOf,
   rackSpecOf,
   unitLabel,
   type RackDepth,
@@ -51,7 +56,7 @@ function rackOf(hardware: readonly HardwareNode[], rackId: string | undefined): 
   const rack = rackId ? hardware.find(node => node.id === rackId && node.type === 'rack') : undefined;
   if (!rack) return null;
   const spec = rackSpecOf(rack.details);
-  const devices = hardware.filter(node => node.parent_id === rack.id && isRackable(node.type));
+  const devices = hardware.filter(node => node.parent_id === rack.id && canMountIn(node.type, spec));
   return { rack, spec, devices, contents: rackContents(spec, devices) };
 }
 
@@ -107,7 +112,7 @@ export function mountIn(hardware: HardwareNode[], deviceId: string, rackId: stri
   const device = hardware.find(node => node.id === deviceId);
   const found = rackOf(hardware, rackId);
   if (!device || !found) return { error: 'There is no such device or rack' };
-  if (!isRackable(device.type)) return { error: `${device.name} cannot be mounted in a rack` };
+  if (!canMountIn(device.type, found.spec)) return { error: `${device.name} cannot be mounted in a rack` };
   const { spec, contents } = found;
   const mount = mountOf(device.type, device.details);
   // A strip is as long as it is placed; a device is as tall as it is, whatever the place says.
@@ -415,4 +420,156 @@ export function firstPlaceFor(hardware: readonly HardwareNode[], device: Hardwar
   const want: Want = { units: mount.units, face: 'front', half: null, depth: mount.depth };
   const slot = firstFreeSlot(spec, contents.blocks, want, fillsFromBottom(device.type) ? 'bottom' : 'top');
   return slot === null ? null : { face: 'front', slot, half: null, side: null, units: mount.units };
+}
+
+// ─── Classic racks ──────────────────────────────────────────────────────────
+
+/** Keys only an elevation has: a classic rack's devices may not hold them (the save refuses them). */
+const ELEVATION_DEVICE_KEYS = ['rack_face', 'rack_half', 'rack_depth', 'rack_mount', 'rack_side'] as const;
+
+function withoutElevationKeys(details: HardwareSpec | undefined): HardwareSpec {
+  const next: HardwareSpec = { ...details };
+  for (const key of ELEVATION_DEVICE_KEYS) delete next[key];
+  return next;
+}
+
+/**
+ * The row nearest to `wanted` where a card of `units` covers no other card of
+ * a classic rack; `wanted` itself (kept inside the rack) when there is no such
+ * row, as the classic rack did. `movingId` does not block itself.
+ */
+export function classicFreeSlot(
+  hardware: readonly HardwareNode[],
+  rack: Pick<HardwareNode, 'id' | 'details'>,
+  movingId: string | null,
+  wanted: number,
+  units: number,
+): number {
+  const size = rackSizeOf(rack.details);
+  const taken: Array<[number, number]> = [];
+  for (const node of hardware) {
+    if (node.parent_id !== rack.id || node.id === movingId) continue;
+    const start = classicSlotOf(node.details, node.y);
+    taken.push([start, start + deviceUnitsOf(node.type, node.details, 'classic')]);
+  }
+  const fits = (slot: number) =>
+    slot >= 0 && slot + units <= size && taken.every(([start, end]) => slot + units <= start || slot >= end);
+  for (let distance = 0; distance < size; distance++) {
+    if (fits(wanted + distance)) return wanted + distance;
+    if (fits(wanted - distance)) return wanted - distance;
+  }
+  return Math.max(0, Math.min(Math.max(0, size - units), wanted));
+}
+
+/** The details of a device placed at a row of a classic rack: without the keys only an elevation has. */
+export function classicPlacedDetails(details: HardwareSpec | undefined, slot: number): HardwareSpec {
+  return { ...withoutElevationKeys(details), rack_position: Math.max(0, slot) };
+}
+
+/** Mounts a card in a classic rack at a row, as the classic rack did: cards may overlap there. */
+export function mountClassic(hardware: HardwareNode[], deviceId: string, rackId: string, slot: number): RackEdit {
+  const device = hardware.find(node => node.id === deviceId);
+  const rack = hardware.find(node => node.id === rackId && node.type === 'rack');
+  if (!device || !rack || !isClassicRack(rack.details)) return { error: 'There is no such device or rack' };
+  if (!isClassicMountable(device.type)) return { error: `${device.name} cannot be mounted in a rack` };
+  const next: HardwareNode = { ...device, parent_id: rackId, details: classicPlacedDetails(device.details, slot) };
+  return { hardware: replace(hardware, next), racks: [...new Set([rackId, ...(device.parent_id ? [device.parent_id] : [])])] };
+}
+
+/** Moves a card in a classic rack one row up or down. */
+export function nudgeClassic(hardware: HardwareNode[], deviceId: string, direction: 'up' | 'down'): RackEdit {
+  const device = hardware.find(node => node.id === deviceId);
+  const rack = device?.parent_id ? hardware.find(node => node.id === device.parent_id) : undefined;
+  if (!device || !rack) return { error: 'This device is not in a rack' };
+  const slot = classicSlotOf(device.details, device.y) + (direction === 'up' ? -1 : 1);
+  if (slot < 0 || slot + deviceUnitsOf(device.type, device.details, 'classic') > rackSizeOf(rack.details)) {
+    return { error: `${device.name} is at the ${direction === 'up' ? 'top' : 'bottom'} of ${rack.name}` };
+  }
+  return mountClassic(hardware, deviceId, rack.id, slot);
+}
+
+/** A switch of classic racks to the new view: the list after it, and what had to move. */
+export type RackMigration = {
+  hardware: HardwareNode[];
+  racks: string[];
+  /** Devices that kept their rack but moved to free units. */
+  moved: string[];
+  /** Devices set down beside their rack: what an elevation refuses, or what fits nowhere. */
+  setDown: string[];
+};
+
+/**
+ * Switches classic racks to the new view, keeping what the owner saw:
+ * - the rack loses rack_style and is numbered from the top, so every unit
+ *   number stays;
+ * - each device keeps its row (rack_position, else where its stored y puts
+ *   it) and gets an explicit height (its own, else the classic default), so
+ *   no height changes; elevation-only keys go;
+ * - what an elevation refuses (a VPS, a part) is set down beside the rack;
+ * - devices that now take the same units are moved apart (repairClashes).
+ */
+export function migrateClassic(hardware: HardwareNode[], rackIds: readonly string[]): RackMigration | { error: string } {
+  const racks = rackIds
+    .map(id => hardware.find(node => node.id === id && node.type === 'rack'))
+    .filter((rack): rack is HardwareNode => !!rack && isClassicRack(rack.details));
+  if (racks.length === 0) return { error: 'There is no rack in the classic view to switch' };
+  const changes = new Map<string, HardwareNode>();
+  const setDown: string[] = [];
+  for (const rack of racks) {
+    const details: HardwareSpec = { ...rack.details, rack_numbering: 'top' };
+    delete details.rack_style;
+    const migrated = { ...rack, details };
+    changes.set(rack.id, migrated);
+    const devices = hardware.filter(node => node.parent_id === rack.id);
+    const kept = devices.filter(device => isRackable(device.type));
+    let beside = 0;
+    for (const device of devices) {
+      if (!isRackable(device.type)) {
+        const at = besideRack(migrated, kept, rack.y + beside * 180);
+        beside += 1;
+        setDown.push(device.name);
+        changes.set(device.id, { ...device, ...at, parent_id: undefined, details: unmountedDetails(withoutElevationKeys(device.details)) });
+        continue;
+      }
+      changes.set(device.id, {
+        ...device,
+        details: {
+          ...withoutElevationKeys(device.details),
+          rack_position: classicSlotOf(device.details, device.y),
+          rack_units: deviceUnitsOf(device.type, device.details, 'classic'),
+        },
+      });
+    }
+  }
+  const switched = hardware.map(node => changes.get(node.id) ?? node);
+  const repaired = repairClashes(switched);
+  const ids = new Set(racks.map(rack => rack.id));
+  const moved: string[] = [];
+  for (const [index, node] of repaired.entries()) {
+    const before = switched[index];
+    if (!before.parent_id || !ids.has(before.parent_id) || node === before) continue;
+    if (!node.parent_id) setDown.push(node.name);
+    else if (node.details?.rack_position !== before.details?.rack_position) moved.push(node.name);
+  }
+  return { hardware: repaired, racks: racks.map(rack => rack.id), moved, setDown };
+}
+
+/** "A", "A and B", "A, B and C". */
+function listed(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * What a switch says: "Main rack uses the new rack view. 2 devices moved to
+ * free units; GPU 1 was set down beside the rack."
+ */
+export function migrationMessage(rackNames: readonly string[], moved: number, setDown: readonly string[]): string {
+  const one = rackNames.length === 1;
+  const lead = one ? `${rackNames[0]} uses the new rack view.` : `${rackNames.length} racks use the new rack view.`;
+  const parts: string[] = [];
+  if (moved > 0) parts.push(`${moved} ${moved === 1 ? 'device' : 'devices'} moved to free units`);
+  if (setDown.length > 0) {
+    parts.push(`${listed(setDown)} ${setDown.length === 1 ? 'was' : 'were'} set down beside ${one ? 'the rack' : 'their racks'}`);
+  }
+  return parts.length === 0 ? lead : `${lead} ${parts.join('; ')}.`;
 }

@@ -14,6 +14,7 @@ import {
   ArchiveRestore,
   LayoutGrid,
   LayoutTemplate,
+  Maximize2,
   Network,
   Package,
   Route,
@@ -23,6 +24,7 @@ import {
   ShieldCheck,
   Table2,
   User,
+  Server as RackIcon,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -35,6 +37,9 @@ import {
 import { cn } from '../lib/utils';
 import { useAuth } from '../features/auth/hooks/use-auth';
 import { useBuilderStore } from '../features/builder/store/builder-store';
+import { useRackView } from '../features/builder/store/rack-view';
+import { isClassicRack } from '../features/builder/lib/rack/geometry';
+import { switchAllToNewView } from '../features/builder/lib/rack/switch-view';
 import { useFullInterface } from '../lib/interface-mode';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
@@ -91,6 +96,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const canvasLoaded = useBuilderStore(s => !!s.currentBuildId && s.buildStatus === 'ready');
   const reassignAllIPs = useBuilderStore(s => s.reassignAllIPs);
   const validateNetwork = useBuilderStore(s => s.validateNetwork);
+  // Racks made before the elevation can be switched to it, all at once.
+  const hasClassicRack = useBuilderStore(s =>
+    s.hardwareNodes.some(node => node.type === 'rack' && isClassicRack(node.details)),
+  );
   const fullInterface = useFullInterface();
   // Arranging the canvas is only offered where it can be watched.
   const onCanvas = canvasLoaded && location.pathname.startsWith('/builder/');
@@ -100,6 +109,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const openTableView = useTableViewPanel(s => s.setOpen);
   const openBackups = useBackupsPanel(s => s.setOpen);
   const openImport = usePasteImportPanel(s => s.setOpen);
+  // One entry per rack opens it in the rack view; the list is read only while the palette is open.
+  const rackList = useBuilderStore(s =>
+    open ? JSON.stringify(s.hardwareNodes.filter(node => node.type === 'rack').map(node => [node.id, node.name])) : '[]',
+  );
 
   const commands = useMemo<CommandAction[]>(() => {
     const go = (path: string) => () => {
@@ -378,6 +391,38 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           openImport(true);
         },
       },
+      ...(onCanvas && hasClassicRack
+        ? [
+            {
+              id: 'switch-racks',
+              group: 'builder',
+              label: 'Switch every rack to the new view',
+              hint: 'Racks drawn to scale, with front and rear; Undo takes it back',
+              icon: RackIcon,
+              keywords: ['rack', 'classic', 'elevation', 'migrate', 'new view', 'switch'],
+              run: () => {
+                onOpenChange(false);
+                switchAllToNewView();
+              },
+            } satisfies CommandAction,
+          ]
+        : []),
+      ...(JSON.parse(rackList) as Array<[string, string]>).map(([rackId, rackName]): CommandAction => {
+        return {
+          id: `rack-view-${rackId}`,
+          group: 'builder',
+          label: `Open rack view: ${rackName}`,
+          hint: onCanvas ? 'The rack drawn large beside the canvas, to edit it there' : 'Open the canvas first',
+          icon: Maximize2,
+          keywords: ['rack', 'elevation', 'units', 'mount', 'zoom', 'split'],
+          disabled: !onCanvas,
+          run: () => {
+            if (!onCanvas) return;
+            onOpenChange(false);
+            useRackView.getState().open(rackId);
+          },
+        };
+      }),
       ...LAYOUT_STYLES.map(
         (style): CommandAction => ({
           id: `polish-${style.id}`,
@@ -397,7 +442,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     );
 
     return fullInterface ? items : items.filter(item => !SIMPLE_MODE_HIDDEN[item.id]);
-  }, [canvasLoaded, currentBuildId, fullInterface, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openBackups, openHistory, openImport, openTableView, openTraffic, projectName, reassignAllIPs, user, validateNetwork]);
+  }, [canvasLoaded, currentBuildId, fullInterface, hasClassicRack, location.pathname, navigate, onCanvas, onOpenChange, openAddressPlan, openBackups, openHistory, openImport, openTableView, openTraffic, projectName, rackList, reassignAllIPs, user, validateNetwork]);
 
   const runCommand = (action: CommandAction) => {
     if (action.disabled) return;

@@ -19,12 +19,14 @@ type vectors struct {
 		BoxWithRear    any            `json:"box_with_rear"`
 	} `json:"racks"`
 	Mounts []struct {
-		Type        string         `json:"type"`
-		Details     map[string]any `json:"details"`
-		Mount       any            `json:"mount"`
-		Rect19Front any            `json:"rect_19_front"`
-		Rect19Both  any            `json:"rect_19_both"`
-		Rect10Both  any            `json:"rect_10_both"`
+		Type         string         `json:"type"`
+		Details      map[string]any `json:"details"`
+		Mount        any            `json:"mount"`
+		Rect19Front  any            `json:"rect_19_front"`
+		Rect19Both   any            `json:"rect_19_both"`
+		Rect10Both   any            `json:"rect_10_both"`
+		ClassicMount any            `json:"classic_mount"`
+		ClassicRect  any            `json:"classic_rect"`
 	} `json:"mounts"`
 	Labels []struct {
 		Size      int    `json:"size"`
@@ -62,7 +64,13 @@ type vectors struct {
 	Rackable []struct {
 		Type     string `json:"type"`
 		Rackable bool   `json:"rackable"`
+		Classic  bool   `json:"classic"`
 	} `json:"rackable"`
+	ClassicSlots []struct {
+		Details map[string]any `json:"details"`
+		Y       float64        `json:"y"`
+		Slot    int            `json:"slot"`
+	} `json:"classic_slots"`
 	Resizes []struct {
 		Size      int     `json:"size"`
 		Numbering string  `json:"numbering"`
@@ -98,7 +106,7 @@ func specJSON(s Spec) any {
 	for _, it := range s.Items {
 		items = append(items, map[string]any{"id": it.ID, "kind": it.Kind, "label": it.Label, "slot": it.Slot, "units": it.Units, "face": it.Face, "half": orNull(it.Half), "ports": it.Ports})
 	}
-	return map[string]any{"size": s.Size, "width": s.Width, "numbering": s.Numbering, "showRear": s.ShowRear, "items": items}
+	return map[string]any{"size": s.Size, "width": s.Width, "numbering": s.Numbering, "showRear": s.ShowRear, "items": items, "style": s.Style}
 }
 
 func mountJSON(m Mount) any {
@@ -165,8 +173,12 @@ func TestVectors(t *testing.T) {
 	rack10 := SpecOf(map[string]any{"rack_size": 24.0, "rack_width": 10.0})
 	both := []string{Front, Rear}
 	for _, m := range v.Mounts {
-		mount := MountOf(m.Type, m.Details)
+		mount := MountOf(m.Type, m.Details, StyleElevation)
 		same(t, "mount "+m.Type, mountJSON(mount), m.Mount)
+		classic := MountOf(m.Type, m.Details, StyleClassic)
+		same(t, "classic mount "+m.Type, mountJSON(classic), m.ClassicMount)
+		classicSpec := SpecOf(map[string]any{"rack_size": 24.0, "rack_style": "classic"})
+		same(t, "classic rect "+m.Type, rectJSON(MountRect(classicSpec, []string{Front}, classic)), m.ClassicRect)
 		same(t, "rect 19 front", rectJSON(MountRect(rack19, []string{Front}, mount)), m.Rect19Front)
 		same(t, "rect 19 both", rectJSON(MountRect(rack19, both, mount)), m.Rect19Both)
 		same(t, "rect 10 both", rectJSON(MountRect(rack10, both, mount)), m.Rect10Both)
@@ -217,7 +229,7 @@ func TestVectors(t *testing.T) {
 	}
 	for _, f := range v.Free {
 		rc := contentsByName[f.Rack]
-		want := WantOf(MountOf(f.Want.Type, f.Want.Details))
+		want := WantOf(MountOf(f.Want.Type, f.Want.Details, rc.spec.Style))
 		same(t, "nearest", slotOrNil(NearestFreeSlot(rc.spec, rc.c.Blocks, want, f.Preferred, f.Ignore)), f.Nearest)
 		same(t, "first top", slotOrNil(FirstFreeSlot(rc.spec, rc.c.Blocks, want, false, f.Ignore)), f.FirstTop)
 		same(t, "first bottom", slotOrNil(FirstFreeSlot(rc.spec, rc.c.Blocks, want, true, f.Ignore)), f.FirstBottom)
@@ -229,6 +241,17 @@ func TestVectors(t *testing.T) {
 	for _, r := range v.Rackable {
 		if got := IsRackable(r.Type); got != r.Rackable {
 			t.Errorf("IsRackable(%q) = %v, want %v", r.Type, got, r.Rackable)
+		}
+		if got := IsClassicMountable(r.Type); got != r.Classic {
+			t.Errorf("IsClassicMountable(%q) = %v, want %v", r.Type, got, r.Classic)
+		}
+	}
+	if len(v.ClassicSlots) == 0 {
+		t.Fatal("the vectors file has no classic_slots section")
+	}
+	for _, c := range v.ClassicSlots {
+		if got := ClassicSlotOf(c.Details, c.Y); got != c.Slot {
+			t.Errorf("ClassicSlotOf(%v, %v) = %d, want %d", c.Details, c.Y, got, c.Slot)
 		}
 	}
 

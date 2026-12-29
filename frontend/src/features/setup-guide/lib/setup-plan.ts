@@ -10,7 +10,14 @@ import type {
   Service,
   VirtualMachine,
 } from '../../../types';
-import { RACK_ITEM_KINDS, rackSpecOf, unitLabel, type RackItem, type RackSpec } from '../../builder/lib/rack/geometry';
+import {
+  RACK_ITEM_KINDS,
+  classicSlotAt,
+  rackSpecOf,
+  unitLabel,
+  type RackItem,
+  type RackSpec,
+} from '../../builder/lib/rack/geometry';
 import { placeUnplaced, rackContents } from '../../builder/lib/rack/occupancy';
 import { gamingSetupSteps } from '../../gaming/lib/setup-steps';
 import { diskSizes, storagePoolsOf } from '../../builder/lib/storage';
@@ -264,25 +271,27 @@ function bottomUp(a: RackWork, b: RackWork): number {
 
 /**
  * One section per rack that holds something: what goes where, from the bottom
- * up. A device without a unit gets the gap the canvas gives it.
+ * up. A device without a unit gets the gap the canvas gives it; in a classic
+ * rack, the row its card stands in.
  */
 function rackSections(nodes: HardwareNode[]): SetupSection[] {
   const racks = nodes.filter(node => node.type === 'rack').sort(byName);
   const sections: SetupSection[] = [];
   for (const rack of racks) {
     const spec = rackSpecOf(rack.details);
+    const classic = spec.style === 'classic';
     const devices = nodes
       .filter(node => node.parent_id === rack.id)
-      .map(node => ({ id: node.id, name: node.name, type: node.type, details: node.details }));
+      .map(node => ({ id: node.id, name: node.name, type: node.type, details: node.details, y: node.y }));
     if (devices.length === 0 && spec.items.length === 0) continue;
     const contents = rackContents(spec, devices);
-    const placed = placeUnplaced(spec, contents);
+    const placed = classic ? new Map<string, number>() : placeUnplaced(spec, contents);
     const work: RackWork[] = spec.items.map(item => itemWork(rack.id, spec, item));
     const strips: Array<SetupStep & { face: string; side: string; slot: number; name: string }> = [];
     const noRoom: string[] = [];
     for (const device of devices) {
       const mount = contents.mounts.get(device.id)!;
-      const slot = mount.slot ?? placed.get(device.id);
+      const slot = mount.slot ?? (classic ? classicSlotAt(device.y) : placed.get(device.id));
       if (slot === undefined) {
         noRoom.push(device.name);
         continue;
@@ -301,7 +310,9 @@ function rackSections(nodes: HardwareNode[]): SetupSection[] {
       }
       work.push({
         id,
-        text: `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}${mount.half ? `, ${mount.half} half` : ''}, at the ${mount.face}.`,
+        text: classic
+          ? `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}.`
+          : `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}${mount.half ? `, ${mount.half} half` : ''}, at the ${mount.face}.`,
         slot,
         units: mount.units,
         full: mount.depth === 'full',
@@ -315,8 +326,10 @@ function rackSections(nodes: HardwareNode[]): SetupSection[] {
       id: `rack:${rack.id}`,
       title: rack.name,
       intro:
-        `${rack.name}, ${spec.size}U, ${spec.width}-inch. ` +
-        `Units are numbered from the ${spec.numbering}, as on the rails. Work from the bottom up, heaviest first.`,
+        (classic
+          ? `${rack.name}, ${spec.size}U. Units are numbered from the top, as on the rail of the classic rack.`
+          : `${rack.name}, ${spec.size}U, ${spec.width}-inch. Units are numbered from the ${spec.numbering}, as on the rails.`) +
+        ' Work from the bottom up, heaviest first.',
       ...(noRoom.length > 0 ? { warning: `No room is left in ${rack.name} for ${noRoom.join(', ')}.` } : {}),
       steps: [
         ...work.sort(bottomUp).map(({ id, text }) => ({ id, text })),

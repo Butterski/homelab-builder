@@ -190,7 +190,7 @@ var defaultNodeNames = map[string]string{
 var reservedDetailKeys = map[string]bool{
 	"virtual_network": true, "interfaces": true, "wan_ip": true,
 	"lan_gateway_ip": true, "lan_subnet": true, "rack_position": true, "rack_items": true,
-	"rack_face": true, "rack_half": true,
+	"rack_face": true, "rack_half": true, "rack_style": true,
 	"dhcp_pool": true, "port_config": true, "vlans": true, "port_networks": true, "power_load": true, "poe_load": true,
 	"address_mode": true, "address_plan": true, "dhcp_locked": true,
 	"storage_pools": true,

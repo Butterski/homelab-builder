@@ -10,7 +10,17 @@ import { buildLayoutGraph } from './from-flow';
 import { computeLayout, metricsOf, pictureOf, withPositions, type LayoutPicture } from './index';
 import type { LayoutEdge, LayoutGraph, LayoutMetrics, LayoutNode, LayoutResult, LayoutStyle, Medium } from './types';
 import { buildUnits } from './units';
-import { mountOf, mountRect, panelHandles, rackBox, rackSpecOf, type RackFace } from '../rack/geometry';
+import {
+  classicMountRect,
+  classicRackBox,
+  mountOf,
+  mountRect,
+  panelHandles,
+  rackBox,
+  rackSpecOf,
+  unitTop,
+  type RackFace,
+} from '../rack/geometry';
 
 // ─── Looking at the result ───────────────────────────────────────────────────
 //
@@ -164,6 +174,11 @@ function cable(
     targetHandle: handles.target ?? (medium === 'power' ? 'pwr-in-0' : 'target-0'),
     medium,
   };
+}
+
+/** A device as the builder holds it, for graphs built the way the canvas builds them. */
+function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {}): HardwareNode {
+  return { id, type, name: id, x: 0, y: 0, details: {}, vms: [], internal_components: [], ...extra } as HardwareNode;
 }
 
 /** A planner's output as the layout sees it before anything is on screen. */
@@ -545,7 +560,7 @@ describe('racks', () => {
     expect(at(hierarchy, 'modem').x + (220 * 1) / 5).toBeCloseTo(at(hierarchy, 'rack').x - 20, 6);
     // What hangs off the racked switch stands beside the rack, just under the
     // seam its cables leave the rack in: under the switch in slot 2.
-    const seamY = at(hierarchy, 'rack').y + 62 + 3 * 26;
+    const seamY = at(hierarchy, 'rack').y + unitTop(3);
     for (const id of ['ap', 'pc']) {
       expect(at(hierarchy, id).x).toBeGreaterThanOrEqual(at(hierarchy, 'rack').x + RACK_WIDTH + 40);
       expect(at(hierarchy, id).y).toBeGreaterThan(seamY + 40);
@@ -622,6 +637,60 @@ describe('racks', () => {
     const { hierarchy } = expectTidy(graph, 'strip and half-width device');
     // A left-half device has its outputs in the left channel: what hangs off it stands on the left.
     for (const id of ['pc', 'pi']) expect(at(hierarchy, id).x).toBeLessThan(at(hierarchy, 'rack').x);
+  });
+
+  it('keeps a classic rack one block, with its cards inside at their rows', () => {
+    const graph = buildLayoutGraph(
+      [
+        { hardware: device('router', 'router'), x: 900, y: 40, measured: { width: 220, height: 100 } },
+        { hardware: device('rack', 'rack', { details: { rack_size: 6, rack_style: 'classic' as const } }), x: 0, y: 600 },
+        // A 48-port switch is wider than the classic column: it sticks out on the left.
+        {
+          hardware: device('core', 'switch', { parent_id: 'rack', details: { ports: 48, rack_position: 0 } }),
+          x: 28,
+          y: 40,
+          parentId: 'rack',
+          measured: { width: 768, height: 120 },
+        },
+        // Taller than its two units: drawn capped, as the card is.
+        {
+          hardware: device('server', 'server_v2', { parent_id: 'rack', details: { rack_position: 2 } }),
+          x: 28,
+          y: 220,
+          parentId: 'rack',
+          measured: { width: 244, height: 420 },
+        },
+        { hardware: device('pc', 'pc'), x: 2000, y: 2000, measured: { width: 220, height: 200 } },
+        { hardware: device('nas', 'nas'), x: 2400, y: 2000, measured: { width: 220, height: 200 } },
+      ],
+      [
+        { id: 'a', source: 'router', target: 'core', sourceHandle: 'eth0', targetHandle: 'target-0' },
+        { id: 'b', source: 'core', target: 'server', sourceHandle: 'eth0', targetHandle: 'target-0' },
+        { id: 'c', source: 'core', target: 'pc', sourceHandle: 'eth1', targetHandle: 'target-0' },
+        { id: 'd', source: 'router', target: 'nas', sourceHandle: 'eth1', targetHandle: 'target-0' },
+      ],
+    );
+    const byId = Object.fromEntries(graph.nodes.map(node => [node.id, node]));
+    expect(byId.rack).toMatchObject(classicRackBox(6));
+    expect(byId.rack.rack).toBeUndefined();
+    expect(byId.core).toMatchObject({ ...classicMountRect(0, 1), width: 768, height: 84, parentId: 'rack' });
+    expect(byId.server).toMatchObject({ x: 28, y: 40 + 2 * 90, height: 2 * 90 - 6 });
+    expect(byId.core.panel).toBeUndefined();
+
+    const { hierarchy } = expectTidy(graph, 'classic rack');
+    // One block: the rack is placed, its cards move with it.
+    expect(hierarchy.positions.map(position => position.id).toSorted()).toEqual(['nas', 'pc', 'rack', 'router']);
+    const unit = buildUnits(graph).units.get('rack')!;
+    // React Flow keeps the card's right edge in the rack, so it reaches out on the left.
+    expect(unit.width).toBe(768);
+    expect(unit.nodeDX).toBe(768 - 280);
+    // Its cables are card cables: from the switch's top handle and its bottom ports.
+    const links = buildUnits(graph).links;
+    const uplink = links.find(link => link.id === 'a')!.to;
+    const port = links.find(link => link.id === 'c')!.from;
+    expect(uplink.side).toBe('top');
+    expect(port.side).toBe('bottom');
+    expect(uplink.rack ?? port.rack).toBeUndefined();
   });
 
   it('handles two racks, one feeding the other', () => {

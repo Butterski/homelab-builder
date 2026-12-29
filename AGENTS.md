@@ -57,7 +57,7 @@ Remember - I don't want migrations scripts or Legacy things support. If somethin
 - **Internet node, lines and sites**: an `internet` node (one per build) stands for the outside world; the speed of a line is `uplink_down_mbps` / `uplink_up_mbps` / `uplink_kind` on the device cabled to it (the WAN device). Each network behind a line of its own is a site, derived from the graph and outlined on the canvas. Path to another device shows every hop and the slowest link
 - **Several NICs, BMC and bonds**: servers, NAS, PCs, mini PCs and SBCs take up to 4 NICs (`nic-N` handles) and a `bmc` handle; each cabled interface gets an address in the network it is cabled to, and bonds carry traffic on their first member
 - **PoE, UPS runtime and heat**: a switch, router or firewall with `poe_budget_w` powers devices on its ports; a UPS reports its runtime at the load it carries; the power panel and racks show heat in BTU/h
-- **Racks**: a rack is an elevation drawn to scale (1U = 26 px), 19-inch or 10-inch, seen from the front and, when something is mounted at the back, from the rear beside it. Every mounted device is a front panel of its units; accessories (patch panel, blanking panel, shelf, cable manager, brush panel), half-width devices and vertical PDUs take their place too. U1 is at the bottom unless the rack is numbered from the top (see [Racks](#racks))
+- **Racks**: a rack is an elevation drawn to scale (1U = 36 px), 19-inch or 10-inch, seen from the front and, when something is mounted at the back, from the rear beside it. Every mounted device is a front panel of its units; accessories (patch panel, blanking panel, shelf, cable manager, brush panel), half-width devices and vertical PDUs take their place too. U1 is at the bottom unless the rack is numbered from the top. The rack view splits the builder: the canvas on the left, one rack zoomed in on the right, edited by dragging, a "+" on free units and the keyboard. Racks made before the elevation stay classic (the old column of cards) until their owner switches them (see [Racks](#racks))
 - **Storage pools**: disks of a host grouped into pools (single to RAID-Z3, RAID 10) with usable size and tolerance; guests sit on a pool
 - **Backup plan**: `settings.backups` holds jobs (restic, Proxmox Backup Server, other); a report checks every holder of data against 3-2-1, and the export writes the jobs
 - **Monitoring and dashboard files**: Prometheus, Gatus and Homepage files for everything planned
@@ -104,7 +104,7 @@ homelab-builder/
 │   │   ├── netguard/           # which addresses the server may call for a user (the LLM and the Proxmox client)
 │   │   ├── preview/            # the 1200×630 PNG link preview of a build (pure)
 │   │   ├── proxmox/            # read-only Proxmox VE client, pasted exports, host matching, plan against reality; pvetest/ is the made-up cluster
-│   │   ├── rack/               # rack geometry, unit numbers and occupancy (pure); features/builder/lib/rack is the same in TypeScript
+│   │   ├── rack/               # rack geometry, unit numbers and occupancy, classic racks too (pure); features/builder/lib/rack is the same in TypeScript
 │   │   ├── secrets/            # AES-256-GCM sealing of stored provider keys
 │   │   ├── services/           # business logic; most tests live here
 │   │   ├── stacks/             # the service registry: image at an exact tag, ports, volumes, environment, companions, checks (pure)
@@ -576,7 +576,7 @@ Three things a cable can say besides its speed: where a device gets its power, w
 
 ## Racks
 
-A rack is an elevation drawn to scale: 1U is 26 px, so a 42U rack is about as tall as two cards. Every mounted device is a front panel exactly the height of its units, with its ports and sockets on the panel. When something is mounted at the back, or the owner asks for it, the rear stands beside the front.
+A rack is an elevation drawn to scale: 1U is 36 px and the equipment of a 19-inch rack 360 px, close to a real rack's proportions, so a 24U rack with its rear is about 980 × 970 px. Every mounted device is a front panel exactly the height of its units, with its ports and sockets on the panel. When something is mounted at the back, or the owner asks for it, the rear stands beside the front. One rack at a time can be opened in the rack view beside the canvas. A rack made before the elevation is a classic rack (see [Classic racks](#classic-racks)).
 
 ### Pieces
 
@@ -587,9 +587,13 @@ A rack is an elevation drawn to scale: 1U is 26 px, so a 42U rack is about as ta
 |`lib/rack/canvas.ts`|The one React Flow node of a device, rack or mounted device (`flowNodeOf`, `flowNodesOf`); the load step (`settleRacks`, `repairClashes`); `relayoutRacks` after a rack changes|
 |`lib/rack/view.ts`, `drop.ts`, `edits.ts`, `library-drag.ts`|What a rack card shows, worked out once per graph (`rackCanvas`); where a drag lands and why it cannot; the rack edits behind the store actions; what is dragged from the library|
 |`lib/rack/cables.ts`|The route of a cable with a mounted end: inside the rack and out of it. The canvas (`lib/cable-path.ts`) and the layout engine use the same function|
-|`components/rack-node.tsx`, `rack-panel.tsx`, `rack-fields.tsx`|The rack card (rails, side channels, trays, accessories, depth shadows, the drop preview); a device panel or vertical strip; the rack blocks of the properties panel|
-|`backend/internal/rack/`|The same rules in Go, importing nothing internal|
-|`services/rack_validation.go`, `topology_ops_rack.go`|Save validation; `rack_u`, `rack_face` and `rack_half` of the change-set engine|
+|`components/rack-art.tsx`, `rack-art-data.ts`|The pictures, free of React Flow and the store: a face's elevation (`RackBackdrop`, `RackElevation`), accessories (`RackItemPlate`), depth shadows, the drop outline (`RackDropArt`), the header figures (`RackFigures`, `rackFigures` drops BTU/h, then watts, when the line would not fit), a device's front (`DeviceFace`, `PanelFace`, `StripFace`) and `panelGeometry`. The canvas and the rack view draw the same pictures|
+|`components/rack-node.tsx`, `rack-panel.tsx`, `rack-fields.tsx`|The rack card (art, accessory drag, drop preview, the "Open in the rack view" button and header double-click); a device panel or vertical strip (`DeviceFace` plus its React Flow handles, which are transparent hit areas); the rack blocks of the properties panel|
+|`components/rack-view/*`, `store/rack-view.ts`|The rack view (see [The rack view](#the-rack-view)); `useRackView` holds which rack it shows|
+|`components/side-panel-shell.tsx`|`ResizableAside`: the docked, resizable column beside the canvas (divider by pointer and keyboard, width remembered); the side panel and the rack view are both one|
+|`components/classic-rack-node.tsx`, `lib/rack/switch-view.ts`|The classic rack card and `RackCardNode`, which picks it or the elevation; the switch to the new view with its toast|
+|`backend/internal/rack/`|The same rules in Go, importing nothing internal; `classic.go` is the classic geometry|
+|`services/rack_validation.go`, `topology_ops_rack.go`, `classic_racks.go`|Save validation; `rack_u`, `rack_face` and `rack_half` of the change-set engine; `MarkClassicRacks`|
 
 ### Data
 
@@ -597,7 +601,8 @@ A rack is an elevation drawn to scale: 1U is 26 px, so a 42U rack is about as ta
 - **Accessories** (`rack_items`): `{id, kind, label?, position, units, face?, half?, ports?}`, kinds `patch_panel`, `blank`, `shelf`, `cable_manager`, `brush`. An accessory is not a node: it takes units and has no cables. Only the owner writes them.
 - **A mounted device:** `parent_id` is the rack. `details.rack_position` is the unit row its top takes, 0-based from the top of the rack whatever the numbering. Then `rack_units` (else `DEFAULT_DEVICE_U` of its type), `rack_face` (`front` or `rear`), `rack_half` (`left` or `right`), `rack_depth` (servers, NAS, UPS and PCs fill the depth unless they say `half`), and for a PDU `rack_mount: 'side'` with `rack_side`: a vertical strip in a side channel that takes no units, `rack_units` being its length.
 - **The x/y of a mounted device are derived.** The canvas places it at `mountRect` and ignores what is stored; the backend works them out with the same rules. React Flow needs a rack before its devices in `nodes`, and a mounted device has no `extent`, so it can be dragged out.
-- **Not mountable:** floor types, racks and VPS.
+- **Not mountable:** floor types, racks, VPS and parts (CPU, GPU, disk, HBA, PCIe card, RAM).
+- **Classic rack:** `rack_style: 'classic'`, the only value it may have. A rack without it is an elevation. Owner only: the change-set engine neither writes nor removes it.
 
 ### Rules
 
@@ -614,13 +619,33 @@ A rack is an elevation drawn to scale: 1U is 26 px, so a 42U rack is about as ta
 - **Cables in a rack** run only in the seam under a panel, in a side channel (4 lanes; a device's cables share lane `slot % 4`) and in the trays under the header and above the plinth. A cable never crosses a panel, and it leaves the rack on the side that faces its other end: straight out of an outer channel on that side, else along the nearer tray to that side.
 - **Mounting.** Drop a device from the library, or drag a card onto a face: the preview outlines the units it will take, red when nothing fits. Drag a panel out of the rack to take it out; ArrowUp and ArrowDown move it to the next free units. When several cards are dragged together, mounted devices go back to their units. Every rack action is one undo step and is refused during a review.
 - **A rack card** reads the store only for its own drop preview and selected accessory; what it shows (faces, units used, power, heat, depth shadows, clashes) comes from `rackCanvas`, once per graph.
+- **Text.** Names at 14 px on full-width 19-inch panels (an ellipsis when too long), at 13 px or two lines of 11 px on half-width and 10-inch panels, the full name on hover; unit numbers on both rails.
+
+### The rack view
+
+- **Opening.** The button and a double-click on the rack card's header, "Open rack view" in the rack's properties panel, "Open rack view: <rack>" in the command palette, Ctrl/Cmd+Shift+R (the selected rack, the rack of the selected device, or the only rack). It closes with its button, a second Escape, when its rack is deleted, when another build opens and when the builder unmounts.
+- **Layout.** `[canvas][rack view][side panel]`. Default width: half of the room left of the side panel, at least 420 px, and the canvas keeps at least 360 px; below 1024 px, or without that room, it covers the canvas. The width is remembered (`hlb-rack-view-width`).
+- **Drawing.** The same art as the canvas, in rack-card px, under one CSS `scale()` cropped to the faces shown: fit width by default, fit height, 100%, + and −, Ctrl+wheel, 0.75× to 3×. Both faces when they fit at 1.25× or more, else the front, with a Front / Rear / Both switch. No React Flow in the pane, and its selectors do no work while the device list is the same array, so a drag on the canvas does not render it.
+- **Editing.** A pointer position is divided by the zoom and handed to the canvas's own `dropTarget`, so the preview and the refusal text are the canvas's. Drag a panel, accessory or strip to move it; drop it on the tray to take it out; drag from the tray ("Not in a rack", "Accessories") to mount or add. A "+" on a free unit adds an accessory, mounts a tray device, or adds a new device of a common type already mounted (`addHardware` with its place: one undo step). The elevation is one tab stop: arrows move the selection one unit (Shift: five, or on to the next free units), Left / Right change the half, the channel or the face, Delete takes a device out (never deletes it) or removes an accessory, Enter selects or opens the "+" menu. Keys pressed in the pane do not reach the canvas, except undo, redo and save.
+- **Selection.** A device picked in the view is the canvas selection, so the properties panel shows it; the strip at the bottom of the view has its unit label, size and quick actions.
+- **Locked** during a review and before the build is ready; a classic rack shows a notice with the switch instead of the elevation.
+
+### Classic racks
+
+The owner asked to keep the racks people made before the elevation. A classic rack is drawn and edited as before: a column 280 px wide with 90 px per unit, numbered from the top, holding the devices' full cards (`parentId` with `extent: 'parent'`, capped to `units × 90 − 6` px), without a rear, halves, strips or accessories; a VPS and parts may sit in it, as before. It is the one deliberate legacy path in the code; nothing makes a new classic rack.
+
+- **Marking.** `services.MarkClassicRacks` runs once at startup (the `system_settings` key `classic_racks_marked` records it): every rack in `nodes`, in `build_versions.snapshot` and in `gallery_entries.snapshot` without `rack_style` gets `rack_style: 'classic'`; each changed build gets a new revision and its owner a `UserNotice` of kind `classic_racks` (`{racks: [{id, name}]}`), which the What's new dialog lists with Show. Racks made afterwards stay elevations, a copy of a classic rack included.
+- **On the canvas** (`RackCardNode` picks `classic-rack-node.tsx`): a card lands on the nearest free row when dropped on the rack (rows may overlap when it is full, as before), is taken out by dragging it off, and moves a row with the arrow keys. No load repair touches a classic rack, so opening one changes nothing. Its cables are ordinary card cables (`rackedEnds` skips it), and the layout engine moves it as one unit with its cards.
+- **The switch** (`migrateRack`, `migrateAllRacks`, one undo step each, refused during a review): `rack_style` is removed and `rack_numbering` set to `top`, so every unit number stays as the owner saw it; each device keeps its row (`rack_position`, else its stored y) and gets an explicit `rack_units`, so no height changes; elevation-only keys go; a VPS or a part is set down beside the rack; then `repairClashes`. The toast says what moved. It is offered on the classic card's header, in its properties panel, in the rack view, in the command palette ("Switch every rack to the new view") and from the What's new notice. There is no way back but Undo.
+- **Save.** A classic rack is checked the old way (whole numbers, `rack_position` 0..59, no clash check); the elevation-only keys are refused on it and its devices (`<rack>: <key> needs the new rack view`). The change-set engine mounts in it with `rack_u` numbered from the top and refuses `rack_face` / `rack_half`. The setup guide, table view, `rack-plan.csv`, pictures and `get_build` read it as one front column numbered from the top.
 
 ### Rules that exist in more than one place
 
 |Rule|Frontend|Backend|
 |---|---|---|
-|Geometry, defaults, numbering, clashes, free slots, resizing|`lib/rack/geometry.ts`, `occupancy.ts`|`internal/rack`|
+|Geometry, defaults, numbering, clashes, free slots, resizing; the classic geometry|`lib/rack/geometry.ts`, `occupancy.ts`|`internal/rack` (`classic.go`)|
 |What the canvas writes and the save accepts|`lib/rack/edits.ts`, `components/rack-fields.tsx`|`services/rack_validation.go`|
+|What a classic rack is and how the switch leaves it|`lib/rack/edits.ts` (`migrateClassic`), `canvas.ts`|`services/rack_validation.go`, `classic_racks.go`|
 
 Both sides test against `backend/internal/rack/testdata/vectors.json`. `frontend/src/features/builder/lib/rack/vectors.test.ts` writes it when run with `RACK_VECTORS=write`; after a deliberate change, rewrite it, then make `go test ./internal/rack/` pass.
 
@@ -1234,6 +1259,9 @@ hasPrefix(s, prefix string) bool
 | `frontend/src/features/builder/lib/rack/*.test.ts`, `backend/internal/rack/vectors_test.go` | - , `rack` | Unit numbers both ways, faces, half-width rects, pointer targets, panel handles; clashes front and rear, free gaps, unplaced devices, resizing; both languages against `vectors.json`; cable routes that never cross a panel and leave on the facing side, over more than 1000 handle pairs |
 | `frontend/src/features/builder/store/builder-store.racks.test.ts`, `components/rack-node.test.tsx`, `components/rack-panel.test.tsx` | - | On the real store: placing and repairing on load (saved once, or not at all), mount, move, take out, rear, resize keeping units, a refused resize, duplicates, accessories, undo, the review lock; the rack card's faces, labels, height and drop preview; panel handles, simple mode, narrow panels, strips |
 | `internal/services/topology_ops_rack_test.go`, `rack_files_test.go`, `internal/assistant/rack_view_test.go` | `services`, `assistant` | `rack_u`, face and half, first fit from top or bottom, take out, a resize that moves or refuses, clashes a build already had are kept; validation messages; `rack-plan.csv`, the share picture; what `get_build` and the outline show |
+| `internal/services/classic_racks_test.go` | `services` | Classic validation and the switch, the change-set engine on a classic rack, its picture, diagram and rack plan; `MarkClassicRacks` marks once (nodes, versions, gallery), writes the notice, keeps `updated_at`, and leaves later racks alone |
+| `frontend/src/features/builder/store/builder-store.classic.test.ts`, `components/classic-rack-node.test.tsx` | - | A classic build loads unchanged and saved; the nearest free row; dragging out; a copy is an elevation; every rule of the switch, one undo step, the toast; the review lock; the classic card and its switch button |
+| `frontend/src/features/builder/components/rack-view/rack-view.store.test.tsx` | - | On the real store: opening and closing, the divider's keys and limits, a drag at a zoom other than 1, the tray takes out, "+" adds an accessory, arrow keys, the review lock, a classic rack's notice |
 | `frontend/e2e/*.spec.ts` | - | Browser tests on the whole stack (`make test-e2e`): a project saves and reloads, a proposal over MCP is applied, a version brings a deleted device back, the Config Generator writes the per-host compose file and downloads the bundle, an nmap scan is imported through a proposal, a shared link carries its preview image |
 
 ### Test Database

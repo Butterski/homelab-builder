@@ -22,7 +22,7 @@ import {
 export function facesOf(spec: RackSpec, devices: ReadonlyArray<{ type: HardwareType | string; details?: unknown }>): RackFace[] {
   return rackFaces(
     spec,
-    devices.some(device => mountOf(device.type, device.details).face === 'rear'),
+    devices.some(device => mountOf(device.type, device.details, spec.style).face === 'rear'),
   );
 }
 
@@ -87,7 +87,7 @@ export function rackContents(spec: RackSpec, devices: readonly MountedDevice[]):
   const unplaced: MountedDevice[] = [];
   const mounts = new Map<string, Mount>();
   for (const device of devices) {
-    const mount = mountOf(device.type, device.details);
+    const mount = mountOf(device.type, device.details, spec.style);
     mounts.set(device.id, mount);
     if (mount.slot === null) {
       unplaced.push(device);

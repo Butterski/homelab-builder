@@ -95,6 +95,7 @@ type GalleryRack struct {
 	Size  int      `json:"size"`
 	Width int      `json:"width"`
 	Faces []string `json:"faces"`
+	Style string   `json:"style"` // elevation | classic
 }
 
 // GalleryMount is where a device sits: Slot is the top unit row from the top
@@ -105,6 +106,13 @@ type GalleryMount struct {
 	Face  string  `json:"face"`
 	Half  *string `json:"half"`
 	Side  *string `json:"side"`
+}
+
+func derefID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
 }
 
 func optionalString(s string) *string {
@@ -439,17 +447,19 @@ func diagramOf(input SyncGraphInput) GalleryDiagram {
 		Nodes: make([]GalleryNode, 0, len(input.Nodes)),
 		Edges: make([]GalleryEdge, 0, len(input.Edges)),
 	}
-	types := make(map[string]string, len(input.Nodes))
+	styles := map[string]string{} // rack id → style
 	for _, n := range input.Nodes {
-		types[n.ID] = n.Type
+		if n.Type == "rack" {
+			styles[n.ID] = rack.SpecOf(n.Details).Style
+		}
 	}
 	for _, n := range input.Nodes {
 		node := GalleryNode{ID: n.ID, Type: n.Type, X: n.X, Y: n.Y, ParentID: n.ParentID}
 		if n.Type == "rack" {
 			spec, faces := rackLayout(input.Nodes, n)
-			node.Rack = &GalleryRack{Size: spec.Size, Width: spec.Width, Faces: faces}
-		} else if n.ParentID != nil && types[*n.ParentID] == "rack" {
-			m := rack.MountOf(n.Type, n.Details)
+			node.Rack = &GalleryRack{Size: spec.Size, Width: spec.Width, Faces: faces, Style: spec.Style}
+		} else if style, inRack := styles[derefID(n.ParentID)]; inRack {
+			m := rack.MountOf(n.Type, n.Details, style)
 			node.Mount = &GalleryMount{Slot: m.Slot, Units: m.Units, Face: m.Face, Half: optionalString(m.Half), Side: optionalString(m.Side)}
 		}
 		diagram.Nodes = append(diagram.Nodes, node)

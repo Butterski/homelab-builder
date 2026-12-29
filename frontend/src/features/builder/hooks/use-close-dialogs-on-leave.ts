@@ -5,6 +5,7 @@ import { useTrafficPanel } from '../../traffic/store/traffic-panel';
 import { useTableViewPanel } from '../../table-view/store/table-view-panel';
 import { useBackupsPanel } from '../../backups/store/backups-panel';
 import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
+import { useRackView } from '../store/rack-view';
 
 /**
  * Closes the builder's dialogs when the builder unmounts (leaving it, or
@@ -21,6 +22,7 @@ export function useCloseDialogsOnLeave() {
       useTableViewPanel.getState().setOpen(false);
       useBackupsPanel.getState().setOpen(false);
       usePasteImportPanel.getState().setOpen(false);
+      useRackView.getState().close();
     },
     [],
   );

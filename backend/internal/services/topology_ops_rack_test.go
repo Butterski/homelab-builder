@@ -120,11 +120,11 @@ func TestApplyOps_RackFacesAndHalves(t *testing.T) {
 	rackNode := findNode(t, result.Input, result.Refs["rack"])
 	spec := rack.SpecOf(rackNode.Details)
 	faces := []string{rack.Front, rack.Rear}
-	if r := findNode(t, result.Input, result.Refs["r"]); r.X != rack.EquipmentLeft(spec, faces, rack.Rear)+1 {
+	if r := findNode(t, result.Input, result.Refs["r"]); r.X != rack.EquipmentLeft(spec, faces, rack.Rear)+rack.PanelInset {
 		t.Fatalf("the rear switch is drawn on the rear face: %v", r.X)
 	}
 	// The front face stays at the left.
-	if a.X != rack.EquipmentLeft(spec, faces, rack.Front)+1 {
+	if a.X != rack.EquipmentLeft(spec, faces, rack.Front)+rack.PanelInset {
 		t.Fatalf("front panel at %v", a.X)
 	}
 	// A full-depth server takes both faces, so U2 is taken at the rear too.
@@ -145,7 +145,7 @@ func TestApplyOps_RackFacesAndHalves(t *testing.T) {
 		t.Fatalf("unexpected error: %+v", opErr)
 	}
 	narrow := mustApply(t, result.Input, TopologyOp{Op: "update_node", Node: result.Refs["rack"], Details: map[string]any{"rack_width": float64(10)}})
-	if got := findNode(t, narrow.Input, result.Refs["b"]); got.X != rack.EquipmentLeft(rack.Spec{Width: 10}, faces, rack.Front)+66+1 {
+	if got := findNode(t, narrow.Input, result.Refs["b"]); got.X != rack.EquipmentLeft(rack.Spec{Width: 10}, faces, rack.Front)+rack.EquipmentWidth(10)/2+rack.PanelInset {
 		t.Fatalf("a 10-inch rack redraws its panels: %v", got.X)
 	}
 }
@@ -284,15 +284,15 @@ func TestApplyOps_VerticalStripsFollowTheRack(t *testing.T) {
 		TopologyOp{Op: "add_node", Ref: "pdu", Type: "pdu", Parent: strPtr("rack"), Details: map[string]any{"rack_mount": "side"}},
 	)
 	rackID, pduID := result.Refs["rack"], result.Refs["pdu"]
-	if got := rack.MountOf("pdu", findNode(t, result.Input, pduID).Details); got.Units != rack.DefaultSize || got.Side != rack.Right {
+	if got := rack.MountOf("pdu", findNode(t, result.Input, pduID).Details, rack.StyleElevation); got.Units != rack.DefaultSize || got.Side != rack.Right {
 		t.Fatalf("a new strip is as long as the rack: %+v", got)
 	}
 	shrunk := mustApply(t, result.Input, TopologyOp{Op: "update_node", Node: rackID, Details: map[string]any{"rack_size": 12.0}})
-	if got := rack.MountOf("pdu", findNode(t, shrunk.Input, pduID).Details); got.Units != 12 || *got.Slot != 0 {
+	if got := rack.MountOf("pdu", findNode(t, shrunk.Input, pduID).Details, rack.StyleElevation); got.Units != 12 || *got.Slot != 0 {
 		t.Fatalf("a full-length strip shrinks with its rack: %+v", got)
 	}
 	grown := mustApply(t, shrunk.Input, TopologyOp{Op: "update_node", Node: rackID, Details: map[string]any{"rack_size": 42.0}})
-	if got := rack.MountOf("pdu", findNode(t, grown.Input, pduID).Details); got.Units != 42 || *got.Slot != 0 {
+	if got := rack.MountOf("pdu", findNode(t, grown.Input, pduID).Details, rack.StyleElevation); got.Units != 42 || *got.Slot != 0 {
 		t.Fatalf("a full-length strip grows with its rack: %+v", got)
 	}
 	// A shorter strip keeps its length and its unit numbers.

@@ -31,7 +31,7 @@ function mountInRack(rack: PlannedNode, nodes: PlannedNode[]) {
   const mounted = gear.filter(node => slots.has(node.id));
   const faces = facesOf(spec, mounted);
   for (const node of mounted) {
-    const mount = { ...mountOf(node.type, node.details), slot: slots.get(node.id)! };
+    const mount = { ...mountOf(node.type, node.details, spec.style), slot: slots.get(node.id)! };
     const rect = mountRect(spec, faces, mount)!;
     node.parent_id = rack.id;
     node.details = { ...node.details, rack_position: mount.slot, rack_units: mount.units };

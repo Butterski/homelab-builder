@@ -7,7 +7,8 @@
         "width": 19,
         "numbering": "bottom",
         "showRear": false,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front"
@@ -17,12 +18,12 @@
         "rear"
       ],
       "box": {
-        "width": 328,
-        "height": 702
+        "width": 472,
+        "height": 966
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 702
+        "width": 984,
+        "height": 966
       }
     },
     {
@@ -34,7 +35,8 @@
         "width": 19,
         "numbering": "bottom",
         "showRear": false,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front"
@@ -44,12 +46,12 @@
         "rear"
       ],
       "box": {
-        "width": 328,
-        "height": 390
+        "width": 472,
+        "height": 534
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 390
+        "width": 984,
+        "height": 534
       }
     },
     {
@@ -63,7 +65,8 @@
         "width": 10,
         "numbering": "top",
         "showRear": false,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front"
@@ -73,12 +76,12 @@
         "rear"
       ],
       "box": {
-        "width": 208,
-        "height": 1170
+        "width": 302,
+        "height": 1614
       },
       "box_with_rear": {
-        "width": 444,
-        "height": 1170
+        "width": 644,
+        "height": 1614
       }
     },
     {
@@ -90,7 +93,8 @@
         "width": 19,
         "numbering": "bottom",
         "showRear": false,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front"
@@ -100,12 +104,12 @@
         "rear"
       ],
       "box": {
-        "width": 328,
-        "height": 702
+        "width": 472,
+        "height": 966
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 702
+        "width": 984,
+        "height": 966
       }
     },
     {
@@ -120,7 +124,8 @@
         "width": 19,
         "numbering": "bottom",
         "showRear": false,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front"
@@ -130,12 +135,12 @@
         "rear"
       ],
       "box": {
-        "width": 328,
-        "height": 702
+        "width": 472,
+        "height": 966
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 702
+        "width": 984,
+        "height": 966
       }
     },
     {
@@ -148,7 +153,8 @@
         "width": 19,
         "numbering": "bottom",
         "showRear": true,
-        "items": []
+        "items": [],
+        "style": "elevation"
       },
       "faces": [
         "front",
@@ -159,12 +165,12 @@
         "rear"
       ],
       "box": {
-        "width": 684,
-        "height": 312
+        "width": 984,
+        "height": 426
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 312
+        "width": 984,
+        "height": 426
       }
     },
     {
@@ -255,7 +261,8 @@
             "half": null,
             "ports": 96
           }
-        ]
+        ],
+        "style": "elevation"
       },
       "faces": [
         "front",
@@ -266,12 +273,109 @@
         "rear"
       ],
       "box": {
-        "width": 684,
-        "height": 234
+        "width": 984,
+        "height": 318
       },
       "box_with_rear": {
-        "width": 684,
-        "height": 234
+        "width": 984,
+        "height": 318
+      }
+    },
+    {
+      "details": {
+        "rack_style": "classic",
+        "rack_size": 12
+      },
+      "spec": {
+        "size": 12,
+        "width": 19,
+        "numbering": "top",
+        "showRear": false,
+        "items": [],
+        "style": "classic"
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 280,
+        "height": 1128
+      },
+      "box_with_rear": {
+        "width": 280,
+        "height": 1128
+      }
+    },
+    {
+      "details": {
+        "rack_style": "classic",
+        "rack_size": 30,
+        "rack_width": 10,
+        "rack_numbering": "bottom",
+        "rack_show_rear": true,
+        "rack_items": [
+          {
+            "id": "pp",
+            "kind": "patch_panel",
+            "position": 0
+          }
+        ]
+      },
+      "spec": {
+        "size": 30,
+        "width": 19,
+        "numbering": "top",
+        "showRear": false,
+        "items": [],
+        "style": "classic"
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 280,
+        "height": 2748
+      },
+      "box_with_rear": {
+        "width": 280,
+        "height": 2748
+      }
+    },
+    {
+      "details": {
+        "rack_style": "retro",
+        "rack_size": 12
+      },
+      "spec": {
+        "size": 12,
+        "width": 19,
+        "numbering": "bottom",
+        "showRear": false,
+        "items": [],
+        "style": "elevation"
+      },
+      "faces": [
+        "front"
+      ],
+      "faces_rear_in_use": [
+        "front",
+        "rear"
+      ],
+      "box": {
+        "width": 472,
+        "height": 534
+      },
+      "box_with_rear": {
+        "width": 984,
+        "height": 534
       }
     }
   ],
@@ -289,7 +393,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     },
     {
       "type": "server",
@@ -308,22 +421,36 @@
         "side": null
       },
       "rect_19_front": {
-        "x": 39,
-        "y": 141,
-        "width": 250,
-        "height": 24
+        "x": 58,
+        "y": 190,
+        "width": 356,
+        "height": 32
       },
       "rect_19_both": {
-        "x": 395,
-        "y": 141,
-        "width": 250,
-        "height": 24
+        "x": 570,
+        "y": 190,
+        "width": 356,
+        "height": 32
       },
       "rect_10_both": {
-        "x": 275,
-        "y": 141,
-        "width": 130,
-        "height": 24
+        "x": 400,
+        "y": 190,
+        "width": 186,
+        "height": 32
+      },
+      "classic_mount": {
+        "slot": 3,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 310,
+        "width": 252,
+        "height": 84
       }
     },
     {
@@ -340,22 +467,36 @@
         "side": null
       },
       "rect_19_front": {
-        "x": 39,
-        "y": 63,
-        "width": 250,
-        "height": 24
+        "x": 58,
+        "y": 82,
+        "width": 356,
+        "height": 32
       },
       "rect_19_both": {
-        "x": 39,
-        "y": 63,
-        "width": 250,
-        "height": 24
+        "x": 58,
+        "y": 82,
+        "width": 356,
+        "height": 32
       },
       "rect_10_both": {
-        "x": 39,
-        "y": 63,
-        "width": 130,
-        "height": 24
+        "x": 58,
+        "y": 82,
+        "width": 186,
+        "height": 32
+      },
+      "classic_mount": {
+        "slot": 0,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 40,
+        "width": 252,
+        "height": 84
       }
     },
     {
@@ -373,7 +514,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 4,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     },
     {
       "type": "nas",
@@ -391,7 +541,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     },
     {
       "type": "minipc",
@@ -408,22 +567,36 @@
         "side": null
       },
       "rect_19_front": {
-        "x": 165,
-        "y": 167,
-        "width": 124,
-        "height": 24
+        "x": 238,
+        "y": 226,
+        "width": 176,
+        "height": 32
       },
       "rect_19_both": {
-        "x": 165,
-        "y": 167,
-        "width": 124,
-        "height": 24
+        "x": 238,
+        "y": 226,
+        "width": 176,
+        "height": 32
       },
       "rect_10_both": {
-        "x": 105,
-        "y": 167,
-        "width": 64,
-        "height": 24
+        "x": 153,
+        "y": 226,
+        "width": 91,
+        "height": 32
+      },
+      "classic_mount": {
+        "slot": 4,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 400,
+        "width": 252,
+        "height": 84
       }
     },
     {
@@ -445,21 +618,35 @@
       },
       "rect_19_front": {
         "x": 1,
-        "y": 63,
-        "width": 10,
-        "height": 518
+        "y": 82,
+        "width": 12,
+        "height": 716
       },
       "rect_19_both": {
         "x": 1,
-        "y": 63,
-        "width": 10,
-        "height": 518
+        "y": 82,
+        "width": 12,
+        "height": 716
       },
       "rect_10_both": {
         "x": 1,
-        "y": 63,
-        "width": 10,
-        "height": 518
+        "y": 82,
+        "width": 12,
+        "height": 716
+      },
+      "classic_mount": {
+        "slot": 0,
+        "units": 20,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 40,
+        "width": 252,
+        "height": 1794
       }
     },
     {
@@ -477,22 +664,36 @@
         "side": "right"
       },
       "rect_19_front": {
-        "x": 317,
-        "y": 115,
-        "width": 10,
-        "height": 24
+        "x": 459,
+        "y": 154,
+        "width": 12,
+        "height": 32
       },
       "rect_19_both": {
-        "x": 317,
-        "y": 115,
-        "width": 10,
-        "height": 24
+        "x": 459,
+        "y": 154,
+        "width": 12,
+        "height": 32
       },
       "rect_10_both": {
-        "x": 197,
-        "y": 115,
-        "width": 10,
-        "height": 24
+        "x": 289,
+        "y": 154,
+        "width": 12,
+        "height": 32
+      },
+      "classic_mount": {
+        "slot": 2,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 220,
+        "width": 252,
+        "height": 84
       }
     },
     {
@@ -511,22 +712,36 @@
         "side": null
       },
       "rect_19_front": {
-        "x": 39,
-        "y": 89,
-        "width": 250,
-        "height": 24
+        "x": 58,
+        "y": 118,
+        "width": 356,
+        "height": 32
       },
       "rect_19_both": {
-        "x": 39,
-        "y": 89,
-        "width": 250,
-        "height": 24
+        "x": 58,
+        "y": 118,
+        "width": 356,
+        "height": 32
       },
       "rect_10_both": {
-        "x": 39,
-        "y": 89,
-        "width": 130,
-        "height": 24
+        "x": 58,
+        "y": 118,
+        "width": 186,
+        "height": 32
+      },
+      "classic_mount": {
+        "slot": 1,
+        "units": 1,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": {
+        "x": 28,
+        "y": 130,
+        "width": 252,
+        "height": 84
       }
     },
     {
@@ -545,7 +760,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 4,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     },
     {
       "type": "router",
@@ -560,7 +784,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 2,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     },
     {
       "type": "modem",
@@ -577,7 +810,16 @@
       },
       "rect_19_front": null,
       "rect_19_both": null,
-      "rect_10_both": null
+      "rect_10_both": null,
+      "classic_mount": {
+        "slot": null,
+        "units": 3,
+        "face": "front",
+        "half": null,
+        "depth": "half",
+        "side": null
+      },
+      "classic_rect": null
     }
   ],
   "labels": [
@@ -1199,59 +1441,111 @@
   "rackable": [
     {
       "type": "server",
-      "rackable": true
+      "rackable": true,
+      "classic": true
     },
     {
       "type": "switch",
-      "rackable": true
+      "rackable": true,
+      "classic": true
     },
     {
       "type": "pdu",
-      "rackable": true
+      "rackable": true,
+      "classic": true
     },
     {
       "type": "ups",
-      "rackable": true
+      "rackable": true,
+      "classic": true
     },
     {
       "type": "rack",
-      "rackable": false
+      "rackable": false,
+      "classic": false
     },
     {
       "type": "vps",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "console",
-      "rackable": false
+      "rackable": false,
+      "classic": false
     },
     {
       "type": "lan_table",
-      "rackable": false
+      "rackable": false,
+      "classic": false
     },
     {
       "type": "cpu",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "gpu",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "disk",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "hba",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "pcie",
-      "rackable": false
+      "rackable": false,
+      "classic": true
     },
     {
       "type": "ram",
-      "rackable": false
+      "rackable": false,
+      "classic": true
+    }
+  ],
+  "classic_slots": [
+    {
+      "details": {
+        "rack_position": 4
+      },
+      "y": 0,
+      "slot": 4
+    },
+    {
+      "details": {},
+      "y": 40,
+      "slot": 0
+    },
+    {
+      "details": {},
+      "y": 354,
+      "slot": 3
+    },
+    {
+      "details": {},
+      "y": 356,
+      "slot": 4
+    },
+    {
+      "details": {
+        "rack_position": -2
+      },
+      "y": -500,
+      "slot": 0
+    },
+    {
+      "details": {
+        "rack_position": 1.5
+      },
+      "y": 130,
+      "slot": 1
     }
   ]
 }

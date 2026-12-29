@@ -83,4 +83,23 @@ describe('table rows', () => {
       ups: 'Main rack · U1–U2',
     });
   });
+
+  it('numbers a classic rack from the top, as its rail does', () => {
+    const rack = { ...node('old', 'rack', { rack_size: 12, rack_style: 'classic' }), name: 'Old rack' };
+    const rows = deviceRows(
+      [
+        rack,
+        // Keys only the new rack view knows say nothing in a classic rack.
+        { ...node('srv', 'server', { rack_position: 2, rack_face: 'rear', rack_half: 'left' }), parent_id: 'old' },
+        // No row stored: its card stands in the second row; a UPS of old takes 4U.
+        { ...node('ups', 'ups', {}), parent_id: 'old', y: 40 + 90 },
+      ],
+      [],
+    );
+    expect(Object.fromEntries(rows.map(row => [row.id, row.rack]))).toEqual({
+      old: '',
+      srv: 'Old rack · U3–U4',
+      ups: 'Old rack · U2–U5',
+    });
+  });
 });

@@ -212,7 +212,8 @@ func previewColor(nodeType string) color.RGBA {
 	return hexColor(c)
 }
 
-// pictureOf lays a graph out as the canvas has it. A rack is drawn as its
+// pictureOf lays a graph out as the canvas has it. A classic rack is its old
+// card with the devices as cards in one column. A rack is drawn as its
 // elevations (package rack), with each mounted device as a panel at its
 // units, accessories as neutral boxes and vertical strips in their channels;
 // racks come first, behind the other devices.
@@ -233,6 +234,11 @@ func pictureOf(title string, input SyncGraphInput) preview.Picture {
 		spec, faces := rackLayout(input.Nodes, n)
 		w, h := rack.Box(spec, faces)
 		p.Boxes = append(p.Boxes, preview.Box{X: n.X, Y: n.Y, W: w, H: h, Color: previewColor("rack")})
+		centres[n.ID] = [2]float64{n.X + w/2, n.Y + h/2}
+		if spec.Style == rack.StyleClassic {
+			// The classic card: its devices are cards in one column, no faces.
+			continue
+		}
 		for _, face := range faces {
 			x := rack.EquipmentLeft(spec, faces, face)
 			p.Boxes = append(p.Boxes, preview.Box{X: n.X + x, Y: n.Y + rack.BodyTop, W: rack.EquipmentWidth(spec.Width), H: float64(spec.Size * rack.UnitPx), Color: hexColor(previewRackFaceColor)})
@@ -241,7 +247,6 @@ func pictureOf(title string, input SyncGraphInput) preview.Picture {
 			r := rack.UnitsRect(spec, faces, item.Slot, item.Units, item.Face, item.Half)
 			p.Boxes = append(p.Boxes, preview.Box{X: n.X + r.X, Y: n.Y + r.Y, W: r.Width, H: r.Height, Color: hexColor(previewRackItemColor)})
 		}
-		centres[n.ID] = [2]float64{n.X + w/2, n.Y + h/2}
 	}
 	for _, n := range input.Nodes {
 		if n.Type == "rack" {
@@ -250,7 +255,12 @@ func pictureOf(title string, input SyncGraphInput) preview.Picture {
 		if n.ParentID != nil {
 			if parent, ok := racks[*n.ParentID]; ok {
 				spec, faces := rackLayout(input.Nodes, parent)
-				r, placed := rack.MountRect(spec, faces, rack.MountOf(n.Type, n.Details))
+				m := rack.MountOf(n.Type, n.Details, spec.Style)
+				if m.Slot == nil && spec.Style == rack.StyleClassic {
+					row := rack.ClassicSlotOf(n.Details, n.Y)
+					m.Slot = &row
+				}
+				r, placed := rack.MountRect(spec, faces, m)
 				if !placed {
 					centres[n.ID] = centres[parent.ID]
 					continue

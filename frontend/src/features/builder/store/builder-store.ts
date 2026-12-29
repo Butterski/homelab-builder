@@ -58,12 +58,17 @@ import {
   settleRacks,
   unmountedDetails,
 } from '../lib/rack/canvas';
-import { rackBox, rackSpecOf, type RackItemKind } from '../lib/rack/geometry';
+import { isClassicRack, rackBox, rackSpecOf, type RackItemKind } from '../lib/rack/geometry';
+import { useRackView } from './rack-view';
 import { facesOf } from '../lib/rack/occupancy';
 import { sameDrop, type RackDrop, type RackPlace } from '../lib/rack/drop';
 import {
   addItem,
+  migrateClassic,
+  migrationMessage,
+  mountClassic,
   mountIn,
+  nudgeClassic,
   nudge,
   placeForCopy,
   removeItem,
@@ -223,7 +228,10 @@ function withRackEdit(state: Pick<Canvas, 'nodes' | 'hardwareNodes'>, hardware: 
       data: { ...node.data, ...device, label: device.name },
     };
     if (device.parent_id) next.parentId = device.parent_id;
-    else delete next.parentId;
+    else {
+      delete next.parentId;
+      delete next.extent;
+    }
     return next;
   });
   return relayoutRacks(nodes, hardware, racks);
@@ -241,6 +249,9 @@ function racksOf(hardware: readonly HardwareNode[], ids: Iterable<string>): stri
 }
 
 const REVIEW_LOCKED = 'Nothing can be changed while a proposal is reviewed.';
+
+/** What switching racks to the new view did: what to tell the owner, or why it could not. */
+export type RackSwitch = { message: string } | { error: string };
 
 /** The undo step for an edit of the canvas `state` holds now. */
 function recordEdit(state: Canvas & { historyPast: Snapshot[] }) {
@@ -528,8 +539,17 @@ interface BuilderState {
   // refused return why (a toast or a field shows it), else null.
   /** Mounts a device at a place of a rack: from the canvas, another rack, or within its rack. `from` is where a dragged card started. */
   mountDevice: (deviceId: string, rackId: string, place: RackPlace, options?: { from?: { x: number; y: number } }) => string | null;
-  /** Moves a mounted device to the next free units above or below it. */
+  /** Moves a mounted device to the next free units above or below it (a classic card one row). */
   moveInRack: (deviceId: string, direction: 'up' | 'down') => string | null;
+  /** Mounts a card in a classic rack at a row, as the classic rack did (cards may overlap there). */
+  mountClassic: (deviceId: string, rackId: string, slot: number, options?: { from?: { x: number; y: number } }) => string | null;
+  /**
+   * Switches a classic rack to the new view, as one undo step (migrateClassic).
+   * Says what moved, or why it could not; lib/rack/switch-view.ts shows it.
+   */
+  migrateRack: (rackId: string) => RackSwitch;
+  /** Switches every classic rack of the build, as one undo step. */
+  migrateAllRacks: () => RackSwitch;
   /** Takes a device out of its rack and sets it down at an absolute position. */
   unmountDevice: (deviceId: string, at: { x: number; y: number }) => string | null;
   /** Changes how a mounted device sits: its units, height, face, width, depth, or a PDU's channel. */
@@ -725,6 +745,16 @@ export const useBuilderStore = create<BuilderState>()(
           : state;
         set({ ...recordEdit(before), ...withRackEdit(state, edit.hardware, edit.racks), rackDrop: null });
         return null;
+      };
+      /** Switches classic racks to the new view as one undo step, and says what moved. */
+      const migrate = (rackIds: string[]): RackSwitch => {
+        const state = get();
+        const result = migrateClassic(state.hardwareNodes, rackIds);
+        if ('error' in result) return result;
+        const error = commitRackEdit(result);
+        if (error) return { error };
+        const names = result.racks.map(id => state.hardwareNodes.find(node => node.id === id)?.name ?? 'The rack');
+        return { message: migrationMessage(names, result.moved.length, result.setDown) };
       };
       return {
       virtualHostId: null,
@@ -994,6 +1024,7 @@ export const useBuilderStore = create<BuilderState>()(
           hardwareNodes = hardwareNodes.filter(node => !gone.has(node.id));
           edges = edges.filter(edge => !gone.has(edge.source) && !gone.has(edge.target));
           if (selectedNodeId && gone.has(selectedNodeId)) selectedNodeId = null;
+          if (gone.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
         }
         if (dragEnds.size > 0) hardwareNodes = withNodePositions(hardwareNodes, nodes, dragEnds);
         set({
@@ -1119,6 +1150,7 @@ export const useBuilderStore = create<BuilderState>()(
             }
           }
 
+          if (allRemovedIds.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
           // The rack a device leaves may lose its rear.
           return {
             ...recordEdit(state),
@@ -1156,7 +1188,10 @@ export const useBuilderStore = create<BuilderState>()(
               }
               if ('parent_id' in updates) {
                 if (updates.parent_id) newN.parentId = updates.parent_id;
-                else delete newN.parentId;
+                else {
+                  delete newN.parentId;
+                  delete newN.extent;
+                }
               }
               return newN;
             }),
@@ -1197,10 +1232,15 @@ export const useBuilderStore = create<BuilderState>()(
           });
           const items = orig.details?.rack_items?.map(item => ({ ...item, id: randomUUID() }));
           const rackCopy = items ? { ...rack, details: { ...rack.details, rack_items: items } } : rack;
-          const copies = devices.map(device => copyOf(device, { parent_id: rackCopy.id }));
+          let added = [rackCopy, ...devices.map(device => copyOf(device, { parent_id: rackCopy.id }))];
+          // Nothing makes a new classic rack: the copy of one uses the new view.
+          if (isClassicRack(orig.details)) {
+            const migrated = migrateClassic([...state.hardwareNodes, ...added], [rackCopy.id]);
+            if (!('error' in migrated)) added = migrated.hardware.slice(state.hardwareNodes.length);
+          }
           set({
             ...recordEdit(state),
-            ...withAddedHardware(state, [rackCopy, ...copies]),
+            ...withAddedHardware(state, added),
             selectedNodeId: rackCopy.id,
           });
           return;
@@ -1235,11 +1275,19 @@ export const useBuilderStore = create<BuilderState>()(
       mountDevice: (deviceId, rackId, place, options) =>
         commitRackEdit(mountIn(get().hardwareNodes, deviceId, rackId, place), options?.from && { deviceId, from: options.from }),
       moveInRack: (deviceId, direction) => {
-        const result = commitRackEdit(nudge(get().hardwareNodes, deviceId, direction));
+        const { hardwareNodes } = get();
+        const rackId = hardwareNodes.find(node => node.id === deviceId)?.parent_id;
+        const classic = isClassicRack(hardwareNodes.find(node => node.id === rackId)?.details);
+        const result = commitRackEdit((classic ? nudgeClassic : nudge)(hardwareNodes, deviceId, direction));
         // React Flow may have moved the card by pixels: it stands on its units again.
         if (result) set(state => relayoutRacks(state.nodes, state.hardwareNodes, racksOf(state.hardwareNodes, [deviceId])));
         return result;
       },
+      mountClassic: (deviceId, rackId, slot, options) =>
+        commitRackEdit(mountClassic(get().hardwareNodes, deviceId, rackId, slot), options?.from && { deviceId, from: options.from }),
+      migrateRack: rackId => migrate([rackId]),
+      migrateAllRacks: () =>
+        migrate(get().hardwareNodes.filter(node => node.type === 'rack' && isClassicRack(node.details)).map(node => node.id)),
       unmountDevice: (deviceId, at) => commitRackEdit(unmount(get().hardwareNodes, deviceId, at)),
       updateMount: (deviceId, patch) => commitRackEdit(updateMountOf(get().hardwareNodes, deviceId, patch)),
       updateRack: (rackId, patch) => commitRackEdit(updateRackSettings(get().hardwareNodes, rackId, patch)),
@@ -1566,6 +1614,7 @@ export const useBuilderStore = create<BuilderState>()(
       // ── API Persistence ────────────────────────────────────────────────
       setCurrentBuildId: id => set({ currentBuildId: id }),
       clearCurrentBuild: () => {
+        useRackView.getState().close();
         unconfirmedSave = null;
         set({
           virtualHostId: null,
@@ -1926,6 +1975,7 @@ export const useBuilderStore = create<BuilderState>()(
             // for it here yet, and what is left of the previous one must not be
             // shown or saved under the new id.
             unconfirmedSave = null;
+            useRackView.getState().close();
             set({
               currentBuildId: id,
               buildStatus: 'loading',

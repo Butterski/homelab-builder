@@ -9,7 +9,16 @@ import {
 import { addressModeLabel, addressModeOf } from '../../../../lib/address-mode';
 import type { HardwareNode } from '../../../../types';
 import { getNodePortCount } from '../port-count';
-import { mountRect, panelHandles, rackBox, rackFaces, rackSpecOf } from '../rack/geometry';
+import {
+  classicMountRect,
+  classicSlotOf,
+  mountOf,
+  mountRect,
+  panelHandles,
+  rackBox,
+  rackFaces,
+  rackSpecOf,
+} from '../rack/geometry';
 import { facesOf, placeUnplaced, rackContents } from '../rack/occupancy';
 import { powerInputCount, powerOutputCount } from '../power-ports';
 import type { LayoutEdge, LayoutGraph, LayoutNode, Medium } from './types';
@@ -146,7 +155,9 @@ function mediumOf(cable: CanvasCable): Medium {
  * its settings and the faces its devices need; a device in it is its panel,
  * at `mountRect` of its mount, whatever was measured. A device that has no
  * unit takes the one the rack gives it (`placeUnplaced`); one that fits
- * nowhere is laid out as a card of its own.
+ * nowhere is laid out as a card of its own. A classic rack is its column, and
+ * a device in it its full card at its row (`classicMountRect`), no taller than
+ * its units.
  */
 export function buildLayoutGraph(cards: CanvasCard[], cables: CanvasCable[]): LayoutGraph {
   const types = new Map(cards.map(card => [card.hardware.id, card.hardware.type]));
@@ -162,8 +173,24 @@ export function buildLayoutGraph(cards: CanvasCard[], cables: CanvasCable[]): La
   const racked = new Map<string, Pick<LayoutNode, 'x' | 'y' | 'width' | 'height' | 'rack' | 'panel'>>();
   /** Devices whose rack has no unit for them: free cards, where they are drawn now. */
   const loose = new Map<string, { x: number; y: number }>();
+  /** Cards in a classic rack: where its rows put them, and how tall they may be drawn. */
+  const classic = new Map<string, { x: number; y: number; maxHeight: number }>();
   for (const { card, devices } of racks.values()) {
     const spec = rackSpecOf(card.hardware.details);
+    if (spec.style === 'classic') {
+      // The classic column: its cards are full cards at their rows, as wide as
+      // they are (a wide one sticks out), and its cables are card cables.
+      racked.set(card.hardware.id, { x: card.x, y: card.y, ...rackBox(spec, ['front']) });
+      for (const device of devices) {
+        const { hardware } = device;
+        const rect = classicMountRect(
+          classicSlotOf(hardware.details, device.y),
+          mountOf(hardware.type, hardware.details, 'classic').units,
+        );
+        classic.set(hardware.id, { x: rect.x, y: rect.y, maxHeight: rect.height });
+      }
+      continue;
+    }
     const faces = facesOf(spec, devices.map(device => device.hardware));
     racked.set(card.hardware.id, { x: card.x, y: card.y, ...rackBox(spec, faces), rack: { spec, faces } });
     const contents = rackContents(
@@ -194,14 +221,16 @@ export function buildLayoutGraph(cards: CanvasCard[], cables: CanvasCable[]): La
     const guess = estimateNodeSize(hardware);
     const fixed = racked.get(hardware.id);
     const free = loose.get(hardware.id);
+    const column = classic.get(hardware.id);
+    const height = card.measured?.height ?? guess.height;
     return {
       id: hardware.id,
       type: hardware.type,
       name: hardware.name,
-      x: free?.x ?? card.x,
-      y: free?.y ?? card.y,
+      x: column?.x ?? free?.x ?? card.x,
+      y: column?.y ?? free?.y ?? card.y,
       width: card.measured?.width ?? guess.width,
-      height: card.measured?.height ?? guess.height,
+      height: column ? Math.min(height, column.maxHeight) : height,
       estimated: !fixed && !(card.measured?.width && card.measured?.height),
       parentId: free ? undefined : card.parentId,
       ports: portCount(hardware),

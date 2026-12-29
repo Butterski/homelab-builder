@@ -65,7 +65,7 @@ func relayoutRack(nodes []NodeDTO, rackID string) {
 		if node.ParentID == nil || *node.ParentID != rackID {
 			continue
 		}
-		if rect, ok := rack.MountRect(spec, faces, rack.MountOf(node.Type, node.Details)); ok {
+		if rect, ok := rack.MountRect(spec, faces, rack.MountOf(node.Type, node.Details, spec.Style)); ok {
 			node.X, node.Y = rect.X, rect.Y
 		}
 	}

@@ -426,6 +426,34 @@ describe('buildSetupPlan', () => {
     expect(texts(rack)).toContain('Mount Switch at U1, at the front.');
   });
 
+  it('mounts a classic rack as its rail numbers it: from the top, at the front, card heights of old', () => {
+    const plan = buildSetupPlan({
+      nodes: [
+        node({
+          id: 'old',
+          type: 'rack',
+          name: 'Old rack',
+          details: { rack_size: 8, rack_style: 'classic', rack_numbering: 'bottom', rack_items: [{ id: 'p', kind: 'blank', position: 0, units: 1 }] },
+        }),
+        // A server of old takes 2U; its rear face is not something a classic rack has.
+        node({ id: 'srv', type: 'server', name: 'Server', parent_id: 'old', details: { rack_position: 1, rack_face: 'rear' } }),
+        // No row stored: the card stands in the fourth row (40 px header, 90 px per unit); a UPS of old takes 4U.
+        node({ id: 'ups', type: 'ups', name: 'UPS', parent_id: 'old', y: 40 + 3 * 90, details: {} }),
+      ],
+      links: [],
+      services: [],
+    });
+    const rack = section(plan, 'rack:old');
+
+    expect(rack.intro).toBe(
+      'Old rack, 8U. Units are numbered from the top, as on the rail of the classic rack. Work from the bottom up, heaviest first.',
+    );
+    expect(rack.steps).toEqual([
+      { id: 'rack:old:ups', text: 'Mount UPS at U4–U7.' },
+      { id: 'rack:old:srv', text: 'Mount Server at U2–U3.' },
+    ]);
+  });
+
   it('gives each rack its own section and names what does not fit', () => {
     const plan = buildSetupPlan({
       nodes: [

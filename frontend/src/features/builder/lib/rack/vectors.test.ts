@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  classicSlotOf,
+  isClassicMountable,
   isRackable,
   mountOf,
   mountRect,
@@ -51,6 +53,27 @@ const RACKS: Details[] = [
       { id: 'pp2', kind: 'patch_panel', position: 2, ports: 500 },
     ],
   },
+  // Classic racks: one column numbered from the top; what an elevation adds is ignored.
+  { rack_style: 'classic', rack_size: 12 },
+  {
+    rack_style: 'classic',
+    rack_size: 30,
+    rack_width: 10,
+    rack_numbering: 'bottom',
+    rack_show_rear: true,
+    rack_items: [{ id: 'pp', kind: 'patch_panel', position: 0 }],
+  },
+  { rack_style: 'retro', rack_size: 12 },
+];
+
+/** Classic cards: their row from rack_position, else from their y (relative to the rack). */
+const CLASSIC_SLOTS: Array<{ details: Details; y: number }> = [
+  { details: { rack_position: 4 }, y: 0 },
+  { details: {}, y: 40 },
+  { details: {}, y: 40 + 3 * 90 + 44 },
+  { details: {}, y: 40 + 3 * 90 + 46 },
+  { details: { rack_position: -2 }, y: -500 },
+  { details: { rack_position: 1.5 }, y: 40 + 90 },
 ];
 
 const MOUNTS: Array<[string, Details]> = [
@@ -172,6 +195,7 @@ function compute() {
     const mount = mountOf(type, details);
     const rack19 = rackSpecOf({ rack_size: 24 });
     const rack10 = rackSpecOf({ rack_size: 24, rack_width: 10 });
+    const classic = mountOf(type, details, 'classic');
     return {
       type,
       details,
@@ -179,8 +203,11 @@ function compute() {
       rect_19_front: mountRect(rack19, ['front'], mount),
       rect_19_both: mountRect(rack19, ['front', 'rear'], mount),
       rect_10_both: mountRect(rack10, ['front', 'rear'], mount),
+      classic_mount: classic,
+      classic_rect: mountRect(rackSpecOf({ rack_size: 24, rack_style: 'classic' }), ['front'], classic),
     };
   });
+  const classicSlots = CLASSIC_SLOTS.map(entry => ({ ...entry, slot: classicSlotOf(entry.details, entry.y) }));
   const labels = LABELS.map(entry => ({
     ...entry,
     label: unitLabel(entry, entry.slot, entry.units),
@@ -217,8 +244,8 @@ function compute() {
     const result = slotsAfterResize(entry, entry.to, RESIZED);
     return { ...entry, things: RESIZED, result: 'error' in result ? { error: result.error } : { slots: Object.fromEntries(result.slots) } };
   });
-  const rackable = RACKABLE.map(type => ({ type, rackable: isRackable(type) }));
-  return { racks, mounts, labels, placements, free, resizes, rackable };
+  const rackable = RACKABLE.map(type => ({ type, rackable: isRackable(type), classic: isClassicMountable(type) }));
+  return { racks, mounts, labels, placements, free, resizes, rackable, classic_slots: classicSlots };
 }
 
 describe('rack vectors shared with the backend', () => {

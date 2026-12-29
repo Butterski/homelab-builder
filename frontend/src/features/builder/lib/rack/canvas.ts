@@ -1,6 +1,19 @@
 import type { Node } from '@xyflow/react';
 import type { HardwareNode, HardwareSpec } from '../../../../types';
-import { isRackable, mountOf, mountRect, rackBox, rackSpecOf, type RackFace, type RackSpec } from './geometry';
+import {
+  classicMountRect,
+  classicSlotOf,
+  deviceUnitsOf,
+  isClassicMountable,
+  isClassicRack,
+  isRackable,
+  mountOf,
+  mountRect,
+  rackBox,
+  rackSpecOf,
+  type RackFace,
+  type RackSpec,
+} from './geometry';
 import {
   facesOf,
   fitsAt,
@@ -18,7 +31,10 @@ import {
 // the node of every device, rack or mounted device, for the builder's store,
 // a build loaded from the server, a proposal under review and a shared canvas:
 // a rack is as large as its elevation, a mounted device sits exactly on its
-// units, and racks come before their devices.
+// units, and racks come before their devices. A classic rack (rack_style
+// 'classic') is the column of full cards it was before the elevation: its
+// cards stay inside it (extent 'parent'), at the row their rack_position (else
+// their stored y) gives, and no load repair touches it.
 
 /** A rack as its devices see it: its settings and the faces it is drawn with. */
 export interface RackLayout {
@@ -38,9 +54,14 @@ export function devicesByRack(hardware: readonly HardwareNode[]): Map<string, Ha
   return byRack;
 }
 
+/** Whether a device of this type goes into a rack of this style: a classic rack takes a VPS and parts too. */
+export function canMountIn(type: HardwareNode['type'] | string, spec: Pick<RackSpec, 'style'>): boolean {
+  return spec.style === 'classic' ? isClassicMountable(type) : isRackable(type);
+}
+
 export function rackLayoutOf(rack: Pick<HardwareNode, 'details'>, devices: readonly HardwareNode[]): RackLayout {
   const spec = rackSpecOf(rack.details);
-  return { spec, faces: facesOf(spec, devices.filter(device => isRackable(device.type))) };
+  return { spec, faces: facesOf(spec, devices.filter(device => canMountIn(device.type, spec))) };
 }
 
 /** The layout of every rack, by id. */
@@ -55,14 +76,22 @@ export function rackLayouts(hardware: readonly HardwareNode[]): Map<string, Rack
 
 /** Where a mounted device is drawn inside its rack; null when it is not mounted in a rack of `layouts`. */
 export function mountedPosition(
-  node: Pick<HardwareNode, 'type' | 'details' | 'parent_id'>,
+  node: Pick<HardwareNode, 'type' | 'details' | 'parent_id' | 'y'>,
   layouts: ReadonlyMap<string, RackLayout>,
 ): { x: number; y: number } | null {
   const layout = node.parent_id ? layouts.get(node.parent_id) : undefined;
-  if (!layout || !isRackable(node.type)) return null;
-  const rect = mountRect(layout.spec, layout.faces, mountOf(node.type, node.details));
+  if (!layout || !canMountIn(node.type, layout.spec)) return null;
+  if (layout.spec.style === 'classic') {
+    const rect = classicMountRect(classicSlotOf(node.details, node.y), deviceUnitsOf(node.type, node.details, 'classic'));
+    return { x: rect.x, y: rect.y };
+  }
+  const rect = mountRect(layout.spec, layout.faces, mountOf(node.type, node.details, layout.spec.style));
   return rect ? { x: rect.x, y: rect.y } : null;
 }
+
+/** Whether a device stands in a classic rack: a full card kept inside the column. */
+const inClassicRack = (node: Pick<HardwareNode, 'parent_id'>, layouts: ReadonlyMap<string, RackLayout>) =>
+  !!node.parent_id && layouts.get(node.parent_id)?.spec.style === 'classic';
 
 /** The React Flow node of a device, a rack or a mounted device. */
 export function flowNodeOf(node: HardwareNode, layouts: ReadonlyMap<string, RackLayout>): Node {
@@ -84,6 +113,7 @@ export function flowNodeOf(node: HardwareNode, layouts: ReadonlyMap<string, Rack
     position: mounted ?? { x: node.x, y: node.y },
     data: { label: node.name, ...node },
     ...(mounted && node.parent_id ? { parentId: node.parent_id } : {}),
+    ...(mounted && inClassicRack(node, layouts) ? { extent: 'parent' as const } : {}),
   };
 }
 
@@ -128,9 +158,9 @@ export function settleRacks(hardware: HardwareNode[]): HardwareNode[] {
 
   for (const [rackId, devices] of byRack) {
     const rack = racks.get(rackId);
-    if (!rack) continue;
+    const spec = rackSpecOf(rack?.details);
+    if (!rack || spec.style === 'classic') continue;
     const keep = devices.filter(device => isRackable(device.type));
-    const spec = rackSpecOf(rack.details);
     const contents = rackContents(spec, keep);
     if (contents.unplaced.length === 0) continue;
     const placed = placeUnplaced(spec, contents);
@@ -153,11 +183,15 @@ export function settleRacks(hardware: HardwareNode[]): HardwareNode[] {
   return withMountedPositions(changes.size > 0 ? hardware.map(node => changes.get(node.id) ?? node) : hardware);
 }
 
-/** Every mounted device where its units are; stored x/y of a mounted device mean nothing. */
+/**
+ * Every device mounted in an elevation where its units are: their stored x/y
+ * mean nothing. A classic rack's cards keep theirs: no load changes a classic build.
+ */
 function withMountedPositions(hardware: HardwareNode[]): HardwareNode[] {
   const layouts = rackLayouts(hardware);
   let moved = false;
   const placed = hardware.map(node => {
+    if (inClassicRack(node, layouts)) return node;
     const at = mountedPosition(node, layouts);
     if (!at || (at.x === node.x && at.y === node.y)) return node;
     moved = true;
@@ -173,7 +207,8 @@ function withMountedPositions(hardware: HardwareNode[]): HardwareNode[] {
  * - devices that take the same units: in node order, the first keeps its
  *   units, each later one moves to the nearest free units on its face (its
  *   channel, for a strip), or is set down beside the rack when there are none.
- * Accessories keep their units. The same array comes back when nothing is wrong.
+ * Accessories keep their units; a classic rack is left alone. The same array
+ * comes back when nothing is wrong.
  */
 export function repairClashes(hardware: HardwareNode[]): HardwareNode[] {
   const changes = new Map<string, HardwareNode>();
@@ -181,6 +216,8 @@ export function repairClashes(hardware: HardwareNode[]): HardwareNode[] {
   const racks = new Map(hardware.filter(node => node.type === 'rack').map(node => [node.id, node]));
   for (const [rackId, devices] of devicesByRack(hardware)) {
     const rack = racks.get(rackId);
+    // A classic rack is left as it is, as before the elevation.
+    if (rack && isClassicRack(rack.details)) continue;
     const keep = devices.filter(device => rack && isRackable(device.type));
     devices
       .filter(device => !keep.includes(device))
@@ -190,7 +227,7 @@ export function repairClashes(hardware: HardwareNode[]): HardwareNode[] {
       });
   }
   for (const rack of hardware) {
-    if (rack.type !== 'rack') continue;
+    if (rack.type !== 'rack' || isClassicRack(rack.details)) continue;
     const spec = rackSpecOf(rack.details);
     const devices = hardware.filter(node => node.parent_id === rack.id && isRackable(node.type));
     const contents = rackContents(spec, devices);
@@ -278,7 +315,13 @@ export function relayoutRacks(
     const at = positions.get(node.id);
     if (!at) return node;
     if (node.parentId && !seen.has(node.parentId)) parentBeforeChild = false;
-    return node.position.x === at.x && node.position.y === at.y ? node : { ...node, position: at };
+    // A card in a classic rack is kept inside it; a panel in an elevation can be dragged out.
+    const classic = inClassicRack({ parent_id: node.parentId }, layouts);
+    if (node.position.x === at.x && node.position.y === at.y && (node.extent === 'parent') === classic) return node;
+    const moved: Node = { ...node, position: at };
+    if (classic) moved.extent = 'parent';
+    else delete moved.extent;
+    return moved;
   });
   const same = next.every((node, index) => node === nodes[index]);
   const sameHardware = hardwareNodes.every((node, index) => node === hardware[index]);

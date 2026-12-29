@@ -48,3 +48,28 @@ func TestBuildOutline_Racks(t *testing.T) {
 		t.Fatalf("outline: %s", outline)
 	}
 }
+
+func TestDescribeBuild_ClassicRack(t *testing.T) {
+	rackID := uuid.New()
+	build := &models.Build{ID: uuid.New(), Name: "Old", Revision: 1, Nodes: []models.Node{
+		{ID: rackID, Type: "rack", Name: "Old rack", Details: json.RawMessage(`{"rack_style": "classic", "rack_size": 6}`)},
+		{ID: uuid.New(), Type: "router", Name: "Router", ParentID: &rackID, Details: json.RawMessage(`{"rack_position": 2}`)},
+	}}
+	view, err := describeBuild(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(view.Nodes)
+	for _, want := range []string{
+		`"rack_info":{"size":6,"width_inches":19,"numbering":"U1 at the top","classic":true,"free_units":{"front":4}}`,
+		`"rack_u":3,"rack_units":2`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("get_build lacks %s:\n%s", want, raw)
+		}
+	}
+	outline, _ := buildOutline(build)
+	if !strings.Contains(outline, `"Router" ip - in rack "Old rack" (classic) U3–U4`) {
+		t.Fatalf("outline: %s", outline)
+	}
+}

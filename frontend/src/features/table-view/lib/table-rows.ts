@@ -17,7 +17,7 @@ import {
 } from '@/features/builder/lib/power-ports';
 import { nodePowerWatts } from '@/features/builder/lib/power-totals';
 import { computeSites, siteByNode, type Site } from '@/features/builder/lib/sites';
-import { rackSpecOf, unitLabel } from '@/features/builder/lib/rack/geometry';
+import { classicSlotAt, rackSpecOf, unitLabel } from '@/features/builder/lib/rack/geometry';
 import { placeUnplaced, rackContents } from '@/features/builder/lib/rack/occupancy';
 
 export type DeviceRow = {
@@ -146,7 +146,8 @@ function peerMap(nodes: readonly HardwareNode[], edges: readonly Edge[]): Map<st
 /**
  * Where each mounted device sits, as "Main rack · U12–U13", with " · rear",
  * " · left half" or " · side" where it applies. A device without a unit is
- * where the canvas puts it, in the first gap that fits.
+ * where the canvas puts it: in the first gap that fits, or in a classic rack
+ * in the row its card stands in.
  */
 function rackPlaces(nodes: HardwareNode[]): Map<string, string> {
   const byRack = new Map<string, HardwareNode[]>();
@@ -161,11 +162,12 @@ function rackPlaces(nodes: HardwareNode[]): Map<string, string> {
     const devices = rack.type === 'rack' ? byRack.get(rack.id) : undefined;
     if (!devices) continue;
     const spec = rackSpecOf(rack.details);
+    const classic = spec.style === 'classic';
     const contents = rackContents(spec, devices);
-    const placed = placeUnplaced(spec, contents);
+    const placed = classic ? new Map<string, number>() : placeUnplaced(spec, contents);
     for (const device of devices) {
       const mount = contents.mounts.get(device.id)!;
-      const slot = mount.slot ?? placed.get(device.id);
+      const slot = mount.slot ?? (classic ? classicSlotAt(device.y) : placed.get(device.id));
       const parts = [rack.name];
       if (mount.side) parts.push('side');
       else if (slot !== undefined) parts.push(unitLabel(spec, slot, mount.units));

@@ -41,9 +41,12 @@ func buildOutline(build *models.Build) (string, bool) {
 		}
 		fmt.Fprintf(&outline, "%s %s %q ip %s", node.ID, node.Type, node.Name, ip)
 		if parent, ok := byID[derefString(node.ParentID)]; ok && parent.Type == "rack" {
-			fmt.Fprintf(&outline, " in rack %q", parent.Name)
 			spec := rack.SpecOf(parent.Details)
-			if m := rack.MountOf(node.Type, node.Details); m.Side != "" {
+			fmt.Fprintf(&outline, " in rack %q", parent.Name)
+			if spec.Style == rack.StyleClassic {
+				outline.WriteString(" (classic)")
+			}
+			if m := rack.MountOf(node.Type, node.Details, spec.Style); m.Side != "" {
 				fmt.Fprintf(&outline, " %s channel", m.Side)
 			} else if m.Slot != nil {
 				fmt.Fprintf(&outline, " %s", rack.UnitLabel(spec, *m.Slot, m.Units))

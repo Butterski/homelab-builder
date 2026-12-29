@@ -54,7 +54,7 @@ func TestDiagramOfRacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`"rack":{"size":9,"width":10,"faces":["front","rear"]}`,
+		`"rack":{"size":9,"width":10,"faces":["front","rear"],"style":"elevation"}`,
 		`"mount":{"slot":3,"units":1,"face":"rear","half":"left","side":null}`,
 		`"mount":{"slot":null,"units":1,"face":"front","half":null,"side":null}`,
 	} {

@@ -34,7 +34,8 @@ import {
 import { getHostLoad } from '../lib/resource-usage';
 import { getNodePortCount, maxPortCount, parsePortCount } from '../lib/port-count';
 import { withPortCount } from '../lib/port-config';
-import { MountFields, MountInRackField, RackSettingsFields } from './rack-fields';
+import { ClassicMountFields, ClassicRackFields, MountFields, MountInRackField, RackSettingsFields } from './rack-fields';
+import { isClassicRack } from '../lib/rack/geometry';
 import { useHardware } from '../../catalog/api/use-hardware';
 import { HardwareBlueprintCreator } from '../../catalog/components/hardware-blueprint-creator';
 import { Textarea } from '../../../components/ui/textarea';
@@ -748,8 +749,19 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
           <InternetLineFields node={selectedNode} />
 
-          {isRack && <RackSettingsFields key={`rack:${selectedNode.id}`} rack={selectedNode} />}
-          {isInRack && !isRack && <MountFields key={`mount:${selectedNode.id}`} device={selectedNode} />}
+          {isRack &&
+            (isClassicRack(selectedNode.details) ? (
+              <ClassicRackFields key={`classic:${selectedNode.id}`} rack={selectedNode} />
+            ) : (
+              <RackSettingsFields key={`rack:${selectedNode.id}`} rack={selectedNode} />
+            ))}
+          {isInRack &&
+            !isRack &&
+            (isClassicRack(hardwareNodes.find(node => node.id === selectedNode.parent_id)?.details) ? (
+              <ClassicMountFields key={`classic-mount:${selectedNode.id}`} device={selectedNode} />
+            ) : (
+              <MountFields key={`mount:${selectedNode.id}`} device={selectedNode} />
+            ))}
           {!isInRack && !isRack && <MountInRackField device={selectedNode} />}
 
           {(isNewServer || selectedNode.type === 'firewall' || selectedNode.type === 'vps') && (

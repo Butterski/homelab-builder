@@ -41,19 +41,26 @@ const (
 
 // Drawing, in canvas pixels.
 const (
-	UnitPx      = 26
-	HeaderPx    = 46
-	TrayPx      = 16
-	FooterPx    = 16
-	DuctPx      = 18
-	RailPx      = 20
-	FaceGapPx   = 28
-	PanelInset  = 1
-	PanelEarPx  = 8
-	StripWidth  = 10
+	UnitPx      = 36
+	HeaderPx    = 58
+	TrayPx      = 22
+	FooterPx    = 22
+	DuctPx      = 30
+	RailPx      = 26
+	FaceGapPx   = 40
+	PanelInset  = 2
+	PanelEarPx  = 12
+	StripWidth  = 12
 	BodyTop     = HeaderPx + TrayPx
-	equipment19 = 252
-	equipment10 = 132
+	equipment19 = 360
+	equipment10 = 190
+)
+
+// Styles of a rack: an elevation, or a classic rack (one made before the
+// elevation, drawn as a column of cards; see classic.go).
+const (
+	StyleElevation = "elevation"
+	StyleClassic   = "classic"
 )
 
 // DefaultDeviceU is the units a device of a type takes when it does not say.
@@ -116,6 +123,7 @@ type Spec struct {
 	Numbering string
 	ShowRear  bool
 	Items     []Item
+	Style     string // StyleElevation | StyleClassic
 }
 
 // Mount is where and how a device sits in its rack.
@@ -157,7 +165,11 @@ func SizeOf(details map[string]any) int {
 // SpecOf reads a rack's settings from its details.
 func SpecOf(details map[string]any) Spec {
 	size := SizeOf(details)
-	spec := Spec{Size: size, Width: 19, Numbering: "bottom", ShowRear: details["rack_show_rear"] == true}
+	if IsClassic(details) {
+		// What a classic rack drew: one 19-inch column, U1 at the top, nothing else.
+		return Spec{Size: size, Width: 19, Numbering: "top", Items: []Item{}, Style: StyleClassic}
+	}
+	spec := Spec{Size: size, Width: 19, Numbering: "bottom", ShowRear: details["rack_show_rear"] == true, Style: StyleElevation}
 	if w, ok := WholeNumber(details["rack_width"]); ok && w == 10 {
 		spec.Width = 10
 	}
@@ -218,20 +230,33 @@ func ItemsOf(value any, size int) []Item {
 	return items
 }
 
-// DeviceUnits is the units a device takes: its own rack_units, else the default of its type, else 1.
-func DeviceUnits(nodeType string, details map[string]any) int {
+// DeviceUnits is the units a device takes: its own rack_units, else the
+// default of its type in a rack of that style, else 1.
+func DeviceUnits(nodeType string, details map[string]any, style string) int {
 	if own, ok := WholeNumber(details["rack_units"]); ok && own >= 1 {
 		return own
 	}
-	if u, ok := DefaultDeviceU[nodeType]; ok {
+	defaults := DefaultDeviceU
+	if style == StyleClassic {
+		defaults = ClassicDeviceU
+	}
+	if u, ok := defaults[nodeType]; ok {
 		return u
 	}
 	return 1
 }
 
-// MountOf reads where a device sits from its details.
-func MountOf(nodeType string, details map[string]any) Mount {
-	m := Mount{Units: DeviceUnits(nodeType, details), Face: Front, Depth: Half}
+// MountOf reads where a device sits from its details; in a classic rack it is
+// always at the front, full width.
+func MountOf(nodeType string, details map[string]any, style string) Mount {
+	if style == StyleClassic {
+		m := Mount{Units: DeviceUnits(nodeType, details, StyleClassic), Face: Front, Depth: Half}
+		if slot, ok := WholeNumber(details["rack_position"]); ok && slot >= 0 {
+			m.Slot = &slot
+		}
+		return m
+	}
+	m := Mount{Units: DeviceUnits(nodeType, details, StyleElevation), Face: Front, Depth: Half}
 	if CanMountAtSide(nodeType) && details["rack_mount"] == "side" {
 		m.Side = Right
 		if details["rack_side"] == Left {
@@ -324,7 +349,7 @@ type Device struct {
 func FacesOf(spec Spec, devices []Device) []string {
 	rear := false
 	for _, d := range devices {
-		if MountOf(d.Type, d.Details).Face == Rear {
+		if MountOf(d.Type, d.Details, spec.Style).Face == Rear {
 			rear = true
 			break
 		}
@@ -359,6 +384,9 @@ func UnitTop(slot int) float64 { return float64(BodyTop + slot*UnitPx) }
 
 // Box is the size of the rack card.
 func Box(spec Spec, faces []string) (width, height float64) {
+	if spec.Style == StyleClassic {
+		return ClassicBox(spec.Size)
+	}
 	one := ElevationWidth(spec.Width)
 	width = one
 	if len(faces) > 1 {
@@ -395,6 +423,9 @@ func StripRect(spec Spec, faces []string, slot, units int, face, side string) Re
 func MountRect(spec Spec, faces []string, m Mount) (Rect, bool) {
 	if m.Slot == nil {
 		return Rect{}, false
+	}
+	if spec.Style == StyleClassic {
+		return ClassicMountRect(*m.Slot, m.Units), true
 	}
 	if m.Side != "" {
 		return StripRect(spec, faces, *m.Slot, m.Units, m.Face, m.Side), true

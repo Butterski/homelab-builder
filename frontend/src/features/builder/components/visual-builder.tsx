@@ -24,7 +24,7 @@ import { ProjectMenu } from './project-menu';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { HardwareToolbox } from './hardware-toolbox';
 import { HardwareNode as HardwareNodeComponent } from './hardware-node';
-import { RackNode } from './rack-node';
+import { RackCardNode } from './classic-rack-node';
 import { CanvasSideColumn } from './canvas-side-column';
 import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
 import { withPowerCablesHidden } from '../lib/simple-mode';
@@ -66,6 +66,7 @@ import { ProposalEdge } from './proposal-edge';
 import { ProposalReviewBar } from './proposal-review-bar';
 import { ProposalReviewPanel } from './proposal-review-panel';
 import { SidePanelShell } from './side-panel-shell';
+import { RackViewHost } from './rack-view/rack-view-pane';
 import { useProposals } from '../hooks/use-proposals';
 import { AssistantActivityPill } from '../../assistant/components/activity-pill';
 import { AssistantLauncher } from '../../assistant/components/assistant-launcher';
@@ -85,9 +86,19 @@ import { useTableViewPanel } from '../../table-view/store/table-view-panel';
 import { useBackupsPanel } from '../../backups/store/backups-panel';
 import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
 import { sitesToOutline } from '../lib/sites';
-import { RACK_ITEM_KINDS, isRackItemKind, isRackable } from '../lib/rack/geometry';
+import {
+  RACK_ITEM_KINDS,
+  classicSlotAt,
+  deviceUnitsOf,
+  isClassicMountable,
+  isClassicRack,
+  isRackItemKind,
+  isRackable,
+  rackSpecOf,
+  unitLabel,
+} from '../lib/rack/geometry';
 import { dropTarget, type RackDrop } from '../lib/rack/drop';
-import { placedDetails } from '../lib/rack/edits';
+import { classicFreeSlot, classicPlacedDetails, placedDetails } from '../lib/rack/edits';
 import { cabledHandles, issueLevels, rackCanvas, type RackView } from '../lib/rack/view';
 import { RACK_ITEM_DRAG, libraryDrag, noteLibraryDrag } from '../lib/rack/library-drag';
 import { cableBadges, withCableBadges } from '../lib/cable-badges';
@@ -223,8 +234,11 @@ const LAYOUT_GLIDE_MS = 450;
 
 const px = (value: number) => `${Math.round(value)}px` as const;
 
-/** The rack under a point of the canvas, what is mounted in it, and the point relative to it. */
-function rackAtPoint(point: { x: number; y: number }) {
+/** A rack under a point of the canvas, what is mounted in it, and the point relative to it. */
+type RackHit = { rack: HardwareNode; devices: HardwareNode[]; at: { x: number; y: number } };
+
+/** The rack under a point of the canvas. */
+function rackAtPoint(point: { x: number; y: number }): RackHit | null {
   const { nodes, hardwareNodes } = useBuilderStore.getState();
   for (let index = nodes.length - 1; index >= 0; index--) {
     const node = nodes[index];
@@ -245,6 +259,33 @@ function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } {
     return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
   }
   return { x: event.clientX, y: event.clientY };
+}
+
+/**
+ * Where a card whose top is at `top` (on the canvas) lands in a classic rack:
+ * the nearest free row to the one under its top, as the classic rack placed it
+ * (on top of another card when the rack is full).
+ */
+function classicDrop(
+  hit: RackHit,
+  device: Pick<HardwareNode, 'type' | 'details'> & { id?: string },
+  top: number,
+): RackDrop | null {
+  if (!isClassicMountable(device.type)) return null;
+  const units = deviceUnitsOf(device.type, device.details, 'classic');
+  const { hardwareNodes } = useBuilderStore.getState();
+  const slot = classicFreeSlot(hardwareNodes, hit.rack, device.id ?? null, classicSlotAt(top - hit.rack.y), units);
+  return {
+    rackId: hit.rack.id,
+    deviceId: device.id ?? null,
+    face: 'front',
+    slot,
+    half: null,
+    side: null,
+    units,
+    fits: true,
+    label: unitLabel(rackSpecOf(hit.rack.details), slot, units),
+  };
 }
 
 /** What a toast says when a rack has no room: "No free 2U at the front in Main rack." */
@@ -276,6 +317,8 @@ type CardContext = {
   clash?: boolean;
   cabled?: string;
   issue?: 'error' | 'warning';
+  /** A card in a classic rack: the units it is capped to. */
+  classicUnits?: number;
 };
 
 const drawnData = new WeakMap<object, { context: CardContext; data: ReactFlowNode['data'] }>();
@@ -287,7 +330,8 @@ const sameContext = (a: CardContext, b: CardContext) =>
   a.rackWidth === b.rackWidth &&
   a.clash === b.clash &&
   a.cabled === b.cabled &&
-  a.issue === b.issue;
+  a.issue === b.issue &&
+  a.classicUnits === b.classicUnits;
 
 /**
  * What React Flow is given for a node of the store, with the classes that mark
@@ -376,7 +420,7 @@ function paddingClearOfPanels(canvas: HTMLElement | null, margin = 0) {
 
 const nodeTypes: NodeTypes = {
   hardware: HardwareNodeComponent,
-  rack: RackNode,
+  rack: RackCardNode,
 };
 
 const edgeTypes = {
@@ -1012,6 +1056,8 @@ const Flow = React.memo(function Flow() {
       if (rackView) return { simpleMode, isLine: false, rackView };
       const panel = racks.panels.get(nodeId);
       const context: CardContext = { simpleMode, isLine: lineIds.has(nodeId) };
+      const classicUnits = racks.classicCards.get(nodeId);
+      if (classicUnits !== undefined) return { ...context, classicUnits };
       if (!panel) return context;
       const issue = issues.get(nodeId);
       return {
@@ -1385,7 +1431,8 @@ const Flow = React.memo(function Flow() {
       const store = useBuilderStore.getState();
       const drag = libraryDrag();
       const hit = drag && !store.proposalPreview ? rackAtPoint(screenToFlowPosition({ x: event.clientX, y: event.clientY })) : null;
-      if (!drag || !hit) {
+      // A classic rack draws no preview, as before.
+      if (!drag || !hit || isClassicRack(hit.rack.details)) {
         store.setRackDrop(null);
         return;
       }
@@ -1441,6 +1488,10 @@ const Flow = React.memo(function Flow() {
           toast.info('Drop an accessory onto a rack');
           return;
         }
+        if (isClassicRack(hit.rack.details)) {
+          toast.info(`${hit.rack.name} uses the classic view, which has no accessories. Switch it to the new view first.`);
+          return;
+        }
         const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'item', units: RACK_ITEM_KINDS[item.kind].units });
         if (!drop?.fits) {
           toast.error(drop ? noRoom(drop, hit.rack.name) : `There is no room for it in ${hit.rack.name}.`);
@@ -1476,7 +1527,17 @@ const Flow = React.memo(function Flow() {
       // A device dropped on a rack is mounted in the free units nearest the
       // pointer; when there are none it is not added.
       const mountAt = (deviceType: HardwareType, details: HardwareNode['details']) => {
-        if (!hit || isServiceDrag || !isRackable(deviceType)) return null;
+        if (!hit || isServiceDrag) return null;
+        // A classic rack takes it at the nearest free row to where it was dropped, as before.
+        if (isClassicRack(hit.rack.details)) {
+          const drop = classicDrop(hit, { type: deviceType, details }, position.y);
+          if (!drop) return null;
+          return {
+            parent_id: hit.rack.id,
+            details: { ...classicPlacedDetails(details, drop.slot), rack_units: drop.units },
+          };
+        }
+        if (!isRackable(deviceType)) return null;
         const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: deviceType, details });
         if (!drop) return null;
         if (!drop.fits) return { refused: noRoom(drop, hit.rack.name) };
@@ -1555,7 +1616,7 @@ const Flow = React.memo(function Flow() {
           toast.error(`Cannot add nested components to ${targetType}.`);
           return;
         }
-        if (hit) {
+        if (hit && !isClassicRack(hit.rack.details)) {
           toast.error('Drop a part onto the device it goes in.');
           return;
         }
@@ -1597,10 +1658,18 @@ const Flow = React.memo(function Flow() {
       const store = useBuilderStore.getState();
       const device = dragged.length === 1 ? store.hardwareNodes.find(entry => entry.id === node.id) : undefined;
       const hit = device ? rackAtPoint(screenToFlowPosition(pointerOf(event))) : null;
+      if (!device || !hit) {
+        store.setRackDrop(null);
+        return;
+      }
+      if (isClassicRack(hit.rack.details)) {
+        // The row under the card's top, as a classic rack placed it.
+        const parent = node.parentId ? store.nodes.find(entry => entry.id === node.parentId) : undefined;
+        store.setRackDrop(classicDrop(hit, device, (parent?.position.y ?? 0) + node.position.y));
+        return;
+      }
       store.setRackDrop(
-        device && hit
-          ? dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: device.type, details: device.details, id: device.id })
-          : null,
+        dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: device.type, details: device.details, id: device.id }),
       );
     },
     [screenToFlowPosition],
@@ -1623,9 +1692,10 @@ const Flow = React.memo(function Flow() {
           toast.error(noRoom(drop, rack?.name ?? 'the rack'));
           return;
         }
-        const error = store.mountDevice(device.id, drop.rackId, drop, {
-          from: device.parent_id ? undefined : dragFrom.current.get(device.id),
-        });
+        const from = device.parent_id ? undefined : dragFrom.current.get(device.id);
+        const error = isClassicRack(rack?.details)
+          ? store.mountClassic(device.id, drop.rackId, drop.slot, { from })
+          : store.mountDevice(device.id, drop.rackId, drop, { from });
         if (error) {
           toast.error(error);
           // The move of a free card was held back for the mount: it is kept as a move.
@@ -1883,6 +1953,8 @@ const Flow = React.memo(function Flow() {
             />
           )}
         </div>
+        {/* The rack view: one rack drawn large between the canvas and the side panel. */}
+        <RackViewHost />
         {/* Beside the canvas: the assistant, and the list of changes while a proposal
             is reviewed. The chat stays mounted behind the list, so a running reply
             and the place one has scrolled to survive a look at the changes. */}

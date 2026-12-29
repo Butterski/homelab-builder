@@ -2,11 +2,21 @@ import { describe, expect, it } from 'vitest';
 import {
   elevationWidth,
   mountOf,
+  classicMountRect,
+  classicRackBox,
+  classicSlotOf,
+  deviceUnitsOf,
+  isClassicMountable,
+  isRackable,
+  mountRect,
   mountTargetAt,
   panelHandles,
   rackBox,
   rackFaces,
   rackSpecOf,
+  PANEL_INSET_PX,
+  RACK_BODY_TOP,
+  RACK_EQUIPMENT_PX,
   RACK_UNIT_PX,
   slotForLowestUnit,
   unitLabel,
@@ -39,10 +49,11 @@ describe('rack geometry', () => {
     }
   });
 
-  it('draws a 42U rack about as tall as two cards, and both faces side by side', () => {
+  it('draws a unit a tenth of the equipment width, well under half as tall as a classic unit, and both faces side by side', () => {
     const rack = rackSpecOf({ rack_size: 42 });
+    expect(RACK_EQUIPMENT_PX[19] / RACK_UNIT_PX).toBe(10);
     const front = rackBox(rack, ['front']);
-    expect(front.height).toBeLessThan(1200);
+    expect(front.height).toBeLessThan(classicRackBox(42).height / 2);
     expect(rackBox(rack, ['front', 'rear']).width).toBeGreaterThan(2 * front.width);
     const mini = rackSpecOf({ rack_size: 8, rack_width: 10 });
     expect(elevationWidth(mini.width)).toBeLessThan(elevationWidth(rack.width));
@@ -63,15 +74,15 @@ describe('rack geometry', () => {
     const left = unitsRect(rack, ['front'], { slot: 3, units: 1, face: 'front', half: 'left' });
     const right = unitsRect(rack, ['front'], { slot: 3, units: 1, face: 'front', half: 'right' });
     expect(right.x).toBeGreaterThan(left.x + left.width);
-    expect(left.height).toBe(RACK_UNIT_PX - 2);
+    expect(left.height).toBe(RACK_UNIT_PX - 2 * PANEL_INSET_PX);
   });
 
   it('turns a pointer into a face, the slot under the middle of the device, and a half', () => {
     const rack = rackSpecOf({ rack_size: 12 });
     const faces = rackFaces(rack, true);
     const rearX = rackBox(rack, faces).width - 20;
-    const rowY = (slot: number) => 62 + slot * RACK_UNIT_PX;
-    expect(mountTargetAt(rack, faces, { x: 100, y: rowY(5) + 13 }, 1, false)).toEqual({
+    const rowY = (slot: number) => RACK_BODY_TOP + slot * RACK_UNIT_PX;
+    expect(mountTargetAt(rack, faces, { x: 100, y: rowY(5) + RACK_UNIT_PX / 2 }, 1, false)).toEqual({
       face: 'front',
       slot: 5,
       half: null,
@@ -106,6 +117,42 @@ describe('rack geometry', () => {
       'right',
     ]);
     expect(panelHandles('server', { psu_count: 2 }, mountOf('server', {}), size, { simpleMode: true }).some(h => h.id.startsWith('pwr'))).toBe(false);
+  });
+});
+
+describe('classic racks', () => {
+  const classic = rackSpecOf({ rack_style: 'classic', rack_size: 12, rack_width: 10, rack_numbering: 'bottom', rack_show_rear: true });
+
+  it('read as one 19-inch column numbered from the top, whatever else is stored', () => {
+    expect(classic).toEqual({ size: 12, width: 19, numbering: 'top', showRear: false, items: [], style: 'classic' });
+    expect(rackSpecOf({ rack_size: 12 }).style).toBe('elevation');
+    expect(unitLabel(classic, 0, 2)).toBe('U1–U2');
+  });
+
+  it('keep the classic look: 90 px per unit, cards right of the rail, classic default heights', () => {
+    expect(rackBox(classic, ['front'])).toEqual(classicRackBox(12));
+    expect(classicRackBox(12)).toEqual({ width: 280, height: 40 + 12 * 90 + 8 });
+    const router = mountOf('router', { rack_position: 3, rack_face: 'rear', rack_half: 'left' }, 'classic');
+    expect(router).toEqual({ slot: 3, units: 2, face: 'front', half: null, depth: 'half', side: null });
+    expect(mountRect(classic, ['front'], router)).toEqual(classicMountRect(3, 2));
+    expect(classicMountRect(3, 2)).toEqual({ x: 28, y: 40 + 270, width: 252, height: 174 });
+    expect(deviceUnitsOf('ups', {}, 'classic')).toBe(4);
+    expect(deviceUnitsOf('ups', {})).toBe(2);
+  });
+
+  it('take a card at its rack_position, else where its stored y puts it', () => {
+    expect(classicSlotOf({ rack_position: 5 }, 40)).toBe(5);
+    expect(classicSlotOf({}, 40 + 2 * 90 + 30)).toBe(2);
+    expect(classicSlotOf({ rack_position: -1 }, 10)).toBe(0);
+  });
+
+  it('took what an elevation refuses: a VPS and parts, never a rack or a floor type', () => {
+    for (const type of ['vps', 'gpu', 'disk']) {
+      expect(isClassicMountable(type)).toBe(true);
+      expect(isRackable(type)).toBe(false);
+    }
+    expect(isClassicMountable('rack')).toBe(false);
+    expect(isClassicMountable('lan_table')).toBe(false);
   });
 });
 

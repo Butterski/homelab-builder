@@ -144,7 +144,8 @@ export function CustomEdge({
   // An end on a device in a rack runs inside the rack along its channels and
   // trays (lib/rack/cables.ts); only the part between racks and cards is drawn
   // in the cable's own style. What it needs of its racks comes in its data.
-  const rackRoute = rackRouteOf(data?.[RACK_CABLE_KEY] as RackCable | undefined, {
+  const racked = data?.[RACK_CABLE_KEY] as RackCable | undefined;
+  const rackRoute = rackRouteOf(racked, {
     sourceHandle: sourceHandleId,
     targetHandle: targetHandleId,
     sourceX,
@@ -164,18 +165,19 @@ export function CustomEdge({
 
   // 1. Determine Logical Connection Points
   // Floating avoids exact port handles and goes straight for the closest
-  // bounding box wall. A device in a rack keeps its handle.
+  // bounding box wall. A device in a rack keeps its handle; a card in a classic
+  // rack floats like any card.
   if (sourceNode && targetNode && edgePreferences.connectionStyle === 'floating') {
     const params = getEdgeParams(sourceNode, targetNode);
 
     // Always pin strictly on switches/routers as they have specific ETH port numbering
-    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router' && !sourceNode.parentId) {
+    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router' && !racked?.source) {
       sx = params.sx;
       sy = params.sy;
       sourcePos = params.sourcePos;
     }
 
-    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router' && !targetNode.parentId) {
+    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router' && !racked?.target) {
       tx = params.tx;
       ty = params.ty;
       targetPos = params.targetPos;

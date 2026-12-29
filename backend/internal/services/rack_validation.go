@@ -31,7 +31,7 @@ func rackClashKeys(nodes []NodeDTO) map[string]bool {
 		}
 	}
 	for _, node := range nodes {
-		if node.Type != "rack" {
+		if node.Type != "rack" || rack.IsClassic(node.Details) {
 			continue
 		}
 		spec := rack.SpecOf(node.Details)
@@ -78,12 +78,20 @@ func validateRacks(nodes []NodeDTO, allowed map[string]bool) error {
 			issues = append(issues, rackSettingIssues(node)...)
 			continue
 		}
+		if _, styled := node.Details["rack_style"]; styled {
+			issues = append(issues, fmt.Sprintf("%s: rack_style only applies to racks", rackName(node)))
+		}
 		parent, mounted := NodeDTO{}, false
 		if node.ParentID != nil {
 			parent, mounted = byID[*node.ParentID]
 			mounted = mounted && parent.Type == "rack"
 		}
 		if !mounted {
+			continue
+		}
+		if rack.IsClassic(parent.Details) {
+			// A classic rack is checked the old way: no clash check, parts and a VPS allowed.
+			issues = append(issues, classicMountIssues(node, parent)...)
 			continue
 		}
 		if node.Type == "vps" {
@@ -163,9 +171,57 @@ func wholeIn(value any, low, high int) bool {
 	return ok && n >= low && n <= high
 }
 
+// elevationRackKeys and elevationMountKeys exist only in the elevation; a
+// classic rack and its devices refuse them until the rack is switched.
+var (
+	elevationRackKeys  = []string{"rack_width", "rack_numbering", "rack_show_rear", "rack_items"}
+	elevationMountKeys = []string{"rack_face", "rack_half", "rack_depth", "rack_mount", "rack_side"}
+)
+
+// classicRackIssues checks a classic rack the old way: a whole size and no
+// elevation key.
+func classicRackIssues(node NodeDTO) []string {
+	name := rackName(node)
+	issues := []string{}
+	if v, ok := node.Details["rack_size"]; ok && !wholeIn(v, 1, rack.MaxSize) {
+		issues = append(issues, fmt.Sprintf("%s: rack_size must be a whole number from 1 to %d", name, rack.MaxSize))
+	}
+	for _, key := range elevationRackKeys {
+		if _, ok := node.Details[key]; ok {
+			issues = append(issues, fmt.Sprintf("%s: %s needs the new rack view", name, key))
+		}
+	}
+	return issues
+}
+
+// classicMountIssues checks a device in a classic rack the old way: whole
+// numbers for its row and height, and no elevation key.
+func classicMountIssues(node, parent NodeDTO) []string {
+	name, rackLabel := rackName(node), rackName(parent)
+	issues := []string{}
+	if v, ok := node.Details["rack_position"]; ok && v != nil && !wholeIn(v, 0, rack.MaxSize-1) {
+		issues = append(issues, fmt.Sprintf("%s in %s: rack_position must be a whole number from 0 to %d", name, rackLabel, rack.MaxSize-1))
+	}
+	if v, ok := node.Details["rack_units"]; ok && !wholeIn(v, 1, rack.MaxSize) {
+		issues = append(issues, fmt.Sprintf("%s in %s: rack_units must be a whole number from 1 to %d", name, rackLabel, rack.MaxSize))
+	}
+	for _, key := range elevationMountKeys {
+		if _, ok := node.Details[key]; ok {
+			issues = append(issues, fmt.Sprintf("%s: %s of %s needs the new rack view", rackLabel, key, name))
+		}
+	}
+	return issues
+}
+
 func rackSettingIssues(node NodeDTO) []string {
 	name := rackName(node)
 	d := node.Details
+	if style, ok := d["rack_style"]; ok {
+		if style != rack.StyleClassic {
+			return []string{fmt.Sprintf(`%s: rack_style can only be "classic"`, name)}
+		}
+		return classicRackIssues(node)
+	}
 	issues := []string{}
 	size := rack.DefaultSize
 	if v, ok := d["rack_size"]; ok {
@@ -263,7 +319,7 @@ func mountIssues(node, parent NodeDTO, size int) []string {
 	name, rackLabel := rackName(node), rackName(parent)
 	d := node.Details
 	issues := []string{}
-	units := rack.DeviceUnits(node.Type, d)
+	units := rack.DeviceUnits(node.Type, d, rack.StyleElevation)
 	if v, ok := d["rack_units"]; ok {
 		if !wholeIn(v, 1, size) {
 			issues = append(issues, fmt.Sprintf("%s in %s: rack_units must be a whole number from 1 to %d", name, rackLabel, size))

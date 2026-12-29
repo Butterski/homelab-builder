@@ -187,6 +187,8 @@ export interface HardwareSpec {
   rack_show_rear?: boolean;
   /** The accessories of a rack: they take units but are not devices. */
   rack_items?: RackItemSpec[];
+  /** A rack that existed before the elevation and keeps its old look until switched (geometry.ts, "Classic racks"). */
+  rack_style?: 'classic';
   // How a device sits in its rack (parent_id is the rack).
   /** Height in units; the length of a vertical strip. */
   rack_units?: number;

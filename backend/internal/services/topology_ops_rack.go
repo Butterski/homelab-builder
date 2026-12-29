@@ -62,11 +62,23 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 	if node.Type == "rack" {
 		return "", errors.New("racks cannot be placed inside other racks")
 	}
-	if !rack.IsRackable(node.Type) {
-		return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
-	}
 	if node.Details == nil {
 		node.Details = map[string]any{}
+	}
+	spec := rack.SpecOf(rackNode.Details)
+	if spec.Style == rack.StyleClassic {
+		if !rack.IsClassicMountable(node.Type) {
+			return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
+		}
+		if op.RackFace != nil || op.RackHalf != nil {
+			return "", fmt.Errorf("%s uses the classic rack view; the owner can switch it to the new view on the canvas", rackNode.Name)
+		}
+		// A classic rack has one face and full-width rows only.
+		for _, key := range elevationMountKeys {
+			delete(node.Details, key)
+		}
+	} else if !rack.IsRackable(node.Type) {
+		return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
 	}
 	if op.RackFace != nil {
 		switch *op.RackFace {
@@ -88,9 +100,8 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 			return "", errors.New("rack_half must be left, right or full")
 		}
 	}
-	spec := rack.SpecOf(rackNode.Details)
 	defaultStripLength(node, spec)
-	m := rack.MountOf(node.Type, node.Details)
+	m := rack.MountOf(node.Type, node.Details, spec.Style)
 	if m.Side != "" && node.Details["rack_half"] != nil {
 		return "", fmt.Errorf("%q stands in a side channel and cannot take half the width", node.Name)
 	}
@@ -99,6 +110,11 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 	}
 	contents := otherRackContents(ed.graph.Nodes, rackID, node.ID, spec)
 	sameRack := node.ParentID != nil && *node.ParentID == rackID
+	if sameRack && m.Slot == nil && spec.Style == rack.StyleClassic {
+		// A card in a classic rack may have only its y.
+		row := rack.ClassicSlotOf(node.Details, node.Y)
+		m.Slot = &row
+	}
 
 	var slot int
 	switch {
@@ -127,7 +143,8 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 		if m.Side != "" {
 			slot, ok = rack.NearestFreeStripSlot(spec, contents.Strips, m.Units, m.Face, m.Side, 0, "")
 		} else {
-			slot, ok = rack.FirstFreeSlot(spec, contents.Blocks, rack.WantOf(m), rack.FillsFromBottom(node.Type), "")
+			fromBottom := rack.FillsFromBottom(node.Type) && spec.Style != rack.StyleClassic
+			slot, ok = rack.FirstFreeSlot(spec, contents.Blocks, rack.WantOf(m), fromBottom, "")
 		}
 		if !ok {
 			return "", fmt.Errorf("rack %q has no free room for %q (%dU) at the %s", rackNode.Name, node.Name, m.Units, m.Face)
@@ -192,7 +209,7 @@ func (ed *topologyEditor) checkMountFits(nodeIdx int) error {
 	rackNode := ed.graph.Nodes[rackIdx]
 	spec := rack.SpecOf(rackNode.Details)
 	defaultStripLength(node, spec)
-	m := rack.MountOf(node.Type, node.Details)
+	m := rack.MountOf(node.Type, node.Details, spec.Style)
 	if m.Slot == nil {
 		return nil
 	}

@@ -10,6 +10,7 @@ import {
   mountRect,
   PANEL_INSET_PX,
   RACK_BODY_TOP,
+  RACK_DUCT_PX,
   RACK_FOOTER_PX,
   RACK_UNIT_PX,
   rackBox,
@@ -32,9 +33,9 @@ import { facesOf, placeUnplaced, rackContents } from './occupancy';
 // A cable never crosses a panel. It runs only where a real rack has room:
 // - in the seam under a panel (a cable leaves an output on the bottom edge
 //   straight down into it);
-// - in the side channels, in one of four lanes between a vertical strip and
-//   the rail; the lane is the slot of the device modulo 4, so the cables of one
-//   device run as one bundle;
+// - in the side channels, in one of four lanes spread over the part a
+//   vertical strip leaves free, between it and the rail; the lane is the slot
+//   of the device modulo 4, so the cables of one device run as one bundle;
 // - in the tray under the header and in the plinth under the last unit, where
 //   cables cross from one channel to another.
 //
@@ -121,11 +122,12 @@ export const isMounted = (end: CableEnd): end is MountedEnd => 'rack' in end;
 
 // ─── Where cables run ───────────────────────────────────────────────────────
 
-/** Lanes in a side channel, and the distance between two of them. */
+/** Lanes in a side channel. */
 export const CABLE_LANES = 4;
-export const LANE_PITCH_PX = 3;
-/** The first lane, from the outer edge of its channel: just past a strip standing there. */
-const FIRST_LANE_PX = 1 + STRIP_WIDTH_PX + 1.5;
+/** Where the part of a channel a strip leaves free starts, from the channel's outer edge. */
+const FREE_FROM_PX = 1 + STRIP_WIDTH_PX;
+/** The lanes are spread evenly over the free part, clear of the strip and of the rail. */
+export const LANE_PITCH_PX = (RACK_DUCT_PX - FREE_FROM_PX) / (CABLE_LANES + 1);
 
 /**
  * Where cables run in the tray under the header: in its lower part, under the
@@ -142,7 +144,7 @@ export const laneOf = (slot: number) => ((slot % CABLE_LANES) + CABLE_LANES) % C
 /** The x of a lane, relative to the rack. */
 export function laneX(spec: Pick<RackSpec, 'width'>, faces: readonly RackFace[], channel: Channel, lane: number): number {
   const left = faceLeft(spec, faces, channel.face);
-  const offset = FIRST_LANE_PX + LANE_PITCH_PX * lane;
+  const offset = FREE_FROM_PX + LANE_PITCH_PX * (lane + 1);
   return channel.side === 'left' ? left + offset : left + elevationWidth(spec.width) - offset;
 }
 
@@ -383,7 +385,8 @@ type RackDevice = { id: string; name: string; type: HardwareType | string; paren
 
 /**
  * Each mounted device's rack and mount, by device id: one pass over the build
- * per change of it, so no cable looks at its rack on a frame of a drag.
+ * per change of it, so no cable looks at its rack on a frame of a drag. Devices
+ * in a classic rack are left out.
  */
 export function rackedEnds(hardware: readonly RackDevice[]): Map<string, RackedEnd> {
   const racks = new Map<string, RackDevice[]>();
@@ -396,6 +399,8 @@ export function rackedEnds(hardware: readonly RackDevice[]): Map<string, RackedE
     const devices = racks.get(rack.id);
     if (!devices || devices.length === 0) continue;
     const spec = rackSpecOf(rack.details);
+    // A classic rack holds cards, and their cables are ordinary card cables.
+    if (spec.style === 'classic') continue;
     const faces = facesOf(spec, devices);
     const contents = rackContents(spec, devices);
     const given = placeUnplaced(spec, contents);
