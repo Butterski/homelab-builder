@@ -1,6 +1,6 @@
 import { Position } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { labelTransform, rackCableLook, rackCablePath } from './cable-path';
+import { labelTransform, rackCableLook, rackCablePath, type DrawnPath } from './cable-path';
 import type { HardwareType } from '../../../types';
 import { rectsOverlap, segmentCutsRect, segmentsOf } from './layout/geometry';
 import { cableRoute, simplifyRoute } from './layout/route';
@@ -170,5 +170,84 @@ describe('badges of the cables leaving one side of a rack', () => {
       });
     });
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('badges of the cables between two racks, and inside one', () => {
+  // The critic's aisle: Switch A in rack A cabled to Switch B, Proxmox B1,
+  // Proxmox B2 and NAS B in rack B, which stands 120 px to its right.
+  const spec24 = rackSpecOf({ rack_size: 24 });
+  const rackWidth = rackBox(spec24, ['front']).width;
+  const places = {
+    a: { x: 0, y: 0, spec: spec24, faces: ['front'] as RackFace[], strips: [] },
+    b: { x: rackWidth + 120, y: 0, spec: spec24, faces: ['front'] as RackFace[], strips: [] },
+  };
+  function device(rack: 'a' | 'b', type: HardwareType, details: Record<string, unknown>, handle: string): MountedEnd {
+    const mount = { ...mountOf(type, details), slot: details.rack_position as number };
+    const panel = mountRect(spec24, ['front'], mount)!;
+    const found = panelHandles(type, details, mount, panel).find(entry => entry.id === handle)!;
+    const place = places[rack];
+    return { rackId: rack, rack: place, mount, handle: { side: found.side, x: place.x + panel.x + found.x, y: place.y + panel.y + found.y } };
+  }
+  const switchA = (port: number) => device('a', 'switch', { rack_position: 2, ports: 24 }, `eth${port}`);
+  const inB: Array<[HardwareType, Record<string, unknown>]> = [
+    ['switch', { rack_position: 2, ports: 24 }],
+    ['server', { rack_position: 5, rack_units: 2 }],
+    ['server', { rack_position: 8, rack_units: 2 }],
+    ['nas', { rack_position: 12, rack_units: 2 }],
+  ];
+  const [w, h] = [110, 18];
+  const rectOf = (badge: DrawnPath): Rect => {
+    const align = badge.align ?? '';
+    return {
+      x: align.endsWith('left') ? badge.labelX - w : align.endsWith('right') ? badge.labelX : badge.labelX - w / 2,
+      y: align.startsWith('above') ? badge.labelY - h : badge.labelY - h / 2,
+      width: w,
+      height: h,
+    };
+  };
+
+  it('puts each badge at the rack of the device it feeds, on its own cable, none on another', () => {
+    const badges = inB.map(([type, details], port) => {
+      const far = device('b', type, details, 'target-0');
+      const route = rackCableRoute(switchA(port), far);
+      if (route.inside || !route.target) throw new Error('the cable leaves rack A for rack B');
+      const badge = rackCablePath(route, { path: 'M0 0', labelX: 0, labelY: 0 });
+      // Drawn the other way round, from the device to the switch, it stands at the same place.
+      const reversed = rackCablePath(rackCableRoute(far, switchA(port)), { path: 'M0 0', labelX: 0, labelY: 0 });
+      expect(reversed).toMatchObject({ labelX: badge.labelX, labelY: badge.labelY, align: badge.align });
+      // Just above the cable's own way into rack B, at that device's height.
+      expect(badge).toMatchObject({ labelX: route.target.exit.x - 26, labelY: route.target.exit.y - 3, align: 'above-left' });
+      return rectOf(badge);
+    });
+    for (let i = 0; i < badges.length; i++) {
+      for (let j = i + 1; j < badges.length; j++) expect(rectsOverlap(badges[i], badges[j]), `badges ${i} and ${j}`).toBe(false);
+    }
+  });
+
+  it('stands the badges of a pointed-at switch\'s cables in its rack at their far devices, apart', () => {
+    const inA: Array<[HardwareType, Record<string, unknown>, string]> = [
+      ['server', { rack_position: 4, rack_units: 2, nic_count: 2 }, 'target-0'],
+      ['server', { rack_position: 4, rack_units: 2, nic_count: 2 }, 'nic-1'],
+      ['server', { rack_position: 6, rack_units: 2 }, 'target-0'],
+      ['server', { rack_position: 8, rack_units: 2 }, 'target-0'],
+      ['nas', { rack_position: 10, rack_units: 2 }, 'target-0'],
+      ['minipc', { rack_position: 12, rack_half: 'left' }, 'target-0'],
+      ['minipc', { rack_position: 12, rack_half: 'right' }, 'target-0'],
+      ['minipc', { rack_position: 13 }, 'target-0'],
+    ];
+    const badges = inA.map(([type, details, handle], port) => {
+      const far = device('a', type, details, handle);
+      // The switch is pointed at: the badge stands at the other end, either way the cable was drawn.
+      const fromSwitch = rackCablePath(rackCableRoute(switchA(port), far), null, undefined, 'target');
+      const toSwitch = rackCablePath(rackCableRoute(far, switchA(port)), null, undefined, 'source');
+      expect(toSwitch).toMatchObject({ labelX: fromSwitch.labelX, labelY: fromSwitch.labelY });
+      expect(fromSwitch.labelY).toBe(far.handle.y);
+      return rectOf(fromSwitch);
+    });
+    for (let i = 0; i < badges.length; i++) {
+      expect(rectsOverlap(badges[i], { x: 0, y: 0, ...rackBox(spec24, ['front']) }), `badge ${i} on the rack`).toBe(false);
+      for (let j = i + 1; j < badges.length; j++) expect(rectsOverlap(badges[i], badges[j]), `badges ${i} and ${j}`).toBe(false);
+    }
   });
 });

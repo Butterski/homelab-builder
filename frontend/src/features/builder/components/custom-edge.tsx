@@ -131,9 +131,10 @@ export function CustomEdge({
   useEffect(() => () => window.clearTimeout(lingering.current), []);
 
   // Glow when either connected node is selected
-  const isNodeSelected = useStore(
-    state => !!(state.nodeLookup.get(source)?.selected || state.nodeLookup.get(target)?.selected),
+  const selectedEnd = useStore(state =>
+    state.nodeLookup.get(source)?.selected ? 'source' : state.nodeLookup.get(target)?.selected ? 'target' : null,
   );
+  const isNodeSelected = selectedEnd !== null;
   const isHighlighted = selected || isNodeSelected;
   // The provider's line on a cable to the Internet node, the bond on a member of a
   // host's bond: worked out once per graph by the canvas, handed over in the data.
@@ -159,6 +160,19 @@ export function CustomEdge({
     sourceAt: sourceNode?.internals.positionAbsolute,
     targetAt: targetNode?.internals.positionAbsolute,
   });
+
+  const inRack = !!rackRoute?.inside;
+  // Which device the pointer is on, if one: read only for cables inside a rack,
+  // so pointing at a card renders its own such cables and no other.
+  const pointedEnd = useHoveredNode(state =>
+    !inRack ? null : state.id === source ? 'source' : state.id === target ? 'target' : null,
+  );
+  const endPointedAt = pointedEnd !== null;
+  // The end its badge stands at and names: the one that is not pointed at or selected.
+  const near = pointedEnd ?? selectedEnd;
+  const far = near === 'target' ? 'source' : 'target';
+  const farData = (far === 'source' ? sourceNode : targetNode)?.data;
+  const farName = inRack && typeof farData?.name === 'string' ? farData.name : undefined;
 
   let sx = sourceX;
   let sy = sourceY;
@@ -250,6 +264,7 @@ export function CustomEdge({
     rackRoute,
     outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
     { source: { x: sx, y: sy, position: sourcePos }, target: { x: tx, y: ty, position: targetPos } },
+    far,
   );
   const finalEdgePath = drawn.path;
 
@@ -286,10 +301,6 @@ export function CustomEdge({
   // The buttons of a cable exist while they can be used. Mounted for every
   // cable all the time, they were most of what the canvas had to lay out.
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
-  const inRack = !!rackRoute?.inside;
-  // Whether the pointer is on either device: one boolean, and only for cables
-  // inside a rack, so pointing at a card renders its own such cables and no other.
-  const endPointedAt = useHoveredNode(state => inRack && (state.id === source || state.id === target));
   const look = rackCableLook({
     inRack,
     power: isPower,
@@ -453,6 +464,8 @@ export function CustomEdge({
               ) : (
                 <span className="text-primary font-semibold">{speed}</span>
               )}
+              {/* Inside a rack the badge stands at the far device: say which. */}
+              {farName && <span className="ml-1">· {farName}</span>}
               {vlanLabel && (
                 <span
                   className={vlan.mismatch ? 'ml-1 font-semibold' : 'ml-1 text-muted-foreground'}

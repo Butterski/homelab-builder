@@ -112,11 +112,13 @@ export interface Leg {
   side: RackSide;
   /** Straight out of the outer channel on its side, not through a tray. */
   direct: boolean;
+  /** The end is an input (an ear, a strip's power inlet): the device the cable feeds. */
+  input: boolean;
 }
 
 export type RackCableRoute =
-  /** Both ends in one rack: the whole route, and where the rack stands. */
-  | { inside: true; points: Point[]; box: Rect }
+  /** Both ends in one rack: the whole route, where the rack stands and where the two handles are. */
+  | { inside: true; points: Point[]; box: Rect; ends: { source: Point; target: Point } }
   /** The legs of the mounted ends (null for an end outside racks); the part between them is an ordinary cable. */
   | { inside: false; source: Leg | null; target: Leg | null };
 
@@ -266,7 +268,9 @@ export function exitLeg(end: MountedEnd, toward: RackSide): Leg {
   if (y !== last.y) points.push({ x: last.x, y });
   points.push({ x, y });
   const origin = { x: rack.x, y: rack.y };
-  return { points: offset(points, origin), exit: { x: x + origin.x, y: y + origin.y }, side: toward, direct };
+  const { handle, mount } = end;
+  const input = handle.side === 'top' || (!mount.side && (handle.side === 'left' || handle.side === 'right'));
+  return { points: offset(points, origin), exit: { x: x + origin.x, y: y + origin.y }, side: toward, direct, input };
 }
 
 /** The side of a rack a point is on: left of its middle or not. */
@@ -353,6 +357,7 @@ export function rackCableRoute(source: CableEnd, target: CableEnd): RackCableRou
         inside: true,
         points: offset(insideRoute(source, target), { x: rack.x, y: rack.y }),
         box: { x: rack.x, y: rack.y, ...rackBox(rack.spec, rack.faces) },
+        ends: { source: { x: source.handle.x, y: source.handle.y }, target: { x: target.handle.x, y: target.handle.y } },
       };
     }
     const from = choiceOf(source);

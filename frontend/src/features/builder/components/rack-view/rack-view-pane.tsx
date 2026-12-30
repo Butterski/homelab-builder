@@ -22,6 +22,8 @@ import { portInfoOf, shelvedDevices } from '../rack-art-data';
 import { rackCanvas } from '../../lib/rack/view';
 import { dropTarget, sameDrop, type RackDrop } from '../../lib/rack/drop';
 import { libraryDrag, noteLibraryDrag } from '../../lib/rack/library-drag';
+import { firstPlaceFor } from '../../lib/rack/edits';
+import { firstFreeSlot, itemWant, rackContents } from '../../lib/rack/occupancy';
 import { RACK_ITEM_KINDS, isClassicRack, rackSpecOf, type RackFace, type RackHalf } from '../../lib/rack/geometry';
 import { redrawToScale } from '../../lib/rack/switch-view';
 import {
@@ -32,6 +34,7 @@ import {
   rackPoint,
   viewLayout,
   zoomStep,
+  type ArmedHow,
   type Carried,
   type ElevationThing,
   type FaceMode,
@@ -165,7 +168,13 @@ function useMakeRoomForPanels() {
 }
 
 /** What waits on a tray chip for a free unit. */
-type Armed = { kind: 'device'; node: HardwareNode } | { kind: 'new-item'; itemKind: Extract<Carried, { kind: 'new-item' }>['itemKind'] };
+type Armed = (
+  | { kind: 'device'; node: HardwareNode }
+  | { kind: 'new-item'; itemKind: Extract<Carried, { kind: 'new-item' }>['itemKind'] }
+) & {
+  /** How it was armed: the strip says "Click", "Tap" or "arrow keys, then Enter". */
+  how: ArmedHow;
+};
 
 function RackViewPane({ rackId }: { rackId: string }) {
   const { rack, devices, tray, racks } = useRackViewData(rackId);
@@ -208,6 +217,9 @@ function RackViewPane({ rackId }: { rackId: string }) {
   };
   const [hotHandle, setHotHandle] = useState<string | null>(null);
   const [armed, setArmed] = useState<Armed | null>(null);
+  // A device the pane just put into the rack is selected, but the tray keeps its tab: the cables show
+  // when the owner selects a device, not when a placement does.
+  const [quietId, setQuietId] = useState<string | null>(null);
   const [libraryDrop, setLibraryDrop] = useState<RackDrop | null>(null);
 
   const spec = useMemo(() => rackSpecOf(rack?.details), [rack?.details]);
@@ -269,7 +281,10 @@ function RackViewPane({ rackId }: { rackId: string }) {
       return dropOf(rack, devices, spec, faces, rackPoint(client, area, layout.zoom, layout.crop), carried);
     },
     finish: (carried, target) => {
-      if (rack) putDown(rack, devices, carried, target);
+      if (!rack) return;
+      putDown(rack, devices, carried, target);
+      const fromTray = carried.kind === 'new-item' || (carried.kind === 'device' && carried.node.parent_id !== rack.id);
+      if (fromTray) setQuietId(useBuilderStore.getState().selectedNodeId);
     },
   });
   // While something is carried the view keeps the faces and zoom it had when the drag began.
@@ -286,6 +301,19 @@ function RackViewPane({ rackId }: { rackId: string }) {
         : null,
     [rack, selected, selectedCables, spec, faces, devices],
   );
+  // Armed from the keyboard, the cursor starts at the first unit where the thing fits.
+  const armedCursor = useMemo((): UnitCursor | null => {
+    if (!rack || armed?.how !== 'keyboard') return null;
+    if (armed.kind === 'device') {
+      const place = firstPlaceFor(useBuilderStore.getState().hardwareNodes, armed.node, rack.id);
+      if (!place) return null;
+      const column = place.side ? (`${place.side}-channel` as const) : (place.half ?? 'left');
+      return { face: place.face, slot: place.slot, column };
+    }
+    const want = itemWant({ kind: armed.itemKind, units: RACK_ITEM_KINDS[armed.itemKind].units, face: 'front', half: null });
+    const slot = firstFreeSlot(spec, rackContents(spec, devices).blocks, want, 'top');
+    return slot === null ? null : { face: 'front', slot, column: 'left' };
+  }, [armed, rack, spec, devices]);
   const clashing = useMemo(() => {
     const ids = new Set(view?.clashIds ?? []);
     for (const [id, panel] of drawn?.panels ?? []) if (panel.clash) ids.add(id);
@@ -332,6 +360,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
   const beginCarry = (carried: Carried, event: ReactPointerEvent, onClick: () => void) => begin(carried, event, liveLayout, onClick);
 
   const select = (thing: ElevationThing | null) => {
+    setQuietId(null);
     const store = useBuilderStore.getState();
     if (!thing) store.selectNode(null);
     else if (thing.kind === 'device') store.selectNode(thing.id);
@@ -378,7 +407,9 @@ function RackViewPane({ rackId }: { rackId: string }) {
     const drop = libraryDropAt(event) ?? libraryDrop;
     setLibraryDrop(null);
     noteLibraryDrag(null);
-    if (!locked && !classic) dropFromLibrary(rack, event.dataTransfer, drop);
+    if (locked || classic) return;
+    dropFromLibrary(rack, event.dataTransfer, drop);
+    setQuietId(useBuilderStore.getState().selectedNodeId);
   };
 
   const showRear = () => {
@@ -390,9 +421,11 @@ function RackViewPane({ rackId }: { rackId: string }) {
     if (!armed) return;
     if (armed.kind === 'device') addAtCursor(rack, devices, cursor, half, { kind: 'tray', device: armed.node });
     else addAtCursor(rack, devices, cursor, half, { kind: 'item', itemKind: armed.itemKind });
+    setQuietId(useBuilderStore.getState().selectedNodeId);
     setArmed(null);
   };
-  const arm = (next: Armed, fromKeyboard: boolean) => {
+  const arm = (next: Armed) => {
+    const fromKeyboard = next.how === 'keyboard';
     const same =
       armed &&
       ((armed.kind === 'device' && next.kind === 'device' && armed.node.id === next.node.id) ||
@@ -497,6 +530,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
                   carriedId={carriedId}
                   carrying={!!carry}
                   armedName={armedLabel}
+                  armedCursor={armedCursor}
                   onBegin={beginCarry}
                   onSelect={select}
                   onPlaceArmed={placeArmed}
@@ -518,6 +552,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
               thing={selected}
               locked={locked}
               armedName={armedLabel}
+              armedHow={armed?.how ?? null}
               onStep={direction => selected && stepThing(rack, devices, selected, direction, 1)}
               onFace={() => selected && turnAround(rack, selected)}
               onHalf={() => selected && nextHalf(rack, selected)}
@@ -535,12 +570,16 @@ function RackViewPane({ rackId }: { rackId: string }) {
               locked={locked}
               armed={armed ? (armed.kind === 'device' ? armed.node.id : armed.itemKind) : null}
               takesOut={!!carry?.overTray && carryingFromRack}
-              cables={selected?.kind === 'device' ? { deviceId: selected.id, labels: portInfo[selected.id] ?? NO_LABELS } : null}
+              cables={
+                selected?.kind === 'device'
+                  ? { deviceId: selected.id, labels: portInfo[selected.id] ?? NO_LABELS, quiet: selected.id === quietId }
+                  : null
+              }
               onHot={setHotHandle}
               carryingFromRack={carryingFromRack}
               onBegin={beginCarry}
-              onArmDevice={(device, fromKeyboard) => arm({ kind: 'device', node: device }, fromKeyboard)}
-              onArmItem={(kind, fromKeyboard) => arm({ kind: 'new-item', itemKind: kind }, fromKeyboard)}
+              onArmDevice={(device, how) => arm({ kind: 'device', node: device, how })}
+              onArmItem={(kind, how) => arm({ kind: 'new-item', itemKind: kind, how })}
             />
           </>
         )}

@@ -973,16 +973,16 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     <>
       <HardwareBlueprintCreator open={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <Card
-        // On a phone the library starts below the canvas header, whose buttons wrap onto
-        // more rows there, and ends above the zoom buttons.
-        className={`builder-floating-panel absolute z-50 flex flex-col overflow-hidden max-md:!left-4 max-md:!top-[calc(var(--builder-header-bottom,4rem)+0.5rem)] max-md:!max-h-[calc(100%-var(--builder-header-bottom,4rem)-9rem)] ${propertiesOpen ? 'max-md:hidden' : ''}`}
+        // The library starts below the canvas header, however many rows its buttons
+        // wrap onto, and ends above the zoom buttons. On a narrow canvas index.css
+        // keeps it at the left edge, and hides it while the properties are open.
+        className="builder-floating-panel absolute z-50 flex flex-col overflow-hidden"
+        data-properties-open={propertiesOpen}
         style={{
           left: position.x,
-          top: position.y,
-          width: isMinimized ? 'auto' : 'min(19rem, calc(100vw - 2rem))',
-          // The panel now holds the inventory too and is as tall as it may be
-          // on most screens: it ends above the zoom buttons of the canvas.
-          maxHeight: isMinimized ? 'auto' : 'calc(100vh - 13.5rem)',
+          top: Math.max(position.y, headerBottom + 8),
+          width: isMinimized ? 'auto' : 'min(19rem, calc(100% - 2rem))',
+          maxHeight: isMinimized ? 'auto' : `calc(100% - ${Math.max(position.y, headerBottom + 8)}px - 8.5rem)`,
           cursor: isDragging ? 'grabbing' : 'auto',
           [HEADER_BOTTOM_VAR]: `${headerBottom}px`,
         } as React.CSSProperties}

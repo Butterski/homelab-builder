@@ -191,12 +191,20 @@ export function elevationThings(
  */
 export function accessibleName(spec: RackSpec, thing: ElevationThing): string {
   const place = placeOf(thing);
-  const parts = [thing.name, unitLabel(spec, place.slot, place.units), place.face];
+  // The visible text first (the name, then the address on the panel), so the name matches what is seen.
+  const parts = [thing.name];
+  if (thing.kind === 'device' && thing.node.ip) parts.push(thing.node.ip);
+  parts.push(unitLabel(spec, place.slot, place.units), place.face);
   if (place.side) parts.push(`${place.side} channel`);
   else if (place.half) parts.push(`${place.half} half`);
-  if (thing.kind === 'device' && thing.node.ip) parts.push(thing.node.ip);
   return parts.join(', ');
 }
+
+/** How a tray chip was armed: by mouse, by finger (or pen), or from the keyboard. */
+export type ArmedHow = 'mouse' | 'touch' | 'keyboard';
+
+/** A finger or a pen: no hover, and a press may still become a scroll. */
+export const isTouchPointer = (pointerType: string | undefined) => pointerType === 'touch' || pointerType === 'pen';
 
 /**
  * What the pointer carries in the rack view. `anchorY` / `anchorX`: how far
@@ -227,7 +235,7 @@ export function dropOf(
   }
   if (carried.kind === 'device') {
     const { node, anchorY, anchorX } = carried;
-    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id }, { anchorY, anchorX });
+    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id, name: node.name }, { anchorY, anchorX });
   }
   const { item, anchorY, anchorX } = carried;
   if (!item.half) return dropTarget(rack, devices, point, { kind: 'item', item: item.kind, units: item.units, id: item.id }, { anchorY, anchorX });

@@ -86,9 +86,24 @@ async function runCommand(page: Page, label: string) {
   await expect(input).toBeHidden();
 }
 
-/** A device or accessory in the rack view by "<name>, <units>, <face>"; a device with an address has it appended. */
-function panel(area: Locator, name: string): Locator {
-  return area.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, .+)?$`) });
+/**
+ * A device or accessory in the rack view by "<name>, <units>, <face>". A device
+ * with an address is named with it after its name ("Proxmox 1, 192.168.1.151, U7–U8, front").
+ */
+function panel(area: Locator, label: string): Locator {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const comma = label.indexOf(', ');
+  return area.getByRole('button', {
+    name: new RegExp(`^${escape(label.slice(0, comma))}(, [^,]+)?${escape(label.slice(comma))}$`),
+  });
+}
+
+/** The middle of unit `unit` on the front of the rack drawn in the rack view, between its two rail numbers. */
+async function unitPoint(area: Locator, unit: number): Promise<{ x: number; y: number }> {
+  const numbers = area.locator('.rack-card-face[data-face="front"] .rack-card-unit').filter({ hasText: new RegExp(`^${unit}$`) });
+  await expect(numbers).toHaveCount(2);
+  const [left, right] = [await stableBox(numbers.nth(0)), await stableBox(numbers.nth(1))];
+  return { x: (left.x + left.width / 2 + right.x + right.width / 2) / 2, y: left.y + left.height / 2 };
 }
 
 async function openRackView(page: Page, rack: string): Promise<Locator> {
@@ -424,6 +439,50 @@ test.describe('on a touch screen', () => {
     expect(stored.parent_id).toBe(rack);
     expect(stored.details?.rack_position).toBe(4);
     expect(stored.details?.rack_face ?? 'front').toBe('front');
+  });
+
+  test('a tap on a tray chip, then a tap on a free unit, mounts the device there; a tap on a free unit alone shows its "+"', async ({ page, request }) => {
+    const build = await createBuild(request, 'E2E rack tap');
+    const rack = randomUUID();
+    const spare = randomUUID();
+    await saveTopology(
+      request,
+      build.id,
+      build.revision,
+      [
+        { id: rack, type: 'rack', name: 'Main rack', x: 0, y: 0, details: { rack_size: 24 } },
+        mounted(rack, randomUUID(), 'switch', 'Core switch', { rack_position: 0 }),
+        { id: spare, type: 'switch', name: 'Spare switch', x: 700, y: 0 },
+      ],
+      [],
+    );
+
+    await openBuild(page, build.id, rack);
+    const area = await openRackView(page, 'Main rack');
+    const fit = page.getByRole('button', { name: 'Fit the height' });
+    await fit.tap();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+
+    // Nothing armed: a tap on a free unit offers its "+".
+    const u10 = await unitPoint(area, 10);
+    await page.touchscreen.tap(u10.x, u10.y);
+    await expect.soft(page.getByRole('button', { name: 'Add at U10, front', exact: true }), 'a tap on a free unit shows no "+"').toBeVisible();
+
+    // A tap on the chip arms it; a tap on U12 puts it there.
+    const chip = page.getByRole('list', { name: 'Not in a rack' }).getByRole('button', { name: /^Spare switch\b/ });
+    await chip.tap();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await expect.soft(page.getByText('Tap a free unit to put', { exact: false }), 'the strip does not say "Tap"').toBeVisible();
+    const u12 = await unitPoint(area, 12);
+    await page.touchscreen.tap(u12.x, u12.y);
+
+    await expect(panel(area, 'Spare switch, U12, front')).toBeVisible();
+    await expect
+      .poll(async () => {
+        const node = await saved(request, build.id, spare);
+        return { rack: node.parent_id ?? null, slot: node.details?.rack_position, face: node.details?.rack_face ?? 'front' };
+      }, { timeout: 15_000 })
+      .toEqual({ rack, slot: 12, face: 'front' });
   });
 });
 

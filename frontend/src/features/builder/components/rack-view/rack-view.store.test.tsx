@@ -361,6 +361,65 @@ describe('The rack view on the builder store', () => {
     expect(useBuilderStore.getState().historyPast).toHaveLength(1);
   });
 
+  it('by finger: a tapped chip goes to the unit tapped next, and the tray keeps its tab', () => {
+    setUp();
+    act(() =>
+      useBuilderStore.setState({
+        edges: [{ id: 'e1', source: SWITCH, sourceHandle: 'eth1', target: SERVER, targetHandle: 'target-0', data: { connection_type: 'ethernet' } }],
+      }),
+    );
+    actualSize();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    fireEvent.pointerDown(chip, { button: 0, pointerId: 3, pointerType: 'touch', clientX: 10, clientY: TRAY.top + 10 });
+    fireEvent.pointerUp(window, { pointerId: 3, pointerType: 'touch', clientX: 10, clientY: TRAY.top + 10 });
+    expect(screen.getByRole('group', { name: 'Placing' })).toHaveTextContent('Tap a free unit to put Spare server there.');
+
+    // A finger has no hover: the unit comes from the tap itself.
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(5) + 18 }, 1);
+    fireEvent.pointerDown(elevation(), { button: 0, pointerId: 4, pointerType: 'touch', ...at });
+    fireEvent.click(elevation(), at);
+    expect(device(SERVER).parent_id).toBe(RACK);
+    expect(slotOf(SERVER)).toBe(5);
+    // The placed server is selected, but the foot stays on the tray's tab.
+    expect(useBuilderStore.getState().selectedNodeId).toBe(SERVER);
+    expect(screen.getByRole('tab', { name: /^Not in a rack/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('by finger: a tap on a taken unit says so, a tap on a free unit with nothing armed shows its "+"', () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 'id');
+    setUp();
+    actualSize();
+    const x = middleOf('front', ['front']);
+    const free = clientAt({ x, y: unitTop(4) + 18 }, 1);
+    fireEvent.pointerDown(elevation(), { button: 0, pointerId: 5, pointerType: 'touch', ...free });
+    fireEvent.pointerLeave(elevation(), { pointerId: 5, pointerType: 'touch' });
+    fireEvent.click(elevation(), free);
+    expect(screen.getByRole('button', { name: /^Add at U8, front/ })).toBeInTheDocument();
+
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    fireEvent.pointerDown(chip, { button: 0, pointerId: 6, pointerType: 'touch', clientX: 10, clientY: TRAY.top + 10 });
+    fireEvent.pointerUp(window, { pointerId: 6, pointerType: 'touch', clientX: 10, clientY: TRAY.top + 10 });
+    const taken = clientAt({ x, y: unitTop(0) + 18 }, 1);
+    fireEvent.pointerDown(elevation(), { button: 0, pointerId: 7, pointerType: 'touch', ...taken });
+    fireEvent.click(elevation(), taken);
+    expect(device(SERVER).parent_id).toBeUndefined();
+    expect(error).toHaveBeenCalledWith('U12 is taken by Core switch: choose a free unit.');
+  });
+
+  it('from the keyboard: an armed chip starts the cursor where it fits and says how to move it', async () => {
+    const user = userEvent.setup();
+    setUp();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    chip.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('group', { name: 'Placing' })).toHaveTextContent('Use the arrow keys, then Enter, to put Spare server on a free unit.');
+    elevation().focus();
+    await user.keyboard('{Enter}');
+    // The first unit where the 2U server fits is right under the switch.
+    expect(device(SERVER).parent_id).toBe(RACK);
+    expect(slotOf(SERVER)).toBe(1);
+  });
+
   it('scrolls on a finger swipe over a device and picks it up only after a hold', () => {
     vi.useFakeTimers();
     try {
@@ -445,7 +504,8 @@ describe('The rack view on the builder store', () => {
 
   it('names a device with its units, face and address', () => {
     setUp({}, [{ ...mounted(NAS, 'nas', 'Proxmox 1', { rack_position: 4 }), ip: '192.168.1.151' }]);
-    expect(screen.getByRole('button', { name: 'Proxmox 1, U7–U8, front, 192.168.1.151' })).toBeInTheDocument();
+    // The visible text first: the name, then the address shown on the panel.
+    expect(screen.getByRole('button', { name: 'Proxmox 1, 192.168.1.151, U7–U8, front' })).toBeInTheDocument();
   });
 
   it('opens a rack again at the zoom chosen for it before', () => {

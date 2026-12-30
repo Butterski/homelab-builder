@@ -1,11 +1,13 @@
 import {
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { toast } from 'sonner';
 import type { HardwareNode } from '../../../../types';
 import { cn } from '../../../../lib/utils';
 import { useBuilderStore } from '../../store/builder-store';
@@ -34,6 +36,7 @@ import {
   cursorSideways,
   cursorText,
   freeAtCursor,
+  isTouchPointer,
   placeOf,
   rackPoint,
   sameCursor,
@@ -85,6 +88,8 @@ interface ElevationProps {
   carrying: boolean;
   /** A tray chip waiting for a unit: the next click on a free unit (or Enter) puts it there. */
   armedName: string | null;
+  /** Where the cursor starts for something armed from the keyboard: the first unit where it fits. */
+  armedCursor: UnitCursor | null;
   onBegin: (carried: Carried, event: ReactPointerEvent, onClick: () => void) => void;
   onSelect: (thing: ElevationThing | null) => void;
   onPlaceArmed: (cursor: UnitCursor, half: RackHalf | null) => void;
@@ -93,11 +98,13 @@ interface ElevationProps {
 export function RackElevation(props: ElevationProps) {
   const {
     rack, devices, tray, spec, faces, layout, view, things, selected, locked, clashing, cabled, issues, portInfo, shelved, drawing, hotHandle,
-    areaRef, scrollRef, drop, carriedId, carrying, armedName, onBegin, onSelect, onPlaceArmed,
+    areaRef, scrollRef, drop, carriedId, carrying, armedName, armedCursor, onBegin, onSelect, onPlaceArmed,
   } = props;
   const { shown, crop, zoom } = layout;
   const simpleMode = useBuilderStore(state => state.simpleMode);
   const [cursor, setCursor] = useState<UnitCursor | null>(null);
+  // Moved by the keys (or set for them): then it is drawn even over a panel, so it is never lost.
+  const [keyed, setKeyed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [announce, setAnnounce] = useState('');
   const box = rackBox(spec, faces);
@@ -130,18 +137,44 @@ export function RackElevation(props: ElevationProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
 
+  // Armed from the keyboard, the cursor goes to the first unit where the thing fits.
+  const [armedFor, setArmedFor] = useState(armedCursor);
+  if (armedCursor !== armedFor) {
+    setArmedFor(armedCursor);
+    if (armedCursor) {
+      setCursor(armedCursor);
+      setKeyed(true);
+    }
+  }
+  // What the last press on the elevation was made with: a finger or a pen have no hover, so a tap sets the cursor.
+  const pressedWith = useRef<string>('mouse');
+
+  // Something armed is put at the cursor's unit when it is free; on taken units the owner is told why not.
+  const placeAt = (at: UnitCursor) => {
+    const here = freeAtCursor(spec, contents, at);
+    if (here) {
+      onPlaceArmed(at, here.half);
+      return;
+    }
+    const taker = thingAt(things, at);
+    toast.error(`${unitLabel(spec, at.slot, 1)} is taken${taker ? ` by ${taker.name}` : ''}: choose a free unit.`);
+  };
+
   const moveCursor = (next: UnitCursor | null) => {
-    if (!menuOpen && !sameCursor(cursor, next)) setCursor(next);
+    if (menuOpen || sameCursor(cursor, next)) return;
+    setCursor(next);
+    setKeyed(false);
   };
   // The keyboard's cursor stays in sight as it walks.
   const moveCursorByKey = (next: UnitCursor) => {
     setCursor(next);
+    setKeyed(true);
     setAnnounce(cursorText(spec, things, contents, next));
     scrollToRect(unitsRect(spec, faces, { slot: next.slot, units: 1, face: next.face, half: null }));
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (carrying || menuOpen) return;
+    if (carrying || menuOpen || isTouchPointer(event.pointerType)) return;
     const area = areaRef.current?.getBoundingClientRect();
     if (!area) return;
     moveCursor(cursorAt(spec, faces, shown, rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop)));
@@ -184,9 +217,8 @@ export function RackElevation(props: ElevationProps) {
       }
       if (locked) return;
       const thing = thingAt(things, liveCursor);
-      if (armedName) {
-        if (free) onPlaceArmed(liveCursor, free.half);
-      } else if (thing) onSelect(thing);
+      if (armedName) placeAt(liveCursor);
+      else if (thing) onSelect(thing);
       else if (free) setMenuOpen(true);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       handled();
@@ -216,17 +248,40 @@ export function RackElevation(props: ElevationProps) {
       className={cn('rack-view-area', locked && 'is-locked', carrying && 'is-carrying', armedName && 'is-armed')}
       style={{ width: crop.width * zoom, height: crop.height * zoom, margin: STAGE_PAD_PX }}
       onPointerMove={onPointerMove}
-      onPointerLeave={() => moveCursor(null)}
+      // A finger leaves no hover behind: the cursor a tap set stays (with its "+").
+      onPointerLeave={event => !isTouchPointer(event.pointerType) && moveCursor(null)}
       onPointerDown={event => {
+        pressedWith.current = event.pointerType;
         const target = event.target instanceof Element ? event.target : null;
+        // A finger or a pen decide on the click: a press may still become a scroll.
+        if (isTouchPointer(event.pointerType)) return;
         if (event.button !== 0 || locked || target?.closest('.rack-view-thing, .rack-view-plus')) return;
-        // A tray chip waiting for a unit goes to the free unit clicked.
-        if (armedName && liveCursor && free) {
+        // A tray chip waiting for a unit goes to the unit clicked.
+        if (armedName && liveCursor) {
           event.preventDefault();
-          onPlaceArmed(liveCursor, free.half);
+          placeAt(liveCursor);
           return;
         }
         // A press on the rack itself (not on a panel) clears the selection.
+        onSelect(null);
+      }}
+      onClick={event => {
+        if (!isTouchPointer(pressedWith.current) || locked) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('.rack-view-thing, .rack-view-plus')) return;
+        const area = areaRef.current?.getBoundingClientRect();
+        const at = area ? cursorAt(spec, faces, shown, rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop)) : null;
+        // A tap: with something armed it goes to the unit tapped; else a free unit shows its "+".
+        if (armedName) {
+          if (at) placeAt(at);
+          return;
+        }
+        if (at && freeAtCursor(spec, contents, at)) {
+          setCursor(at);
+          setKeyed(false);
+          return;
+        }
+        setCursor(null);
         onSelect(null);
       }}
       onKeyDown={onKeyDown}
@@ -240,13 +295,6 @@ export function RackElevation(props: ElevationProps) {
         }}
       >
         <RackBackdrop spec={spec} faces={faces} shadows={view.shadows.filter(shadow => shown.includes(shadow.face))} />
-        {cursorRect && !carrying && (
-          <span
-            className={cn('rack-view-cursor', !free && 'is-taken')}
-            style={{ left: cursorRect.x, top: cursorRect.y, width: cursorRect.width, height: cursorRect.height }}
-            aria-hidden
-          />
-        )}
         {things.map(thing => {
           const isSelected = selected?.id === thing.id;
           const common = {
@@ -311,6 +359,14 @@ export function RackElevation(props: ElevationProps) {
             />
           );
         })}
+        {/* Over the panels: on a taken unit the keyboard's cursor must still be seen. */}
+        {cursorRect && !carrying && (free || keyed || armedName) && (
+          <span
+            className={cn('rack-view-cursor', !free && 'is-taken')}
+            style={{ left: cursorRect.x, top: cursorRect.y, width: cursorRect.width, height: cursorRect.height }}
+            aria-hidden
+          />
+        )}
         {drawing && !carrying && <SelectedCables drawing={drawing} zoom={zoom} hot={hotHandle} />}
         {drop && <RackDropArt spec={spec} faces={faces} drop={drop} />}
       </div>

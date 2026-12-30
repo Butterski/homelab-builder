@@ -53,7 +53,8 @@ function writable(): boolean {
   return !state.proposalPreview && state.buildStatus === 'ready';
 }
 
-const refused = (drop: RackDrop, rack: HardwareNode) => `${drop.label} in ${rack.name}.`;
+// As the canvas says it: the reason when the refusal is not about room ("NAS is 19-inch; Cabin is 10-inch.").
+const refused = (drop: RackDrop, rack: HardwareNode) => drop.reason ?? `${drop.label} in ${rack.name}.`;
 
 /** Takes a device out of the rack: it is set down on the canvas beside the rack, at the height it had, clear of every card. */
 export function takeOut(rack: HardwareNode, devices: readonly HardwareNode[], device: HardwareNode): void {
@@ -239,10 +240,10 @@ export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[]
   }
   const subject =
     choice.kind === 'tray'
-      ? { name: choice.device.name, thing: { kind: 'device', type: choice.device.type, details: choice.device.details, id: choice.device.id } as DropThing }
+      ? { name: choice.device.name, thing: { kind: 'device', type: choice.device.type, details: choice.device.details, id: choice.device.id, name: choice.device.name } as DropThing }
       : choice.kind === 'inventory'
-        ? { name: choice.data.name, thing: { kind: 'device', type: choice.data.type, details: choice.data.details } as DropThing }
-        : { name: choice.name, thing: { kind: 'device', type: choice.type, details: {} } as DropThing };
+        ? { name: choice.data.name, thing: { kind: 'device', type: choice.data.type, details: choice.data.details, name: choice.data.name } as DropThing }
+        : { name: choice.name, thing: { kind: 'device', type: choice.type, details: {}, name: choice.name } as DropThing };
   const drop = dropAtCursor(rack, devices, cursor, half, subject.thing);
   if (!drop) {
     toast.error(`${subject.name} cannot be mounted in a rack.`);

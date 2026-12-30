@@ -126,12 +126,15 @@ export function flowNodesOf(hardware: readonly HardwareNode[]): Node[] {
   return [...racks, ...rest].map(node => flowNodeOf(node, layouts));
 }
 
-/** A device taken out of its rack: no rack and no place in one. */
+/**
+ * A device taken out of its rack: no place in one. It keeps rack_half, its
+ * width, so it is half-width again when it is mounted again (the save checks
+ * rack keys only on mounted devices).
+ */
 export function unmountedDetails(details: HardwareSpec | undefined): HardwareSpec {
   const next: HardwareSpec = { ...details };
   delete next.rack_position;
   delete next.rack_face;
-  delete next.rack_half;
   return next;
 }
 

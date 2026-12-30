@@ -87,22 +87,6 @@ function roundedPath(raw: Point[], radius: number, command: 'M' | 'L'): string {
   return path;
 }
 
-/** The point halfway along a route. */
-function middleOf(points: Point[]): Point {
-  let total = 0;
-  for (let i = 1; i < points.length; i++) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-  let left = total / 2;
-  for (let i = 1; i < points.length; i++) {
-    const length = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-    if (length >= left && length > 0) {
-      const t = left / length;
-      return { x: points[i - 1].x + (points[i].x - points[i - 1].x) * t, y: points[i - 1].y + (points[i].y - points[i - 1].y) * t };
-    }
-    left -= length;
-  }
-  return points[0];
-}
-
 /** Where the part outside the racks starts and ends: an exit of a rack, or the handle of a card. */
 export function outsideEnds(
   route: Extract<RackCableRoute, { inside: false }>,
@@ -163,25 +147,34 @@ function badgeOfExit(leg: Leg, card: OutsideEnd | null): Pick<DrawnPath, 'labelX
 /**
  * The whole cable as one SVG path: inside a rack with rounded corners, the
  * part outside racks as the cable's own style drew it (`outside`, from exit to
- * exit, whose ends are `ends`). Its badge sits where the rack and its other
- * cables leave it clear (`badgeOfExit`), or for a cable that stays in one rack
- * beside the rack's nearer edge at the height of the cable's middle. Without a
- * rack route the cable is `outside` alone.
+ * exit, whose ends are `ends`), and where its badge goes:
+ * - a cable between two racks: at the rack of the device it feeds (the end on
+ *   an ear), where every device has a height of its own, so the cables of one
+ *   switch to several devices of another rack do not put their badges on one
+ *   spot;
+ * - a cable with one end in a rack: where the rack and its other cables leave
+ *   it clear (`badgeOfExit`);
+ * - a cable that stays in one rack: beside the rack at the height of its far
+ *   end (`far`: the end that is not pointed at or selected), on the side that
+ *   end is on, so the badges of one device's cables each stand at their own
+ *   device and can name it.
+ * Without a rack route the cable is `outside` alone.
  */
 export function rackCablePath(
   route: RackCableRoute | null,
   outside: DrawnPath | null,
   ends?: { source: OutsideEnd; target: OutsideEnd },
+  far: 'source' | 'target' = 'target',
 ): DrawnPath {
   if (!route) return outside ?? { path: '', labelX: 0, labelY: 0 };
   if (route.inside) {
-    const middle = middleOf(route.points);
     const { box } = route;
-    const left = middle.x < box.x + box.width / 2;
+    const end = route.ends[far];
+    const left = end.x < box.x + box.width / 2;
     return {
       path: roundedPath(route.points, RACK_CORNER, 'M'),
       labelX: left ? box.x - BADGE_GAP : box.x + box.width + BADGE_GAP,
-      labelY: middle.y,
+      labelY: end.y,
       align: left ? 'left' : 'right',
     };
   }
@@ -190,7 +183,8 @@ export function rackCablePath(
   if (route.target) path += roundedPath(route.target.points.toReversed(), RACK_CORNER, 'L');
   // The end that is a card's handle, when only one end is in a rack.
   const card = !ends ? null : route.source && !route.target ? ends.target : !route.source ? ends.source : null;
-  const leg = route.source ?? route.target;
+  const { source, target } = route;
+  const leg = source && target ? (target.input || !source.input ? target : source) : (source ?? target);
   return { path, ...(leg ? badgeOfExit(leg, card) : { labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 }) };
 }
 

@@ -229,6 +229,19 @@ describe('mounting, moving and taking out', () => {
     expectOnItsUnits(SERVER);
   });
 
+  it('keeps the width of a half-width device taken out, so it goes back as half-width', () => {
+    useBuilderStore.getState().addHardware({
+      id: 'mini-1', type: 'minipc', name: 'Mini', x: 0, y: 0, parent_id: RACK,
+      details: { rack_position: 5, rack_half: 'right', rack_face: 'rear' },
+    });
+    expect(useBuilderStore.getState().unmountDevice('mini-1', { x: 900, y: 600 })).toBeNull();
+    expect(device('mini-1').details).toEqual({ rack_half: 'right' });
+    const devices = useBuilderStore.getState().hardwareNodes.filter(node => node.parent_id === RACK);
+    const rect = mountRect(rackSpecOf(device(RACK).details), ['front'], { slot: 6, units: 1, face: 'front', half: 'right', depth: 'half', side: null })!;
+    const drop = dropTarget(device(RACK), devices, { x: rect.x + 20, y: rect.y + 10 }, { kind: 'device', type: 'minipc', details: device('mini-1').details });
+    expect(drop).toMatchObject({ fits: true, half: 'right', units: 1 });
+  });
+
   it('shows the rear once a device is mounted there', () => {
     expect(useBuilderStore.getState().updateMount(SWITCH, { face: 'rear' })).toBeNull();
     expect(flowNode(RACK).data.rackFaces).toEqual(['front', 'rear']);

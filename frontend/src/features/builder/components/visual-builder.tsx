@@ -492,7 +492,8 @@ const ShortcutHints = React.memo(function ShortcutHints() {
   return (
     <div
       id="shortcut-hints"
-      className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 select-none items-center gap-4 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground sm:flex"
+      // index.css hides it on a canvas too narrow for it beside the zoom buttons.
+      className="pointer-events-none absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 select-none items-center gap-4 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground"
     >
       {/* Spaced apart, no separators: each key over what it does. */}
       {shortcuts.map((sh: Shortcut) => (
@@ -893,12 +894,14 @@ const Flow = React.memo(function Flow() {
       let maxX = -Infinity;
       let maxY = -Infinity;
 
-      members.forEach(node => {
+      members.forEach(member => {
+        // A device in a rack counts with its rack's frame: the rack is drawn
+        // over the zone, so an outline (and its label) inside it would be hidden.
+        const rack = member.parentId ? reactFlowById.get(member.parentId) : undefined;
+        const node = rack ?? member;
         const size = getNodeSize(node);
-        // A device in a rack is positioned relative to the rack.
-        const rack = node.parentId ? reactFlowById.get(node.parentId) : undefined;
-        const x = node.position.x + (rack?.position.x ?? 0) - padding;
-        const y = node.position.y + (rack?.position.y ?? 0) - padding;
+        const x = node.position.x - padding;
+        const y = node.position.y - padding;
         const width = size.width + padding * 2;
         const height = size.height + padding * 2;
 

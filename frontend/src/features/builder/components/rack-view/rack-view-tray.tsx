@@ -3,7 +3,9 @@ import type { HardwareNode } from '../../../../types';
 import { cn } from '../../../../lib/utils';
 import { FALLBACK_CONFIG, TYPE_CONFIG } from '../device-look';
 import { RACK_ITEM_KINDS, deviceUnitsOf, type RackItemKind } from '../../lib/rack/geometry';
-import type { Carried } from './rack-view-model';
+import { isTouchPointer, type ArmedHow, type Carried } from './rack-view-model';
+
+const pointerHow = (event: ReactPointerEvent): ArmedHow => (isTouchPointer(event.pointerType) ? 'touch' : 'mouse');
 import { RackCableList } from './rack-cable-list';
 
 // The foot of the rack view: one area of a fixed height, so nothing in it
@@ -29,11 +31,11 @@ interface TrayProps {
   /** Something of the rack is being carried. */
   carryingFromRack: boolean;
   /** The selected device and its cables' tooltips by handle; null when no device is selected. */
-  cables: { deviceId: string; labels: Readonly<Record<string, string>> } | null;
+  cables: { deviceId: string; labels: Readonly<Record<string, string>>; quiet?: boolean } | null;
   onHot: (handle: string | null) => void;
   onBegin: (carried: Carried, event: ReactPointerEvent, onClick: () => void) => void;
-  onArmDevice: (device: HardwareNode, fromKeyboard: boolean) => void;
-  onArmItem: (kind: RackItemKind, fromKeyboard: boolean) => void;
+  onArmDevice: (device: HardwareNode, how: ArmedHow) => void;
+  onArmItem: (kind: RackItemKind, how: ArmedHow) => void;
 }
 
 const chip =
@@ -47,7 +49,8 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
   const [chosen, setChosen] = useState<Exclude<Tab, 'cables'>>('tray');
   const [showCables, setShowCables] = useState(cableCount > 0);
   // A device with cables selected shows its cables; no device selected, the tab chosen before.
-  const followKey = cables && cableCount > 0 ? cables.deviceId : null;
+  // Placed by the pane itself (`quiet`), a selected device leaves the tab as it is.
+  const followKey = cables && cableCount > 0 && !cables.quiet ? cables.deviceId : null;
   const [followed, setFollowed] = useState(followKey);
   if (followKey !== followed) {
     setFollowed(followKey);
@@ -127,10 +130,12 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
                           aria-disabled={locked}
                           aria-pressed={armed === device.id}
                           title={`${device.name}: drag it onto the rack, or click it and then a free unit`}
-                          onPointerDown={event => !locked && onBegin({ kind: 'device', node: device }, event, () => onArmDevice(device, false))}
+                          onPointerDown={event =>
+                            !locked && onBegin({ kind: 'device', node: device }, event, () => onArmDevice(device, pointerHow(event)))
+                          }
                           onClick={event => {
                             // A click from the keyboard (detail 0); a pointer click arrives through the drag above.
-                            if (!locked && event.detail === 0) onArmDevice(device, true);
+                            if (!locked && event.detail === 0) onArmDevice(device, 'keyboard');
                           }}
                         >
                           <Icon className={cn('size-3.5 shrink-0', look.iconColor)} aria-hidden />
@@ -152,9 +157,11 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
                       aria-disabled={locked}
                       aria-pressed={armed === kind}
                       title={`${RACK_ITEM_KINDS[kind].label}: drag it onto the rack, or click it and then a free unit`}
-                      onPointerDown={event => !locked && onBegin({ kind: 'new-item', itemKind: kind }, event, () => onArmItem(kind, false))}
+                      onPointerDown={event =>
+                        !locked && onBegin({ kind: 'new-item', itemKind: kind }, event, () => onArmItem(kind, pointerHow(event)))
+                      }
                       onClick={event => {
-                        if (!locked && event.detail === 0) onArmItem(kind, true);
+                        if (!locked && event.detail === 0) onArmItem(kind, 'keyboard');
                       }}
                     >
                       <span className={cn('rack-view-item-swatch', `is-${kind}`)} aria-hidden />

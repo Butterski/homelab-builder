@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react';
-import { cn } from '../../../lib/utils';
 import { HEADER_BOTTOM_VAR, useHeaderBottomPx } from '../hooks/use-header-bottom';
 import { useBuilderStore } from '../store/builder-store';
 import { LiveResourceDashboard } from './live-resource-dashboard';
@@ -18,12 +17,9 @@ export function CanvasSideColumn() {
   const headerBottom = useHeaderBottomPx();
   return (
     <div
-      className={cn(
-        // The max height leaves room for index.css moving the column down to 4.25rem on a narrow canvas.
-        'builder-resource-dashboard tour-properties pointer-events-none absolute right-4 top-4 z-50 flex max-h-[calc(100%-5.25rem)] flex-col items-end gap-2',
-        propertiesOpen &&
-          'max-md:!top-[calc(var(--builder-header-bottom)+0.5rem)] max-md:max-h-[calc(100%-var(--builder-header-bottom)-1.5rem)]',
-      )}
+      // On a narrow canvas index.css moves the column below the header and above the zoom buttons.
+      className="builder-resource-dashboard tour-properties pointer-events-none absolute right-4 top-4 z-50 flex max-h-[calc(100%-5.25rem)] flex-col items-end gap-2"
+      data-properties-open={propertiesOpen}
       // Only this column's own subtree reads the variable: no card is restyled when it changes.
       style={{ [HEADER_BOTTOM_VAR]: `${headerBottom}px` } as CSSProperties}
       data-hide-export="true"
