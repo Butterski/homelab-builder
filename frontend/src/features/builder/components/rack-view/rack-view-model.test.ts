@@ -19,6 +19,13 @@ describe('viewLayout, opening (overview)', () => {
     expect(layout.zoom).toBeGreaterThanOrEqual(0.9);
   });
 
+  it('fits the width on a phone, where the height fit would overflow it', () => {
+    const twelve = rackSpecOf({ rack_size: 12 });
+    const layout = viewLayout('auto', { fit: 'overview' }, twelve, ['front'], { width: 390, height: 560 });
+    expect(layout.fit).toBe('width');
+    expect(layout.zoom).toBeCloseTo((390 - 32) / 472, 5);
+  });
+
   it('fits the width below 100% when the pane is narrower than the rack', () => {
     const layout = viewLayout('auto', { fit: 'overview' }, spec, ['front'], { width: 420, height: 600 });
     expect(layout.zoom).toBeCloseTo((420 - 32) / 472, 5);

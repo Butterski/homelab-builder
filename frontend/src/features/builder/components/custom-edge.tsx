@@ -51,6 +51,9 @@ const WIRELESS_COLORS: Record<string, string> = {
 /** A cable's buttons stay this long after the pointer left it, so it can reach them. */
 const HOVER_LINGER_MS = 160;
 
+/** Above the cables of a rack, which React Flow draws at the z of the devices in it (1000 more while selected). */
+const RACK_BADGE_Z = 2000;
+
 const NO_NODES: Node[] = [];
 const allNodes = (state: ReactFlowState) => state.nodes;
 const noNodes = () => NO_NODES;
@@ -246,6 +249,7 @@ export function CustomEdge({
   const drawn = rackCablePath(
     rackRoute,
     outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
+    { source: { x: sx, y: sy, position: sourcePos }, target: { x: tx, y: ty, position: targetPos } },
   );
   const finalEdgePath = drawn.path;
 
@@ -419,7 +423,9 @@ export function CustomEdge({
               // Beside a rack the badge reaches away from it, so the rack never covers it.
               transform: labelTransform(drawn),
               pointerEvents: 'all',
-              zIndex: selected || isHovered ? 50 : 10,
+              // A badge placed at a rack stays over the rack's cables, which React
+              // Flow lifts with the devices in the rack.
+              zIndex: (drawn.align ? RACK_BADGE_Z : 0) + (selected || isHovered ? 50 : 10),
             }}
             className="flex flex-col items-center gap-1 nodrag nopan"
             onMouseEnter={hover}

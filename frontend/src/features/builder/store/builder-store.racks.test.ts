@@ -22,6 +22,9 @@ vi.mock('../api/proposals', () => ({
   },
 }));
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast }));
+
 import { useBuilderStore, type ProposalPreviewState } from './builder-store';
 import { buildApi, type Build, type BuildNode } from '../api/builds';
 import { dropTarget } from '../lib/rack/drop';
@@ -436,6 +439,49 @@ describe('room on the canvas', () => {
     }
     expect(overlapping()).toEqual([]);
     for (const id of [SERVER, SWITCH, 'mini-1']) expect(device(id).x).toBeGreaterThan(100 + frontWidth);
+  });
+});
+
+describe('deleting a rack', () => {
+  const said = () => toast.mock.calls.map(([message]) => message);
+  beforeEach(() => toast.mockClear());
+
+  it('says it took the devices in it, and Undo brings everything back in one step', () => {
+    const steps = useBuilderStore.getState().historyPast.length;
+    useBuilderStore.getState().removeHardware(RACK);
+    expect(useBuilderStore.getState().hardwareNodes.map(node => node.id)).toEqual([PC]);
+    expect(said()).toEqual(['Deleted Main rack and the 2 devices in it.']);
+    expect(useBuilderStore.getState().historyPast).toHaveLength(steps + 1);
+    const [, options] = toast.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }];
+    expect(options.action.label).toBe('Undo');
+    options.action.onClick();
+    expect(device(SERVER).parent_id).toBe(RACK);
+    expectOnItsUnits(SWITCH);
+  });
+
+  it('says the same when the canvas deletes it, and counts the devices of every rack it deletes', () => {
+    open(
+      rackBuild([
+        { id: 'rack-2', type: 'rack', name: 'Rack B', x: 1400, y: 100, details: { rack_size: 6 } },
+        { id: 'nas-1', type: 'nas', name: 'NAS', x: 0, y: 0, parent_id: 'rack-2', details: {} },
+      ]),
+    );
+    useBuilderStore.getState().onNodesChange([{ type: 'remove', id: RACK }]);
+    expect(said()).toEqual(['Deleted Main rack and the 2 devices in it.']);
+    useBuilderStore.getState().undo();
+    toast.mockClear();
+    useBuilderStore.getState().onNodesChange([
+      { type: 'remove', id: RACK },
+      { type: 'remove', id: 'rack-2' },
+    ]);
+    expect(said()).toEqual(['Deleted 2 racks and the 3 devices in them.']);
+  });
+
+  it('says nothing when the rack was empty, or for a device', () => {
+    useBuilderStore.getState().removeHardware(SERVER);
+    useBuilderStore.getState().removeHardware(SWITCH);
+    useBuilderStore.getState().removeHardware(RACK);
+    expect(toast).not.toHaveBeenCalled();
   });
 });
 

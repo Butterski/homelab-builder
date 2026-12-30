@@ -75,9 +75,9 @@ export function ProposalEdge({
     targetAt,
   });
   let outside: DrawnPath | null = null;
+  const plain = { source: { x: sourceX, y: sourceY, position: sourcePosition }, target: { x: targetX, y: targetY, position: targetPosition } };
+  const ends = rackRoute && !rackRoute.inside ? outsideEnds(rackRoute, plain.source, plain.target) : plain;
   if (!rackRoute?.inside) {
-    const plain = { source: { x: sourceX, y: sourceY, position: sourcePosition }, target: { x: targetX, y: targetY, position: targetPosition } };
-    const ends = rackRoute ? outsideEnds(rackRoute, plain.source, plain.target) : plain;
     const params = {
       sourceX: ends.source.x,
       sourceY: ends.source.y,
@@ -98,7 +98,7 @@ export function ProposalEdge({
             });
     outside = { path: outsidePath, labelX: outsideX, labelY: outsideY };
   }
-  const cable = rackCablePath(rackRoute, outside);
+  const cable = rackCablePath(rackRoute, outside, ends);
 
   const color = status ? DIFF_COLORS[status] : '#71717a';
   const wireless = connectionType === 'wireless';

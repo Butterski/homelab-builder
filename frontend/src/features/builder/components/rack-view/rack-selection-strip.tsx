@@ -5,8 +5,9 @@ import { placeOf, type ElevationThing } from './rack-view-model';
 
 // A slim line under the elevation about the selected thing: its name (renamed
 // here), where it is, how tall, and the quick actions. Everything else is in
-// the canvas's properties panel, which shows the selected device. On a narrow
-// pane the actions wrap under the name; the name and "Take out" stay.
+// the canvas's properties panel, which shows the selected device. Always one
+// line of the same height; on a narrow pane the face and width buttons go,
+// the name, unit and "Take out" stay.
 
 interface StripProps {
   spec: RackSpec;
@@ -31,8 +32,8 @@ export function RackSelectionStrip({ spec, thing, locked, armedName, onStep, onF
   if (armedName) {
     return (
       <div className="rack-view-strip" role="group" aria-label="Placing">
-        <span className="min-w-0 flex-1 text-xs">
-          Click a free unit to put <span className="font-medium">{armedName}</span> there, or move to it with the arrow keys and press Enter.
+        <span className="min-w-0 flex-1 truncate text-xs" title="Or move to a free unit with the arrow keys and press Enter.">
+          Click a free unit to put <span className="font-medium">{armedName}</span> there.
         </span>
         <button type="button" className={action} onClick={onDisarm}>
           Cancel
@@ -43,7 +44,7 @@ export function RackSelectionStrip({ spec, thing, locked, armedName, onStep, onF
   if (!thing) {
     return (
       <div className="rack-view-strip is-empty" role="group" aria-label="Selected">
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
           {locked ? 'Read only.' : 'Click a device or an accessory to select it; point at a free unit to add one.'}
         </span>
       </div>
@@ -92,7 +93,7 @@ export function RackSelectionStrip({ spec, thing, locked, armedName, onStep, onF
         )}
       </span>
       <span className="rack-view-figure shrink-0 text-xs">{unitLabel(spec, place.slot, place.units)}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">
+      <span className="is-optional shrink-0 text-xs text-muted-foreground">
         {place.units}U, {place.face}
         {width}
       </span>
@@ -106,15 +107,15 @@ export function RackSelectionStrip({ spec, thing, locked, armedName, onStep, onF
         <button type="button" className={action} disabled={locked} onClick={() => onStep(1)} aria-label="Move down" title="Move down (↓; Shift: 5 units)">
           <ArrowDown className="size-3.5" aria-hidden />
         </button>
-        <button type="button" className={action} disabled={locked} onClick={onFace}>
+        <button type="button" className={`${action} is-optional`} disabled={locked} onClick={onFace}>
           {place.face === 'front' ? 'To the rear' : 'To the front'}
         </button>
         {place.side ? (
-          <button type="button" className={action} disabled={locked} onClick={onSide}>
+          <button type="button" className={`${action} is-optional`} disabled={locked} onClick={onSide}>
             {place.side === 'left' ? 'Right channel' : 'Left channel'}
           </button>
         ) : (
-          <button type="button" className={action} disabled={locked} onClick={onHalf} title="Full width, left half, right half">
+          <button type="button" className={`${action} is-optional`} disabled={locked} onClick={onHalf} title="Full width, left half, right half">
             {place.half === null ? 'Half width' : place.half === 'left' ? 'Right half' : 'Full width'}
           </button>
         )}

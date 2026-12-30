@@ -1,5 +1,5 @@
 import { Position } from '@xyflow/react';
-import { simplifyRoute, stepBusY } from './layout/route';
+import { HANDLE_GAP, simplifyRoute, stepBusY } from './layout/route';
 import type { Point, Side } from './layout/types';
 import { POWER_IN_PREFIX, powerHandleIndex } from './power-ports';
 import { mountedEndOf, rackCableRoute, type Leg, type RackCable, type RackCableRoute } from './rack/cables';
@@ -115,35 +115,64 @@ export function outsideEnds(
 }
 
 /**
- * A cable as drawn: its path, and where its badge goes. `align` says which way
- * the badge reaches from the point: a cable at a rack has its badge beside the
- * rack, reaching away from it, so the rack never covers it.
+ * How a badge sits at its point: reaching left or right from it (beside a
+ * rack, away from it), standing on it (over a card's uplink), or standing on
+ * it while reaching left or right.
  */
-export type DrawnPath = { path: string; labelX: number; labelY: number; align?: 'left' | 'right' };
+type BadgeAlign = 'left' | 'right' | 'above' | 'above-left' | 'above-right';
 
-/** Room between a rack's edge and the badge of one of its cables. */
+/** A cable as drawn: its path, and where its badge goes. Without `align` the badge is centred on its point, as React Flow puts it. */
+export type DrawnPath = { path: string; labelX: number; labelY: number; align?: BadgeAlign };
+
+/** An end of the part of a cable outside racks: a rack's exit or a card's handle. */
+type OutsideEnd = { x: number; y: number; position: Position };
+
+/** Room between a badge and the cable runs it must keep clear of. */
 const BADGE_GAP = 6;
 
-/** The CSS transform that puts a cable's badge at its point, reaching the way `align` says. */
+/** The CSS transform that puts a cable's badge at its point, the way `align` says. */
 export function labelTransform(drawn: DrawnPath): string {
-  const shift = drawn.align === 'left' ? '-100%' : drawn.align === 'right' ? '0%' : '-50%';
-  return `translate(${shift}, -50%) translate(${drawn.labelX}px,${drawn.labelY}px)`;
+  const align = drawn.align ?? '';
+  const x = align.endsWith('left') ? '-100%' : align.endsWith('right') ? '0%' : '-50%';
+  const y = align.startsWith('above') ? '-100%' : '-50%';
+  return `translate(${x}, ${y}) translate(${drawn.labelX}px,${drawn.labelY}px)`;
 }
 
-/** The badge of a cable leaving a rack: just outside the edge it leaves by, at that height. */
-function besideExit(leg: Leg): Pick<DrawnPath, 'labelX' | 'labelY' | 'align'> {
-  const outward = leg.side === 'left' ? -BADGE_GAP : BADGE_GAP;
-  return { labelX: leg.exit.x + outward, labelY: leg.exit.y, align: leg.side };
+/**
+ * Where the badge of a cable that leaves a rack goes, so that no other cable of
+ * the rack runs through it. Beside the rack every cable leaving one side runs
+ * 20 px out before it turns, and many turn in that same column, while the
+ * cables of one device share their way out. So:
+ * - to a card's uplink: the badge stands over the uplink, on the cable's own
+ *   last drop, where only that cable runs;
+ * - otherwise: just above the cable's way out, beyond the column the cables
+ *   turn in, reaching away from the rack.
+ */
+function badgeOfExit(leg: Leg, card: OutsideEnd | null): Pick<DrawnPath, 'labelX' | 'labelY' | 'align'> {
+  if (card?.position === Position.Top) {
+    return { labelX: card.x, labelY: card.y - HANDLE_GAP - BADGE_GAP, align: 'above' };
+  }
+  const outward = HANDLE_GAP + BADGE_GAP;
+  return {
+    labelX: leg.exit.x + (leg.side === 'left' ? -outward : outward),
+    labelY: leg.exit.y - BADGE_GAP / 2,
+    align: leg.side === 'left' ? 'above-left' : 'above-right',
+  };
 }
 
 /**
  * The whole cable as one SVG path: inside a rack with rounded corners, the
  * part outside racks as the cable's own style drew it (`outside`, from exit to
- * exit). Its badge sits outside the rack: beside the exit it leaves by, or for
- * a cable that stays in one rack beside the rack's nearer edge at the height
- * of the cable's middle. Without a rack route the cable is `outside` alone.
+ * exit, whose ends are `ends`). Its badge sits where the rack and its other
+ * cables leave it clear (`badgeOfExit`), or for a cable that stays in one rack
+ * beside the rack's nearer edge at the height of the cable's middle. Without a
+ * rack route the cable is `outside` alone.
  */
-export function rackCablePath(route: RackCableRoute | null, outside: DrawnPath | null): DrawnPath {
+export function rackCablePath(
+  route: RackCableRoute | null,
+  outside: DrawnPath | null,
+  ends?: { source: OutsideEnd; target: OutsideEnd },
+): DrawnPath {
   if (!route) return outside ?? { path: '', labelX: 0, labelY: 0 };
   if (route.inside) {
     const middle = middleOf(route.points);
@@ -159,8 +188,10 @@ export function rackCablePath(route: RackCableRoute | null, outside: DrawnPath |
   let path = route.source ? roundedPath(route.source.points, RACK_CORNER, 'M') : '';
   if (outside) path += route.source ? outside.path.replace(/^\s*M/, 'L') : outside.path;
   if (route.target) path += roundedPath(route.target.points.toReversed(), RACK_CORNER, 'L');
+  // The end that is a card's handle, when only one end is in a rack.
+  const card = !ends ? null : route.source && !route.target ? ends.target : !route.source ? ends.source : null;
   const leg = route.source ?? route.target;
-  return { path, ...(leg ? besideExit(leg) : { labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 }) };
+  return { path, ...(leg ? badgeOfExit(leg, card) : { labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 }) };
 }
 
 /**

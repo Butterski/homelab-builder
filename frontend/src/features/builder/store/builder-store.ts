@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Node, Edge, OnNodesChange, OnEdgesChange, OnConnect, Connection } from '@xyflow/react';
+import { toast } from 'sonner';
 import { addEdge, applyEdgeChanges, applyNodeChanges } from '../lib/flow-changes';
 import type {
   Service,
@@ -235,6 +236,18 @@ function withRackEdit(state: Pick<Canvas, 'nodes' | 'hardwareNodes'>, hardware: 
     return next;
   });
   return relayoutRacks(nodes, hardware, racks);
+}
+
+/**
+ * Says what went with deleted racks, with Undo (the deletion is one step):
+ * "Deleted Main rack and the 4 devices in it." Nothing when they were empty.
+ */
+function announceRackRemoval(racks: readonly HardwareNode[], devices: number, undo: () => void) {
+  if (racks.length === 0 || devices === 0) return;
+  const what = devices === 1 ? 'the device' : `the ${devices} devices`;
+  const message =
+    racks.length === 1 ? `Deleted ${racks[0].name} and ${what} in it.` : `Deleted ${racks.length} racks and ${what} in them.`;
+  toast(message, { action: { label: 'Undo', onClick: () => undo() } });
 }
 
 /** The racks devices are mounted in, of the ids given. */
@@ -1011,6 +1024,8 @@ export const useBuilderStore = create<BuilderState>()(
         let edges = state.edges;
         let selectedNodeId = state.selectedNodeId;
         const racks = new Set(snapRacks);
+        let removedRacks: HardwareNode[] = [];
+        let removedDevices = 0;
 
         if (removals.length > 0) {
           // React Flow deletes what is selected on the canvas; the device list
@@ -1025,6 +1040,9 @@ export const useBuilderStore = create<BuilderState>()(
           edges = edges.filter(edge => !gone.has(edge.source) && !gone.has(edge.target));
           if (selectedNodeId && gone.has(selectedNodeId)) selectedNodeId = null;
           if (gone.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
+          removedRacks = state.hardwareNodes.filter(node => node.type === 'rack' && gone.has(node.id));
+          const rackIds = new Set(removedRacks.map(rack => rack.id));
+          removedDevices = state.hardwareNodes.filter(node => node.parent_id && rackIds.has(node.parent_id)).length;
         }
         if (dragEnds.size > 0) hardwareNodes = withNodePositions(hardwareNodes, nodes, dragEnds);
         set({
@@ -1033,6 +1051,7 @@ export const useBuilderStore = create<BuilderState>()(
           edges,
           selectedNodeId,
         });
+        announceRackRemoval(removedRacks, removedDevices, get().undo);
       },
       onEdgesChange: changes => {
         const removals = changes.filter(c => c.type === 'remove');
@@ -1139,34 +1158,35 @@ export const useBuilderStore = create<BuilderState>()(
         });
       },
 
-      removeHardware: nodeId =>
-        set(state => {
-          // A rack goes together with what is mounted in it.
-          const removedNode = state.hardwareNodes.find(n => n.id === nodeId);
-          const allRemovedIds = new Set([nodeId]);
-          if (removedNode?.type === 'rack') {
-            for (const n of state.hardwareNodes) {
-              if (n.parent_id === nodeId) allRemovedIds.add(n.id);
-            }
+      removeHardware: nodeId => {
+        const state = get();
+        // A rack goes together with what is mounted in it.
+        const removedNode = state.hardwareNodes.find(n => n.id === nodeId);
+        const allRemovedIds = new Set([nodeId]);
+        if (removedNode?.type === 'rack') {
+          for (const n of state.hardwareNodes) {
+            if (n.parent_id === nodeId) allRemovedIds.add(n.id);
           }
+        }
 
-          if (allRemovedIds.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
-          // The rack a device leaves may lose its rear.
-          return {
-            ...recordEdit(state),
-            ...relayoutRacks(
-              state.nodes.filter(n => !allRemovedIds.has(n.id)),
-              state.hardwareNodes.filter(n => !allRemovedIds.has(n.id)),
-              removedNode?.parent_id ? [removedNode.parent_id] : [],
-            ),
-            edges: state.edges.filter(
-              e => !allRemovedIds.has(e.source) && !allRemovedIds.has(e.target),
-            ),
-            selectedNodeId: allRemovedIds.has(state.selectedNodeId ?? '')
-              ? null
-              : state.selectedNodeId,
-          };
-        }),
+        if (allRemovedIds.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
+        // The rack a device leaves may lose its rear.
+        set({
+          ...recordEdit(state),
+          ...relayoutRacks(
+            state.nodes.filter(n => !allRemovedIds.has(n.id)),
+            state.hardwareNodes.filter(n => !allRemovedIds.has(n.id)),
+            removedNode?.parent_id ? [removedNode.parent_id] : [],
+          ),
+          edges: state.edges.filter(
+            e => !allRemovedIds.has(e.source) && !allRemovedIds.has(e.target),
+          ),
+          selectedNodeId: allRemovedIds.has(state.selectedNodeId ?? '')
+            ? null
+            : state.selectedNodeId,
+        });
+        if (removedNode?.type === 'rack') announceRackRemoval([removedNode], allRemovedIds.size - 1, get().undo);
+      },
 
       // A rack's settings and a mounted device's place have actions of their
       // own; anything else that changes how a rack is laid out still lays it out again.

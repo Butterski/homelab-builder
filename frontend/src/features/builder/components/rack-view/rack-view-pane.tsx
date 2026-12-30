@@ -59,7 +59,6 @@ import { RackElevation } from './rack-elevation';
 import { RackSelectionStrip } from './rack-selection-strip';
 import { RackViewTray } from './rack-view-tray';
 import { cableDrawing, cablesOfSelector } from './selected-cables-data';
-import { RackCableList } from './rack-cable-list';
 
 // The rack view: the builder split in two, the canvas on the left and one rack
 // drawn large on the right, where it is edited lightly. It reads the store
@@ -70,6 +69,7 @@ import { RackCableList } from './rack-cable-list';
 const CANVAS_MIN_PX = 360;
 const PANE_MIN_PX = 420;
 const FRONT_ONLY: RackFace[] = ['front'];
+const NO_LABELS: Readonly<Record<string, string>> = {};
 
 /** Mounted by the builder for as long as it is open: the shortcut, and the pane while a rack is shown. */
 export const RackViewHost = memo(function RackViewHost() {
@@ -178,7 +178,16 @@ function RackViewPane({ rackId }: { rackId: string }) {
   const close = useRackView(state => state.close);
   const open = useRackView(state => state.open);
   const { cabled, issues, portInfo } = useDeviceExtras(devices);
-  const onLayout = useMakeRoomForPanels();
+  const makeRoom = useMakeRoomForPanels();
+  // Whether the pane covers the canvas: below 1024 px, or with too little room beside it.
+  const overlay = useRef(false);
+  const onLayout = useCallback(
+    (layout: { width: number; room: number }) => {
+      overlay.current = window.innerWidth < 1024 || layout.room - CANVAS_MIN_PX < PANE_MIN_PX;
+      makeRoom(layout);
+    },
+    [makeRoom],
+  );
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -428,7 +437,11 @@ function RackViewPane({ rackId }: { rackId: string }) {
           onShowRear={showRear}
           onZoom={chooseZoom}
           onZoomStep={direction => chooseZoom({ value: zoomStep(layout.zoom, direction) })}
-          onShowOnCanvas={() => useBuilderStore.getState().requestCanvasFocus([rack.id])}
+          onShowOnCanvas={() => {
+            useBuilderStore.getState().requestCanvasFocus([rack.id]);
+            // Over the canvas (a phone, a narrow window) the pane would hide what it shows: it closes.
+            if (overlay.current) close();
+          }}
           onClose={close}
         />
         {classic ? (
@@ -516,15 +529,14 @@ function RackViewPane({ rackId }: { rackId: string }) {
               onRename={name => selected && rename(rack, selected, name)}
               onDisarm={() => setArmed(null)}
             />
-            {selected?.kind === 'device' && portInfo[selected.id] && (
-              <RackCableList labels={portInfo[selected.id]} onHot={setHotHandle} />
-            )}
             <RackViewTray
               ref={trayRef}
               tray={tray}
               locked={locked}
               armed={armed ? (armed.kind === 'device' ? armed.node.id : armed.itemKind) : null}
               takesOut={!!carry?.overTray && carryingFromRack}
+              cables={selected?.kind === 'device' ? { deviceId: selected.id, labels: portInfo[selected.id] ?? NO_LABELS } : null}
+              onHot={setHotHandle}
               carryingFromRack={carryingFromRack}
               onBegin={beginCarry}
               onArmDevice={(device, fromKeyboard) => arm({ kind: 'device', node: device }, fromKeyboard)}

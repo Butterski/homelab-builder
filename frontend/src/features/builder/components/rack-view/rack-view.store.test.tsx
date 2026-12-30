@@ -417,7 +417,9 @@ describe('The rack view on the builder store', () => {
       }),
     );
     act(() => useBuilderStore.getState().selectNode(SWITCH));
-    const list = screen.getByRole('region', { name: 'Cables (3)' });
+    // Selecting it shows its cables in the tray's own tab: the tray keeps its height.
+    expect(screen.getByRole('tab', { name: 'Cables (3)' })).toHaveAttribute('aria-selected', 'true');
+    const list = screen.getByRole('list', { name: 'Cables of the selected device' });
     const rows = within(list).getAllByRole('listitem');
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringMatching(/^eth1 → Spare server/),
@@ -426,6 +428,24 @@ describe('The rack view on the builder store', () => {
     ]);
     // The server stands right of the rack: one label on that side for all three.
     expect(screen.getAllByText('3 cables → Spare server')).toHaveLength(1);
+
+    // One Tab stop; the arrow keys move between the rows.
+    expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1]);
+    act(() => rows[0].focus());
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[1]);
+    expect(rows.map(row => row.tabIndex)).toEqual([-1, 0, -1]);
+    fireEvent.keyDown(rows[1], { key: 'End' });
+    expect(document.activeElement).toBe(rows[2]);
+
+    // Cleared, the tray shows the tab it showed before.
+    act(() => useBuilderStore.getState().selectNode(null));
+    expect(screen.getByRole('tab', { name: 'Not in a rack (1)' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('names a device with its units, face and address', () => {
+    setUp({}, [{ ...mounted(NAS, 'nas', 'Proxmox 1', { rack_position: 4 }), ip: '192.168.1.151' }]);
+    expect(screen.getByRole('button', { name: 'Proxmox 1, U7–U8, front, 192.168.1.151' })).toBeInTheDocument();
   });
 
   it('opens a rack again at the zoom chosen for it before', () => {

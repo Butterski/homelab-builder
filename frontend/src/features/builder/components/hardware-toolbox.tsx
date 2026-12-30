@@ -272,6 +272,7 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
           name: 'Dell R720',
           details: {
             model: 'PowerEdge R720 (2× Xeon E5-2670)',
+            form_factor: '2U rack',
             cpu: 16,
             ram: 128,
             ports: 4,
@@ -291,6 +292,7 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
           name: 'HP DL380 G9',
           details: {
             model: 'ProLiant DL380 G9 (2× Xeon E5-2680v4)',
+            form_factor: '2U rack',
             cpu: 28,
             ram: 256,
             ports: 4,

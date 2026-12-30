@@ -75,6 +75,15 @@ export function cropOf(spec: RackSpec, faces: readonly RackFace[], shown: readon
 /** The zoom at which `length` px of the rack fill `room` px of the pane. */
 export const fitZoom = (room: number, length: number) => clampZoom((room - 2 * STAGE_PAD_PX) / length);
 
+/**
+ * The overview shows the whole rack when that takes at least
+ * OVERVIEW_MIN_ZOOM in both directions (the smaller of the two fits);
+ * otherwise it fits the width, up to 100% (a tall rack, or a phone).
+ */
+function overviewFitsWhole(front: Rect, pane: { width: number; height: number }): boolean {
+  return Math.min(fitZoom(pane.height, front.height), fitZoom(pane.width, front.width)) >= OVERVIEW_MIN_ZOOM;
+}
+
 /** What the view draws: the faces, the crop of the rack card, the zoom, and which fit it follows. */
 export interface ViewLayout {
   shown: RackFace[];
@@ -100,7 +109,7 @@ export function viewLayout(
     'value' in setting
       ? null
       : setting.fit === 'overview'
-        ? fitZoom(pane.height, front.height) >= OVERVIEW_MIN_ZOOM
+        ? overviewFitsWhole(front, pane)
           ? 'height'
           : 'width'
         : setting.fit;
@@ -121,10 +130,12 @@ export function viewLayout(
   const zoom =
     'value' in setting
       ? setting.value
-      : fit === 'height'
-        ? fitZoom(pane.height, crop.height)
-        : setting.fit === 'overview'
-          ? Math.min(1, widthZoom)
+      : setting.fit === 'overview'
+        ? fit === 'height'
+          ? Math.min(fitZoom(pane.height, crop.height), widthZoom)
+          : Math.min(1, widthZoom)
+        : fit === 'height'
+          ? fitZoom(pane.height, crop.height)
           : widthZoom;
   return { shown, crop, zoom, fit };
 }
@@ -173,12 +184,17 @@ export function elevationThings(
   return things;
 }
 
-/** "Core switch, U24, front", "Pi, U5, front, left half", "PDU, U1–U24, rear, left channel". */
+/**
+ * What a screen reader says of a thing in the rack: "Proxmox 1, U12–U13,
+ * front, 192.168.1.151", "Pi, U5, front, left half", "PDU, U1–U24, rear, left
+ * channel". The address only when the device has one.
+ */
 export function accessibleName(spec: RackSpec, thing: ElevationThing): string {
   const place = placeOf(thing);
   const parts = [thing.name, unitLabel(spec, place.slot, place.units), place.face];
   if (place.side) parts.push(`${place.side} channel`);
   else if (place.half) parts.push(`${place.half} half`);
+  if (thing.kind === 'device' && thing.node.ip) parts.push(thing.node.ip);
   return parts.join(', ');
 }
 

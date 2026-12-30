@@ -553,12 +553,13 @@ const Flow = React.memo(function Flow() {
     op(elem, {
       backgroundColor: 'transparent',
       filter: (node: HTMLElement) => {
-        // Hide panels, controls, shortcuts, and dashboard
+        // Hide panels, controls, shortcuts, the pills above cards, and dashboard
         if (
           node.classList &&
           (node.classList.contains('react-flow__panel') ||
             node.classList.contains('react-flow__controls') ||
             node.classList.contains('react-flow__attribution') ||
+            node.classList.contains('react-flow__node-toolbar') ||
             node.id === 'shortcut-hints' ||
             node.getAttribute('data-hide-export') === 'true')
         ) {
@@ -1883,7 +1884,7 @@ const Flow = React.memo(function Flow() {
             rack view, which covers the canvas below 1024 px. */}
         <div className="builder-canvas isolate flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
           {/* The library adds to the build; a review only looks at it. */}
-          <div className={reviewingProposal ? 'hidden' : 'contents'}>
+          <div className={reviewingProposal ? 'hidden' : 'contents'} data-hide-export="true">
             <HardwareToolbox buildId={id} onProposal={reviewImported} />
           </div>
           <ReactFlow

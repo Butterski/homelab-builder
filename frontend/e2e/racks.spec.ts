@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   createBuild,
@@ -35,9 +36,9 @@ function intersects(a: Box, b: Box): boolean {
   return width > 1 && height > 1;
 }
 
-/** A 24U, 19-inch rack numbered from the bottom: the label of `units` units whose top is row `slot`. */
-function units24(slot: number, units = 1): string {
-  const high = 24 - slot;
+/** A rack of `size` units numbered from the bottom: the label of `units` units whose top is row `slot`. */
+function unitsAt(slot: number, units = 1, size = 24): string {
+  const high = size - slot;
   const low = high - units + 1;
   return low === high ? `U${low}` : `U${low}–U${high}`;
 }
@@ -83,6 +84,11 @@ async function runCommand(page: Page, label: string) {
   await input.fill(label);
   await page.locator('[cmdk-item]').filter({ hasText: label }).first().click();
   await expect(input).toBeHidden();
+}
+
+/** A device or accessory in the rack view by "<name>, <units>, <face>"; a device with an address has it appended. */
+function panel(area: Locator, name: string): Locator {
+  return area.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, .+)?$`) });
 }
 
 async function openRackView(page: Page, rack: string): Promise<Locator> {
@@ -177,16 +183,16 @@ test('a shaky click on a mounted 2U panel on the canvas moves nothing', async ({
 
 test('a shaky click on a mounted 2U panel in the rack view moves nothing', async ({ page, request }) => {
   const { build, rack, server } = await wobbleBuild(request, 'E2E rack wobble view');
-  const name = `App server, ${units24(4, 2)}, front`;
+  const name = `App server, ${unitsAt(4, 2)}, front`;
   await openBuild(page, build.id, rack);
 
   // Grabbed by its name.
   const area = await openRackView(page, 'Main rack');
-  const thing = area.getByRole('button', { name, exact: true });
+  const thing = panel(area, name);
   await expect(thing).toBeVisible();
   const viewBefore = await stableBox(thing);
   await wobbleClick(page, thing.getByText(/^App server$/i).first());
-  await expect(area.getByRole('button', { name, exact: true })).toBeVisible();
+  await expect(panel(area, name)).toBeVisible();
   const viewAfter = await stableBox(thing);
   expect(Math.abs(viewAfter.y - viewBefore.y), 'the panel moved in the rack view').toBeLessThan(1);
   await settled(page);
@@ -218,7 +224,7 @@ test('selecting a rear device in the rack view shows the rear, and a one-unit dr
   const frontButton = faces.getByRole('button', { name: 'Front', exact: true });
   if ((await frontButton.getAttribute('aria-pressed')) !== 'true') await frontButton.click();
   await expect(frontButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(area.getByRole('button', { name: `Core switch, ${units24(0)}, front`, exact: true })).toBeVisible();
+  await expect(panel(area, `Core switch, ${unitsAt(0)}, front`)).toBeVisible();
 
   // Select the rear device on the canvas (the rack view shows the canvas selection).
   await page.getByRole('button', { name: 'Show on canvas' }).click();
@@ -226,7 +232,7 @@ test('selecting a rear device in the rack view shows the rear, and a one-unit dr
   await stableBox(canvasPanel);
   await canvasPanel.click();
 
-  const thing = area.getByRole('button', { name: `Edge switch, ${units24(2)}, rear`, exact: true });
+  const thing = panel(area, `Edge switch, ${unitsAt(2)}, rear`);
   await expect(thing, 'selecting a rear device shows the rear').toBeVisible();
   await expect(frontButton).toHaveAttribute('aria-pressed', 'false');
   const pane = await stableBox(page.locator('.rack-view-scroll'));
@@ -243,7 +249,7 @@ test('selecting a rear device in the rack view shows the rear, and a one-unit dr
   await page.mouse.move(x, y + 36 * zoom, { steps: 8 });
   await page.mouse.up();
 
-  await expect(area.getByRole('button', { name: `Edge switch, ${units24(3)}, rear`, exact: true })).toBeVisible();
+  await expect(panel(area, `Edge switch, ${unitsAt(3)}, rear`)).toBeVisible();
   await expect
     .poll(async () => {
       const node = await saved(request, build.id, rear);
@@ -359,7 +365,7 @@ test('a device taken out of the rack is set down clear of every card and rack', 
   const area = await openRackView(page, 'Main rack');
 
   // "Take out" in the selection strip.
-  await area.getByRole('button', { name: `NAS 1, ${units24(4, 2)}, front`, exact: true }).click();
+  await panel(area, `NAS 1, ${unitsAt(4, 2)}, front`).click();
   const strip = page.getByRole('group', { name: 'Selected: NAS 1' });
   await strip.getByRole('button', { name: 'Take out', exact: true }).click();
   await expect.poll(async () => (await saved(request, build.id, nas1)).parent_id ?? null, { timeout: 15_000 }).toBeNull();
@@ -367,7 +373,7 @@ test('a device taken out of the rack is set down clear of every card and rack', 
   expect(await overlaps(page, request, build.id), 'after taking out NAS 1').toEqual([]);
 
   // Delete in the elevation takes a device out too.
-  await area.getByRole('button', { name: `Core switch, ${units24(0)}, front`, exact: true }).click();
+  await panel(area, `Core switch, ${unitsAt(0)}, front`).click();
   await expect(page.getByRole('group', { name: 'Selected: Core switch' })).toBeVisible();
   await page.keyboard.press('Delete');
   await expect.poll(async () => (await saved(request, build.id, sw)).parent_id ?? null, { timeout: 15_000 }).toBeNull();
@@ -382,7 +388,7 @@ test.describe('on a touch screen', () => {
 
   test('a finger swipe over a device in the rack view scrolls and moves nothing', async ({ page, request }) => {
     const { build, rack, server } = await wobbleBuild(request, 'E2E rack swipe');
-    const name = `App server, ${units24(4, 2)}, front`;
+    const name = `App server, ${unitsAt(4, 2)}, front`;
     await openBuild(page, build.id, rack);
     const area = await openRackView(page, 'Main rack');
     const scroll = page.locator('.rack-view-scroll');
@@ -394,7 +400,7 @@ test.describe('on a touch screen', () => {
     }
     expect(await room(), 'the rack view has nothing to scroll').toBeGreaterThanOrEqual(200);
     await scroll.evaluate(element => element.scrollTo({ top: 0 }));
-    const thing = area.getByRole('button', { name, exact: true });
+    const thing = panel(area, name);
     const box = await stableBox(thing);
     const startTop = await scroll.evaluate(element => element.scrollTop);
 
@@ -412,7 +418,7 @@ test.describe('on a touch screen', () => {
     await expect
       .poll(() => scroll.evaluate(element => element.scrollTop), { message: 'the swipe did not scroll the rack view' })
       .toBeGreaterThan(startTop + 50);
-    await expect(area.getByRole('button', { name, exact: true })).toHaveCount(1);
+    await expect(panel(area, name)).toHaveCount(1);
     await settled(page);
     const stored = await saved(request, build.id, server);
     expect(stored.parent_id).toBe(rack);
@@ -504,7 +510,7 @@ test('the rack view lists every cable of the selected switch and its grouped lab
 
   await openBuild(page, build.id, rack);
   const area = await openRackView(page, 'Main rack');
-  const thing = area.getByRole('button', { name: `Core switch, ${units24(2)}, front`, exact: true });
+  const thing = panel(area, `Core switch, ${unitsAt(2)}, front`);
   await thing.click();
   await expect(page.getByRole('group', { name: 'Selected: Core switch' })).toBeVisible();
 
@@ -540,4 +546,95 @@ test('the rack view lists every cable of the selected switch and its grouped lab
     }
   }
   expect(clashes).toEqual([]);
+});
+
+test('clicking three devices in a 12U rack in the rack view keeps the zoom and each device under the pointer', async ({ page, request }) => {
+  const build = await createBuild(request, 'E2E rack zoom');
+  const rack = randomUUID();
+  const devices = [
+    { id: randomUUID(), name: 'Core switch', slot: 0, units: 1, type: 'switch' },
+    { id: randomUUID(), name: 'Proxmox 1', slot: 2, units: 2, type: 'server' },
+    { id: randomUUID(), name: 'NAS', slot: 5, units: 2, type: 'nas' },
+    { id: randomUUID(), name: 'UPS', slot: 10, units: 2, type: 'ups' },
+  ];
+  // The switch has eight cables and the servers one each, so the cable list under the strip changes height per device.
+  const outside: NodeInput[] = [];
+  const edges: EdgeInput[] = [];
+  for (let port = 0; port < 6; port++) {
+    const id = randomUUID();
+    outside.push({ id, type: 'pc', name: `PC ${port + 1}`, x: 700, y: port * 160 });
+    edges.push({ source: devices[0].id, source_handle: `eth${port}`, target: id, target_handle: 'target-0', type: 'ethernet' });
+  }
+  for (const [port, device] of [devices[1], devices[2]].entries()) {
+    edges.push({ source: devices[0].id, source_handle: `eth${6 + port}`, target: device.id, target_handle: 'target-0', type: 'ethernet' });
+  }
+  await saveTopology(
+    request,
+    build.id,
+    build.revision,
+    [
+      { id: rack, type: 'rack', name: 'Small rack', x: 0, y: 0, details: { rack_size: 12 } },
+      ...devices.map(device =>
+        mounted(rack, device.id, device.type, device.name, { rack_position: device.slot, rack_units: device.units }),
+      ),
+      ...outside,
+    ],
+    edges,
+  );
+
+  await openBuild(page, build.id, rack);
+  const area = await openRackView(page, 'Small rack');
+  await page.waitForTimeout(500);
+  const zoom = await rackViewZoom(page);
+
+  for (const device of [devices[1], devices[0], devices[2]]) {
+    const thing = panel(area, `${device.name}, ${unitsAt(device.slot, device.units, 12)}, front`);
+    const before = await stableBox(thing);
+    const x = before.x + before.width / 2;
+    const y = before.y + before.height / 2;
+    await page.mouse.click(x, y);
+    await expect(page.getByRole('group', { name: `Selected: ${device.name}` })).toBeVisible();
+    await expect(thing).toHaveAttribute('aria-pressed', 'true');
+    const after = await stableBox(thing);
+    expect(await rackViewZoom(page), `the zoom changed when ${device.name} was clicked`).toBe(zoom);
+    expect(inside({ x, y, width: 1, height: 1 }, after), `${device.name} ${JSON.stringify(after)} left the pointer at ${x},${y}`).toBe(true);
+  }
+});
+
+test('the exported SVG leaves out the library and the rack pills', async ({ page, request }) => {
+  const build = await createBuild(request, 'E2E rack export');
+  const rack = randomUUID();
+  const classic = randomUUID();
+  const sw = randomUUID();
+  await saveTopology(
+    request,
+    build.id,
+    build.revision,
+    [
+      { id: rack, type: 'rack', name: 'Main rack', x: 0, y: 0, details: { rack_size: 12 } },
+      mounted(rack, sw, 'switch', 'Core switch', { rack_position: 0 }),
+      { id: classic, type: 'rack', name: 'Old rack', x: 700, y: 0, details: { rack_style: 'classic', rack_size: 6 } },
+      mounted(classic, randomUUID(), 'router', 'Old router', { rack_position: 0 }),
+    ],
+    [],
+  );
+
+  await openBuild(page, build.id, rack);
+  // The library open, a device in the rack selected (its rack shows "Rack view"), the classic rack's "Redraw to scale".
+  const expand = page.getByRole('button', { name: 'Expand library panel' });
+  if (await expand.isVisible()) await expand.click();
+  await expect(page.getByRole('heading', { name: 'Library', exact: true })).toBeVisible();
+  await flowNode(page, sw).click();
+  await expect(page.getByText('Rack view', { exact: true })).toBeVisible();
+  await expect(page.getByText('Redraw to scale', { exact: true })).toBeVisible();
+
+  await page.getByTitle('Project menu').click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: 'Export diagram (SVG)' }).click();
+  const file = await (await download).path();
+  const svg = readFileSync(file, 'utf-8');
+  expect(svg, 'the export holds no drawing').toContain('Main rack');
+  for (const text of ['Library', 'Rack view', 'Redraw to scale']) {
+    expect(svg.includes(text), `the export contains "${text}"`).toBe(false);
+  }
 });

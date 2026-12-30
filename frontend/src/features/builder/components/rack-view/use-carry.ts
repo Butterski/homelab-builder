@@ -28,9 +28,11 @@ const DRAG_START_PX = 4;
 const HOLD_MS = 400;
 /** ...without the finger moving farther than this. */
 const HOLD_SLOP_PX = 8;
-/** Near the top or bottom of the scrolled area the view scrolls by this much a frame. */
+/** Near the top or bottom of the scrolled area the view scrolls by this much a frame... */
 const EDGE_PX = 40;
 const EDGE_STEP_PX = 12;
+/** ...once the pointer has rested there this long: crossing the edge on the way in from the tray does not scroll. */
+const EDGE_REST_MS = 300;
 
 export interface CarryState<View> {
   carried: Carried;
@@ -79,6 +81,8 @@ export function useCarry<View>(options: CarryOptions<View>) {
     let carrying = false;
     let frame = 0;
     let hold = 0;
+    /** When the pointer came into an edge zone; 0 while it is out of them. */
+    let edgeSince = 0;
     let current: CarryState<View> = { carried, drop: null, overTray: false, view };
 
     const place = () => {
@@ -91,19 +95,30 @@ export function useCarry<View>(options: CarryOptions<View>) {
       current = { ...current, drop, overTray };
       setState(current);
     };
-    // Scrolls while the pointer is near an edge, one step a frame, and places again under it.
+    // Which way the scrolled area scrolls under the pointer: up near its top, down near its bottom.
+    const edgeStep = () => {
+      const box = latest.current.scrollRef.current?.getBoundingClientRect();
+      if (!box || pointer.x < box.left || pointer.x >= box.right) return 0;
+      return pointer.y >= box.top && pointer.y < box.top + EDGE_PX
+        ? -EDGE_STEP_PX
+        : pointer.y <= box.bottom && pointer.y > box.bottom - EDGE_PX
+          ? EDGE_STEP_PX
+          : 0;
+    };
+    // Scrolls while the pointer rests near an edge, one step a frame, and places again under it.
     const edgeScroll = () => {
       frame = 0;
       const scroller = latest.current.scrollRef.current;
-      const box = scroller?.getBoundingClientRect();
-      if (!scroller || !box || pointer.x < box.left || pointer.x >= box.right) return;
-      const step =
-        pointer.y >= box.top && pointer.y < box.top + EDGE_PX
-          ? -EDGE_STEP_PX
-          : pointer.y <= box.bottom && pointer.y > box.bottom - EDGE_PX
-            ? EDGE_STEP_PX
-            : 0;
-      if (step === 0) return;
+      const step = edgeStep();
+      if (!scroller || step === 0) {
+        edgeSince = 0;
+        return;
+      }
+      if (!edgeSince) edgeSince = performance.now();
+      if (performance.now() - edgeSince < EDGE_REST_MS) {
+        frame = requestAnimationFrame(edgeScroll);
+        return;
+      }
       const before = scroller.scrollTop;
       scroller.scrollTop = before + step;
       if (scroller.scrollTop === before) return;
