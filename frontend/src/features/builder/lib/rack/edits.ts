@@ -1,6 +1,6 @@
 import type { HardwareNode, HardwareSpec } from '../../../../types';
 import { randomUUID } from '../../../../lib/uuid';
-import { besideRack, canMountIn, repairClashes, unmountedDetails } from './canvas';
+import { canMountIn, repairClashes, setDownBeside, unmountedDetails, type CanvasBox } from './canvas';
 import {
   MAX_ITEM_LABEL,
   MAX_PATCH_PORTS,
@@ -34,6 +34,7 @@ import {
   nearestFreeSlot,
   nearestFreeStripSlot,
   rackContents,
+  itemWant,
   wantOf,
   slotsAfterResize,
   stripsClash,
@@ -118,7 +119,7 @@ export function mountIn(hardware: HardwareNode[], deviceId: string, rackId: stri
   // A strip is as long as it is placed; a device is as tall as it is, whatever the place says.
   const error = place.side
     ? stripClashText(spec, contents.strips, { units: place.units, face: place.face, side: place.side }, place.slot, device.id)
-    : clashText(spec, contents.blocks, { units: mount.units, face: place.face, half: place.half, depth: mount.depth }, place.slot, device.id);
+    : clashText(spec, contents.blocks, { kind: 'device', units: mount.units, face: place.face, half: place.half, depth: mount.depth }, place.slot, device.id);
   if (error) return { error };
   const next: HardwareNode = { ...device, parent_id: rackId, details: placedDetails(device.details, place) };
   return { hardware: replace(hardware, next), racks: [...new Set([rackId, ...(device.parent_id ? [device.parent_id] : [])])] };
@@ -144,7 +145,7 @@ export function nudge(hardware: HardwareNode[], deviceId: string, direction: 'up
   for (let slot = mount.slot + step; slot >= 0 && slot + mount.units <= spec.size; slot += step) {
     const free = mount.side
       ? !stripClashText(spec, contents.strips, { units: mount.units, face: mount.face, side: mount.side }, slot, device.id)
-      : !clashText(spec, contents.blocks, { units: mount.units, face: mount.face, half: mount.half, depth: mount.depth }, slot, device.id);
+      : !clashText(spec, contents.blocks, { kind: 'device', units: mount.units, face: mount.face, half: mount.half, depth: mount.depth }, slot, device.id);
     if (free) {
       return mountIn(hardware, deviceId, found.rack.id, {
         face: mount.face,
@@ -233,7 +234,7 @@ export function updateMount(hardware: HardwareNode[], deviceId: string, patch: M
   const slot = Math.min(spec.size - after.units, patch.slot ?? before.slot ?? 0);
   const error = after.side
     ? stripClashText(spec, contents.strips, { units: after.units, face: after.face, side: after.side }, Math.max(0, slot), device.id)
-    : clashText(spec, contents.blocks, { units: after.units, face: after.face, half: after.half, depth: after.depth }, slot, device.id);
+    : clashText(spec, contents.blocks, { kind: 'device', units: after.units, face: after.face, half: after.half, depth: after.depth }, slot, device.id);
   if (error) return { error };
   details.rack_position = slot;
   return { hardware: replace(hardware, { ...device, details }), racks: [found.rack.id] };
@@ -312,13 +313,6 @@ export function storedItems(items: readonly RackItem[]): NonNullable<HardwareSpe
   }));
 }
 
-const itemWant = (item: Pick<RackItem, 'units' | 'face' | 'half'>): Want => ({
-  units: item.units,
-  face: item.face,
-  half: item.half,
-  depth: 'half',
-});
-
 function withItems(hardware: HardwareNode[], rack: HardwareNode, items: readonly RackItem[]): RackEdit {
   const details: HardwareSpec = { ...rack.details, rack_items: storedItems(items) };
   if (items.length === 0) delete details.rack_items;
@@ -341,7 +335,7 @@ export function addItem(
   if (spec.items.length >= MAX_RACK_ITEMS) return { error: `A rack holds at most ${MAX_RACK_ITEMS} accessories` };
   const defaults = RACK_ITEM_KINDS[kind];
   const face = options.face ?? 'front';
-  const want = itemWant({ units: defaults.units, face, half: options.half ?? null });
+  const want = itemWant({ kind, units: defaults.units, face, half: options.half ?? null });
   const slot = options.slot ?? firstFreeSlot(spec, contents.blocks, want, 'top');
   if (slot === null) return { error: `${rack.name} has no free ${defaults.units}U for a ${defaults.label.toLowerCase()}` };
   const error = clashText(spec, contents.blocks, want, slot);
@@ -417,7 +411,7 @@ export function firstPlaceFor(hardware: readonly HardwareNode[], device: Hardwar
     const slot = nearestFreeStripSlot(spec, contents.strips, { units, face: 'front', side: mount.side }, 0);
     return slot === null ? null : { face: 'front', slot, half: null, side: mount.side, units };
   }
-  const want: Want = { units: mount.units, face: 'front', half: null, depth: mount.depth };
+  const want: Want = { kind: 'device', units: mount.units, face: 'front', half: null, depth: mount.depth };
   const slot = firstFreeSlot(spec, contents.blocks, want, fillsFromBottom(device.type) ? 'bottom' : 'top');
   return slot === null ? null : { face: 'front', slot, half: null, side: null, units: mount.units };
 }
@@ -488,45 +482,45 @@ export function nudgeClassic(hardware: HardwareNode[], deviceId: string, directi
   return mountClassic(hardware, deviceId, rack.id, slot);
 }
 
-/** A switch of classic racks to the new view: the list after it, and what had to move. */
+/** Classic racks redrawn to scale: the list after it, and what had to move. */
 export type RackMigration = {
   hardware: HardwareNode[];
   racks: string[];
-  /** Devices that kept their rack but moved to free units. */
-  moved: string[];
+  /** Devices that kept their rack but moved to free units, with the units they take now ("U14–U15"). */
+  moved: { name: string; units: string }[];
   /** Devices set down beside their rack: what an elevation refuses, or what fits nowhere. */
   setDown: string[];
 };
 
 /**
- * Switches classic racks to the new view, keeping what the owner saw:
+ * Redraws classic racks to scale, keeping what the owner saw:
  * - the rack loses rack_style and is numbered from the top, so every unit
  *   number stays;
  * - each device keeps its row (rack_position, else where its stored y puts
  *   it) and gets an explicit height (its own, else the classic default), so
  *   no height changes; elevation-only keys go;
- * - what an elevation refuses (a VPS, a part) is set down beside the rack;
+ * - what an elevation refuses (a VPS, a part) is set down in free room beside
+ *   the rack (setDownBeside);
  * - devices that now take the same units are moved apart (repairClashes).
  */
 export function migrateClassic(hardware: HardwareNode[], rackIds: readonly string[]): RackMigration | { error: string } {
   const racks = rackIds
     .map(id => hardware.find(node => node.id === id && node.type === 'rack'))
     .filter((rack): rack is HardwareNode => !!rack && isClassicRack(rack.details));
-  if (racks.length === 0) return { error: 'There is no rack in the classic view to switch' };
+  if (racks.length === 0) return { error: 'There is no classic rack to redraw' };
   const changes = new Map<string, HardwareNode>();
   const setDown: string[] = [];
+  const taken: CanvasBox[] = [];
   for (const rack of racks) {
     const details: HardwareSpec = { ...rack.details, rack_numbering: 'top' };
     delete details.rack_style;
     const migrated = { ...rack, details };
     changes.set(rack.id, migrated);
     const devices = hardware.filter(node => node.parent_id === rack.id);
-    const kept = devices.filter(device => isRackable(device.type));
-    let beside = 0;
+    const drawn = hardware.map(node => (node.id === rack.id ? migrated : node));
     for (const device of devices) {
       if (!isRackable(device.type)) {
-        const at = besideRack(migrated, kept, rack.y + beside * 180);
-        beside += 1;
+        const at = setDownBeside(drawn, migrated, rack.y, device, taken);
         setDown.push(device.name);
         changes.set(device.id, { ...device, ...at, parent_id: undefined, details: unmountedDetails(withoutElevationKeys(device.details)) });
         continue;
@@ -544,12 +538,17 @@ export function migrateClassic(hardware: HardwareNode[], rackIds: readonly strin
   const switched = hardware.map(node => changes.get(node.id) ?? node);
   const repaired = repairClashes(switched);
   const ids = new Set(racks.map(rack => rack.id));
-  const moved: string[] = [];
+  const moved: RackMigration['moved'] = [];
+  const specs = new Map(racks.map(rack => [rack.id, rackSpecOf(changes.get(rack.id)?.details)]));
   for (const [index, node] of repaired.entries()) {
     const before = switched[index];
     if (!before.parent_id || !ids.has(before.parent_id) || node === before) continue;
+    const spec = specs.get(before.parent_id);
+    const slot = node.details?.rack_position;
     if (!node.parent_id) setDown.push(node.name);
-    else if (node.details?.rack_position !== before.details?.rack_position) moved.push(node.name);
+    else if (spec && typeof slot === 'number' && slot !== before.details?.rack_position) {
+      moved.push({ name: node.name, units: unitLabel(spec, slot, deviceUnitsOf(node.type, node.details, spec.style)) });
+    }
   }
   return { hardware: repaired, racks: racks.map(rack => rack.id), moved, setDown };
 }
@@ -560,14 +559,18 @@ function listed(names: readonly string[]): string {
 }
 
 /**
- * What a switch says: "Main rack uses the new rack view. 2 devices moved to
- * free units; GPU 1 was set down beside the rack."
+ * What a redraw says: "Main rack is now drawn to scale. Proxmox 2 moved to
+ * U14–U15; GPU 1 was set down beside the rack."
  */
-export function migrationMessage(rackNames: readonly string[], moved: number, setDown: readonly string[]): string {
+export function migrationMessage(
+  rackNames: readonly string[],
+  moved: RackMigration['moved'],
+  setDown: readonly string[],
+): string {
   const one = rackNames.length === 1;
-  const lead = one ? `${rackNames[0]} uses the new rack view.` : `${rackNames.length} racks use the new rack view.`;
+  const lead = one ? `${rackNames[0]} is now drawn to scale.` : `${rackNames.length} racks are now drawn to scale.`;
   const parts: string[] = [];
-  if (moved > 0) parts.push(`${moved} ${moved === 1 ? 'device' : 'devices'} moved to free units`);
+  if (moved.length > 0) parts.push(listed(moved.map(device => `${device.name} moved to ${device.units}`)));
   if (setDown.length > 0) {
     parts.push(`${listed(setDown)} ${setDown.length === 1 ? 'was' : 'were'} set down beside ${one ? 'the rack' : 'their racks'}`);
   }

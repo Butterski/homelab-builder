@@ -1,16 +1,35 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { HardwareSpec, HardwareType } from '../../../types';
+import type { Edge } from '@xyflow/react';
+import type { HardwareNode as Device, HardwareSpec, HardwareType } from '../../../types';
 import { HardwareNode } from './hardware-node';
 import { mountOf, panelHandles, stripRect, unitsRect } from '../lib/rack/geometry';
+import { DeviceFace } from './rack-art';
+import { panelGeometry, portInfoOf } from './rack-art-data';
+
+const flow = vi.hoisted(() => ({ zoom: 1 }));
+
+afterEach(() => {
+  flow.zoom = 1;
+});
 
 // A Handle reports where it is put and on which side, as React Flow reads it.
 vi.mock('@xyflow/react', () => ({
   useStore: (selector: (state: unknown) => unknown) =>
-    selector({ nodeLookup: new Map(), edges: [], transform: [0, 0, 1], width: 0, height: 0 }),
-  Handle: ({ id, position, style, className }: { id?: string; position?: string; style?: React.CSSProperties; className?: string }) => (
-    <div data-testid="handle" data-handle-id={id} data-position={position} className={className} style={style} />
-  ),
+    selector({ nodeLookup: new Map(), edges: [], transform: [0, 0, flow.zoom], width: 0, height: 0 }),
+  Handle: ({
+    id,
+    position,
+    style,
+    className,
+    title,
+  }: {
+    id?: string;
+    position?: string;
+    style?: React.CSSProperties;
+    className?: string;
+    title?: string;
+  }) => <div data-testid="handle" data-handle-id={id} data-position={position} className={className} style={style} title={title} />,
   Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
 }));
 
@@ -112,7 +131,7 @@ describe('a mounted device', () => {
     expect(container.querySelector('.rack-panel-icon')).toBeNull();
     expect(screen.getByText('Core switch')).toHaveClass('rack-panel-name');
     expect(container.querySelector('.rack-panel-text')).toHaveClass('is-long-name');
-    expect(panel.title).toBe('Core switch');
+    expect(panel.title).toBe('Core switch · 192.168.1.40');
     expect(screen.queryByText('192.168.1.40')).toBeNull();
     unmount();
 
@@ -136,5 +155,113 @@ describe('a mounted device', () => {
     for (const socket of handles().filter(handle => handle.id?.startsWith('pwr-out-'))) {
       expect(socket).toMatchObject({ side: 'right', x: rect.width });
     }
+  });
+
+  it('gives the drive bays only the room the name leaves, and counts the rest', () => {
+    const disks = Array.from({ length: 24 }, (_, i) => ({ id: `d${i}`, type: 'disk', name: `Disk ${i}`, details: {} }));
+    const { container } = mounted(
+      'nas',
+      { rack_position: 0, rack_units: 2 },
+      { label: 'TrueNAS Supermicro', internal_components: disks, ip: '192.168.1.100' },
+    );
+    const text = container.querySelector('.rack-panel-text') as HTMLElement;
+    const bays = container.querySelector('.rack-panel-bays') as HTMLElement;
+    const panel = container.querySelector('.rack-panel') as HTMLElement;
+    // The text ends where the bays begin, with a gap: nothing is painted over the name.
+    expect(parseFloat(text.style.right)).toBeGreaterThanOrEqual(parseFloat(bays.style.right) + parseFloat(bays.style.width));
+    // Icon, gap and name fit between the ear and the bays.
+    expect(parseFloat(text.style.left) + 22 + 'TrueNAS Supermicro'.length * 14 * 0.56).toBeLessThanOrEqual(
+      parseFloat(panel.style.width) - parseFloat(text.style.right),
+    );
+    expect(container.querySelector('.rack-panel-bays-more')?.textContent).toMatch(/^\+\d+$/);
+  });
+
+  it('lets the PoE chip go before the address or the name when the line is full', () => {
+    mounted(
+      'switch',
+      { rack_position: 0, ports: 24, poe_budget_w: 400 },
+      { label: 'USW-Pro-48-PoE', ip: '192.168.100.250', vms: [] },
+    );
+    expect(screen.getByText('192.168.100.250')).toHaveClass('rack-panel-address');
+    expect(screen.queryByText(/^PoE/)).toBeNull();
+  });
+
+  it('says what is plugged into each port in its tooltip', () => {
+    const devices = [
+      { id: 'dev', name: 'Core switch', type: 'switch', details: { ports: 8, port_config: { eth5: { untagged_vlan: 20 } } } },
+      { id: 'pve2', name: 'pve2', type: 'server', details: { nic_count: 2 } },
+      { id: 'pdu', name: 'Vertical PDU', type: 'pdu', details: {} },
+    ] as unknown as Device[];
+    const edges = [
+      { id: 'a', source: 'dev', sourceHandle: 'eth5', target: 'pve2', targetHandle: 'nic-1', data: { speed: '10 GbE' } },
+      { id: 'b', source: 'pdu', sourceHandle: 'pwr-out-2', target: 'dev', targetHandle: 'pwr-in-0', data: { connection_type: 'power' } },
+    ] as Edge[];
+    const info = portInfoOf(devices, edges).get('dev');
+    expect(info?.labels).toEqual({
+      eth5: 'eth5 → pve2 NIC 2 · 10 GbE · VLAN 20',
+      'pwr-in-0': 'PSU 1 ← Vertical PDU socket 3',
+    });
+    const { container } = mounted('switch', { rack_position: 0, ports: 8 }, { portInfo: info, cabled: 'eth5,pwr-in-0' });
+    expect(screen.getAllByTestId('handle').find(handle => handle.dataset.handleId === 'eth5')?.getAttribute('title')).toBe(
+      'eth5 → pve2 NIC 2 · 10 GbE · VLAN 20',
+    );
+    expect(container.querySelector('.rack-panel-port.is-cabled')?.getAttribute('title')).toBe('eth5 → pve2 NIC 2 · 10 GbE · VLAN 20');
+    expect(container.querySelector('.rack-panel-inlet.is-power')?.getAttribute('title')).toBe('PSU 1 ← Vertical PDU socket 3');
+    // A port with nothing in it says its own name.
+    expect(screen.getAllByTestId('handle').find(handle => handle.dataset.handleId === 'eth0')?.getAttribute('title')).toBe('eth0');
+  });
+
+  it('shows only its name, large, when the canvas is zoomed far out; its handles stay', () => {
+    flow.zoom = 0.3;
+    const { container } = mounted('switch', { rack_position: 0, ports: 24 }, { ip: '192.168.1.2' });
+    const panel = container.querySelector('.rack-panel') as HTMLElement;
+    expect(panel).toHaveClass('is-far');
+    expect(parseFloat(panel.style.getPropertyValue('--panel-name-size'))).toBeGreaterThanOrEqual(19);
+    expect(container.querySelector('.rack-panel-port')).toBeNull();
+    expect(screen.queryByText('192.168.1.2')).toBeNull();
+    expect(screen.getAllByTestId('handle').filter(handle => handle.dataset.position === 'bottom')).toHaveLength(24);
+  });
+
+  it('draws 48 ports in two staggered rows, each right above its handle', () => {
+    const { container } = mounted('switch', { rack_position: 0, ports: 48 });
+    const ports = [...container.querySelectorAll('.rack-panel-port')] as HTMLElement[];
+    const rect = unitsRect({ width: 19 }, ['front'], { slot: 0, units: 1, face: 'front', half: null });
+    const bottoms = panelHandles('switch', { ports: 48 }, mountOf('switch', { ports: 48 }), rect).filter(handle => handle.side === 'bottom');
+    expect(ports).toHaveLength(48);
+    expect(new Set(ports.map(port => port.style.bottom)).size).toBe(2);
+    expect(ports[0].style.bottom).not.toBe(ports[1].style.bottom);
+    ports.forEach((port, i) => {
+      expect(parseFloat(port.style.left) + parseFloat(port.style.width) / 2).toBeCloseTo(bottoms[i].x, 5);
+    });
+  });
+
+  it('shows more at the large detail: the model and the draw, the name on two lines when it is long', () => {
+    const details = { rack_position: 0, rack_units: 2, model: 'Dell R730xd' };
+    render(
+      <DeviceFace
+        type="server"
+        label="Proxmox node in the basement number one"
+        ip="192.168.1.20"
+        details={details}
+        watts={160}
+        geometry={panelGeometry('server', details, 19)}
+        status="ok"
+        detail="large"
+      />,
+    );
+    expect(screen.getByText('Dell R730xd')).toBeInTheDocument();
+    expect(screen.getByText('160 W')).toBeInTheDocument();
+    expect(screen.getByText('192.168.1.20')).toBeInTheDocument();
+  });
+
+  it('keeps a strip to its own attributes, outlined in its type colour, and a half-width tooltip with its address', () => {
+    const { container, unmount } = mounted('pdu', { rack_position: 0, rack_mount: 'side', rack_side: 'left', rack_units: 12, outlets: 4 });
+    const strip = container.querySelector('.rack-strip') as HTMLElement;
+    expect(strip.hasAttribute('details')).toBe(false);
+    expect(strip.hasAttribute('ip')).toBe(false);
+    expect(strip.style.getPropertyValue('--node-accent')).not.toBe('');
+    unmount();
+    const half = mounted('minipc', { rack_position: 0, rack_half: 'left' }, { ip: '192.168.1.41' });
+    expect((half.container.querySelector('.rack-panel') as HTMLElement).title).toBe('Core switch · 192.168.1.41');
   });
 });

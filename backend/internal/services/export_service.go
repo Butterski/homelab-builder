@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -330,10 +331,62 @@ func exportShoppingList(build models.Build) []byte {
 			}
 		}
 	}
+	rows = append(rows, rackAccessoryRows(build)...)
 	for _, currency := range currencies {
 		rows = append(rows, []string{"TOTAL", "", "", "", strconv.FormatFloat(totals[currency], 'f', 2, 64), currency, ""})
 	}
 	return encodeSafeCSV(rows)
+}
+
+// rackAccessoryOrder is the order accessories are listed in.
+var rackAccessoryOrder = []string{"patch_panel", "shelf", "blank", "cable_manager", "brush"}
+
+// rackAccessoryRows lists the accessories of every rack to buy, one row per
+// kind and size (and port count of a patch panel), with the racks that need
+// them. Accessories have no price.
+func rackAccessoryRows(build models.Build) [][]string {
+	type size struct {
+		kind         string
+		units, ports int
+	}
+	counts := map[size]int{}
+	racks := map[size][]string{}
+	for _, node := range build.Nodes {
+		if node.Type != "rack" {
+			continue
+		}
+		details, _ := detailsMap(node.Details)
+		for _, item := range rack.SpecOf(details).Items {
+			key := size{item.Kind, item.Units, item.Ports}
+			if counts[key] == 0 || racks[key][len(racks[key])-1] != node.Name {
+				racks[key] = append(racks[key], node.Name)
+			}
+			counts[key]++
+		}
+	}
+	keys := make([]size, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.kind != b.kind {
+			return slices.Index(rackAccessoryOrder, a.kind) < slices.Index(rackAccessoryOrder, b.kind)
+		}
+		if a.units != b.units {
+			return a.units < b.units
+		}
+		return a.ports < b.ports
+	})
+	rows := make([][]string, 0, len(keys))
+	for _, key := range keys {
+		model := fmt.Sprintf("%dU", key.units)
+		if key.kind == "patch_panel" {
+			model += fmt.Sprintf(", %d ports", key.ports)
+		}
+		rows = append(rows, []string{rack.ItemKinds[key.kind].Label, "rack_accessory", model, strconv.Itoa(counts[key]), "", "", strings.Join(racks[key], "; ")})
+	}
+	return rows
 }
 
 // notBought are node types that stand for something not bought: the wall

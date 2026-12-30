@@ -21,14 +21,23 @@ export function rackToOpen(): { rackId: string } | { reason: string } {
   return { reason: racks.length === 0 ? 'This project has no rack yet.' : 'Select a rack to open it in the rack view.' };
 }
 
-/** Ctrl/Cmd+Shift+R opens the rack view on the selected (or only) rack, and closes it again. */
+/**
+ * R, on the canvas or in the rack view, opens the rack view on the selected (or
+ * only) rack, and closes it again. Not while typing, not in a dialog or a menu,
+ * and not with a modifier: the browser keeps its own shortcuts.
+ */
 export function useRackViewShortcut() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey || event.code !== 'KeyR') return;
+      if (event.key !== 'r' && event.key !== 'R') return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.defaultPrevented) return;
       const target = event.target;
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return;
-      // Ctrl+Shift+R also reloads the page: here it is the rack view.
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="alertdialog"], [role="menu"]')
+      ) {
+        return;
+      }
       event.preventDefault();
       if (useBuilderStore.getState().buildStatus !== 'ready') return;
       const view = useRackView.getState();

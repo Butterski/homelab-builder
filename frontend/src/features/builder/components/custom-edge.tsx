@@ -28,7 +28,7 @@ import {
 import { useBuilderStore } from '../store/builder-store';
 import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
-import { outsideEnds, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
+import { labelTransform, outsideEnds, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
@@ -242,14 +242,11 @@ export function CustomEdge({
     : smartPath && !(smartPath instanceof Error)
       ? smartPath
       : getFallbackPathObj();
-  const {
-    path: finalEdgePath,
-    labelX,
-    labelY,
-  } = rackCablePath(
+  const drawn = rackCablePath(
     rackRoute,
     outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
   );
+  const finalEdgePath = drawn.path;
 
   const onEdgeClick = (evt: MouseEvent) => {
     evt.stopPropagation();
@@ -403,7 +400,8 @@ export function CustomEdge({
           <div
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              // Beside a rack the badge reaches away from it, so the rack never covers it.
+              transform: labelTransform(drawn),
               pointerEvents: 'all',
               zIndex: selected || isHovered ? 50 : 10,
             }}

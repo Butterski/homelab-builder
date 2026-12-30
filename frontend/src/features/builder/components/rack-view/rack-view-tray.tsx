@@ -5,9 +5,10 @@ import { FALLBACK_CONFIG, TYPE_CONFIG } from '../device-look';
 import { RACK_ITEM_KINDS, deviceUnitsOf, type RackItemKind } from '../../lib/rack/geometry';
 import type { Carried } from './rack-view-model';
 
-// The foot of the rack view: the devices on the canvas that could be mounted
-// and are in no rack, and the five accessories. Each is dragged onto the
-// elevation, or added with Enter at the first free units. While a panel or an
+// The foot of the rack view, always the same height: the devices on the
+// canvas that could be mounted and are in no rack, and the five accessories,
+// one scrolling row each. A chip is dragged onto the elevation, or clicked (or
+// Enter) and then put on the free unit clicked next. While a panel or an
 // accessory of the rack is carried, the tray says it takes it out.
 
 const ITEM_KINDS = Object.keys(RACK_ITEM_KINDS) as RackItemKind[];
@@ -15,20 +16,22 @@ const ITEM_KINDS = Object.keys(RACK_ITEM_KINDS) as RackItemKind[];
 interface TrayProps {
   tray: readonly HardwareNode[];
   locked: boolean;
+  /** The chip waiting for a free unit: a device id or an accessory kind. */
+  armed: string | null;
   /** Something of the rack is carried over the tray: dropping takes it out. */
   takesOut: boolean;
   /** Something of the rack is being carried. */
   carryingFromRack: boolean;
   onBegin: (carried: Carried, event: ReactPointerEvent, onClick: () => void) => void;
-  onMountFirstFree: (device: HardwareNode) => void;
-  onAddItem: (kind: RackItemKind) => void;
+  onArmDevice: (device: HardwareNode, fromKeyboard: boolean) => void;
+  onArmItem: (kind: RackItemKind, fromKeyboard: boolean) => void;
 }
 
 const chip =
-  'rack-view-chip inline-flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50';
+  'rack-view-chip inline-flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-muted';
 
 export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackViewTray(
-  { tray, locked, takesOut, carryingFromRack, onBegin, onMountFirstFree, onAddItem },
+  { tray, locked, armed, takesOut, carryingFromRack, onBegin, onArmDevice, onArmItem },
   ref,
 ) {
   return (
@@ -42,7 +45,7 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
         <p className="rack-view-tray-drop">{takesOut ? 'Release to take it out of the rack' : 'Drop here to take it out of the rack'}</p>
       ) : (
         <>
-          <section aria-labelledby="rack-view-tray-free" className="min-w-0">
+          <section aria-labelledby="rack-view-tray-free" className="rack-view-tray-row">
             <h3 id="rack-view-tray-free" className="rack-view-tray-heading">
               Not in a rack
             </h3>
@@ -60,11 +63,12 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
                         type="button"
                         className={chip}
                         aria-disabled={locked}
-                        title={`${device.name}: drag it onto the rack, or press Enter to mount it in the first free units`}
-                        onPointerDown={event => !locked && onBegin({ kind: 'device', node: device }, event, () => undefined)}
+                        aria-pressed={armed === device.id}
+                        title={`${device.name}: drag it onto the rack, or click it and then a free unit`}
+                        onPointerDown={event => !locked && onBegin({ kind: 'device', node: device }, event, () => onArmDevice(device, false))}
                         onClick={event => {
-                          // A click from the keyboard (detail 0) mounts it; a pointer drags it.
-                          if (!locked && event.detail === 0) onMountFirstFree(device);
+                          // A click from the keyboard (detail 0); a pointer click arrives through the drag above.
+                          if (!locked && event.detail === 0) onArmDevice(device, true);
                         }}
                       >
                         <Icon className={cn('size-3.5 shrink-0', look.iconColor)} aria-hidden />
@@ -77,7 +81,7 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
               </ul>
             )}
           </section>
-          <section aria-labelledby="rack-view-tray-items" className="min-w-0">
+          <section aria-labelledby="rack-view-tray-items" className="rack-view-tray-row">
             <h3 id="rack-view-tray-items" className="rack-view-tray-heading">
               Accessories
             </h3>
@@ -88,10 +92,11 @@ export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackV
                     type="button"
                     className={chip}
                     aria-disabled={locked}
-                    title={`${RACK_ITEM_KINDS[kind].label}: drag it onto the rack, or press Enter to add it in the first free unit`}
-                    onPointerDown={event => !locked && onBegin({ kind: 'new-item', itemKind: kind }, event, () => undefined)}
+                    aria-pressed={armed === kind}
+                    title={`${RACK_ITEM_KINDS[kind].label}: drag it onto the rack, or click it and then a free unit`}
+                    onPointerDown={event => !locked && onBegin({ kind: 'new-item', itemKind: kind }, event, () => onArmItem(kind, false))}
                     onClick={event => {
-                      if (!locked && event.detail === 0) onAddItem(kind);
+                      if (!locked && event.detail === 0) onArmItem(kind, true);
                     }}
                   >
                     <span className={cn('rack-view-item-swatch', `is-${kind}`)} aria-hidden />

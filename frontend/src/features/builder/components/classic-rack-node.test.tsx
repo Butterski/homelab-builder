@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { HardwareSpec } from '../../../types';
 import type { RackView } from '../lib/rack/view';
 import { classicRackBox } from '../lib/rack/geometry';
@@ -10,8 +10,12 @@ const switched = vi.hoisted(() => vi.fn());
 
 vi.mock('@xyflow/react', () => ({
   useStore: (selector: (state: unknown) => unknown) => selector({ nodesDraggable: editable.value }),
+  // React Flow draws a toolbar in its own layer above nodes and cables; here it is drawn in place.
+  NodeToolbar: ({ children, isVisible }: { children: React.ReactNode; isVisible?: boolean }) =>
+    isVisible ? <div data-testid="node-toolbar">{children}</div> : null,
+  Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
 }));
-vi.mock('../lib/rack/switch-view', () => ({ switchToNewView: switched }));
+vi.mock('../lib/rack/switch-view', () => ({ redrawToScale: switched }));
 // The elevation is RackLook's card; here it only has to be the one chosen.
 vi.mock('./rack-node', () => ({ RackNode: () => <div data-testid="elevation" /> }));
 
@@ -58,15 +62,23 @@ describe('a classic rack card', () => {
     expect(screen.queryByTestId('elevation')).toBeNull();
   });
 
-  it('offers the switch to the new view in its header', () => {
-    rack({ rack_size: 12, rack_style: 'classic' });
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to the new view' }));
+  it('offers the redraw to scale in a toolbar above the card, clear of its cables', () => {
+    const { container } = rack({ rack_size: 12, rack_style: 'classic' });
+    const toolbar = screen.getByTestId('node-toolbar');
+    expect(toolbar).toHaveTextContent(/^Classic rack\s*·\s*Redraw to scale$/);
+    expect(container.querySelector('.rack-node-header button')).toBeNull();
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Redraw to scale' }));
     expect(switched).toHaveBeenCalledWith('rack');
   });
 
-  it('offers no switch where nothing is edited', () => {
-    rack({ rack_size: 12, rack_style: 'classic' }, { fixedItems: true });
-    expect(screen.queryByRole('button', { name: 'Switch to the new view' })).toBeNull();
+  it('offers no switch where nothing is edited: a shared canvas, or during a review', () => {
+    const shared = rack({ rack_size: 12, rack_style: 'classic' }, { fixedItems: true });
+    expect(screen.queryByTestId('node-toolbar')).toBeNull();
+    shared.unmount();
+    editable.value = false;
+    rack({ rack_size: 12, rack_style: 'classic' });
+    expect(screen.queryByTestId('node-toolbar')).toBeNull();
+    editable.value = true;
   });
 
   it('is the elevation for a rack without rack_style', () => {

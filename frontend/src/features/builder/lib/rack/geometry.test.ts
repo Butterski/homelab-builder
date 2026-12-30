@@ -25,6 +25,8 @@ import {
 import {
   clashes,
   firstFreeSlot,
+  fitsAt,
+  itemWant,
   nearestFreeSlot,
   placeUnplaced,
   rackContents,
@@ -88,6 +90,10 @@ describe('rack geometry', () => {
       half: null,
     });
     expect(mountTargetAt(rack, faces, { x: rearX, y: rowY(11) }, 2, false)?.slot).toBe(10);
+    // A 2U thing held 8 px below its top (by its name) at row 4 stays there until the pointer has moved half a unit.
+    const held = (dy: number) => mountTargetAt(rack, faces, { x: 100, y: rowY(4) + 8 + dy }, 2, false, 8)?.slot;
+    expect([held(0), held(3), held(-5), held(RACK_UNIT_PX / 2 - 1)]).toEqual([4, 4, 4, 4]);
+    expect(held(RACK_UNIT_PX / 2 + 1)).toBe(5);
     expect(mountTargetAt(rack, faces, { x: 60, y: rowY(0) }, 1, true)?.half).toBe('left');
     expect(mountTargetAt(rack, faces, { x: -5, y: rowY(0) }, 1, false)).toBeNull();
   });
@@ -164,6 +170,51 @@ describe('rack occupancy', () => {
     { id: 'rear', name: 'Rear switch', type: 'switch', details: { rack_position: 0, rack_face: 'rear' } },
     { id: 'ups', name: 'UPS', type: 'ups', details: {} },
   ];
+
+  it('lets a device stand on a shelf, but no other accessory', () => {
+    const shelfRack = rackSpecOf({
+      rack_size: 6,
+      rack_items: [{ id: 'sh', kind: 'shelf', position: 2, units: 2 }],
+    });
+    const onShelf = rackContents(shelfRack, [{ id: 'modem', name: 'Modem', type: 'modem', details: { rack_position: 3 } }]);
+    expect(clashes(onShelf)).toEqual([]);
+    expect(nearestFreeSlot(shelfRack, onShelf.blocks, wantOf(mountOf('minipc', { rack_half: 'left' })), 2)).toBe(2);
+    const panel = itemWant({ kind: 'patch_panel', units: 1, face: 'front', half: null });
+    expect(nearestFreeSlot(shelfRack, onShelf.blocks, panel, 2)).toBe(1);
+    const shelf = itemWant({ kind: 'shelf', units: 1, face: 'front', half: null });
+    expect(nearestFreeSlot(shelfRack, onShelf.blocks, shelf, 3, 'sh')).toBe(3);
+  });
+
+  it('keeps a device on a shelf only on its face, within its width and above its ledge', () => {
+    const rack = rackSpecOf({
+      rack_size: 8,
+      rack_show_rear: true,
+      rack_items: [
+        { id: 'rear', kind: 'shelf', position: 1, units: 2, face: 'rear' },
+        { id: 'left', kind: 'shelf', position: 5, units: 2, half: 'left' },
+      ],
+    });
+    const blocks = rackContents(rack, []).blocks;
+    const fits = (type: string, details: Record<string, unknown>, slot: number) =>
+      fitsAt(rack, blocks, wantOf(mountOf(type, details)), slot);
+    // Through the rear shelf: a full-depth server at the front clashes, a half-depth switch does not.
+    expect(fits('server', { rack_depth: 'full' }, 1)).toBe(false);
+    expect(fits('switch', {}, 1)).toBe(true);
+    // On the half-width shelf: the same half stands on it; the full width or the other half's overhang does not.
+    expect(fits('minipc', { rack_half: 'left' }, 5)).toBe(true);
+    expect(fits('minipc', {}, 5)).toBe(false);
+    // Hanging through the ledge (bottom below the shelf's lowest unit) clashes; reaching above it does not.
+    expect(fits('nas', { rack_half: 'left', rack_depth: 'half' }, 6)).toBe(false);
+    expect(fits('nas', { rack_half: 'left', rack_depth: 'half' }, 4)).toBe(true);
+  });
+
+  it('places a device without a unit in empty units before it puts it on a shelf', () => {
+    const rack = rackSpecOf({ rack_size: 4, rack_items: [{ id: 'sh', kind: 'shelf', position: 0, units: 2 }] });
+    const blocks = rackContents(rack, []).blocks;
+    expect(firstFreeSlot(rack, blocks, wantOf(mountOf('switch', {})), 'top')).toBe(2);
+    const full = rackContents(rack, [{ id: 'a', name: 'A', type: 'server', details: { rack_position: 2, rack_depth: 'half' } }]).blocks;
+    expect(firstFreeSlot(rack, full, wantOf(mountOf('switch', {})), 'top')).toBe(0);
+  });
 
   it('lets half-depth devices share units front and back, never a full-depth one', () => {
     const contents = rackContents(rack, devices);

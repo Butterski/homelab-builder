@@ -392,13 +392,21 @@ export function mountRect(
     : unitsRect(spec, faces, { slot: mount.slot, units: mount.units, face: mount.face, half: mount.half });
 }
 
-/** Where a point in the rack card lands when something `units` tall is dropped there; null outside every face. */
+/**
+ * Where a point in the rack card lands when something `units` tall is dropped
+ * there; null outside every face. `anchorY` is how far below its top the
+ * pointer holds a thing that is being moved (rack-card px), so a thing grabbed
+ * by its name stays where it is until the pointer has moved half a unit.
+ * Without it (something new from the library or a tray) the thing's middle
+ * goes where the pointer is.
+ */
 export function mountTargetAt(
   spec: Pick<RackSpec, 'size' | 'width'>,
   faces: readonly RackFace[],
   point: { x: number; y: number },
   units: number,
   halfWidth: boolean,
+  anchorY?: number,
 ): { face: RackFace; slot: number; half: RackHalf | null } | null {
   const elevation = elevationWidth(spec.width);
   const face = faces.find(candidate => {
@@ -409,8 +417,8 @@ export function mountTargetAt(
   const { height } = rackBox(spec, faces);
   if (point.y < 0 || point.y > height) return null;
   const span = Math.min(Math.max(1, units), spec.size);
-  // The device's middle goes where the pointer is.
-  const wanted = Math.round((point.y - RACK_BODY_TOP) / RACK_UNIT_PX - span / 2);
+  const top = anchorY === undefined ? point.y - (span * RACK_UNIT_PX) / 2 : point.y - anchorY;
+  const wanted = Math.round((top - RACK_BODY_TOP) / RACK_UNIT_PX);
   const slot = Math.min(spec.size - span, Math.max(0, wanted));
   const middle = equipmentLeft(spec, faces, face) + RACK_EQUIPMENT_PX[spec.width] / 2;
   return { face, slot, half: halfWidth ? (point.x < middle ? 'left' : 'right') : null };

@@ -413,6 +413,42 @@ describe('buildSetupPlan', () => {
     expect(rack.warning).toBeUndefined();
   });
 
+  it('puts a device standing on a shelf on that shelf, after the shelf', () => {
+    const plan = buildSetupPlan({
+      nodes: [
+        node({
+          id: 'rack',
+          type: 'rack',
+          name: 'Main Rack',
+          details: {
+            rack_size: 12,
+            rack_items: [
+              { id: 'tray', kind: 'shelf', position: 6, units: 2, label: 'Mini PC shelf' },
+              { id: 'plain', kind: 'shelf', position: 9, units: 1, face: 'rear' },
+            ],
+          },
+        }),
+        // A 1U mini PC in the shelf's lower unit, and one on its right half.
+        node({ id: 'nuc', type: 'minipc', name: 'NUC', parent_id: 'rack', details: { rack_position: 7, rack_units: 1 } }),
+        node({ id: 'pi', type: 'sbc', name: 'Pi', parent_id: 'rack', details: { rack_position: 6, rack_half: 'right' } }),
+        node({ id: 'modem', type: 'modem', name: 'Modem', parent_id: 'rack', details: { rack_position: 9, rack_face: 'rear' } }),
+        // Beside the shelf, not on it.
+        node({ id: 'sw', type: 'switch', name: 'Switch', parent_id: 'rack', details: { rack_position: 0 } }),
+      ],
+      links: [],
+      services: [],
+    });
+
+    expect(texts(section(plan, 'rack:rack'))).toEqual([
+      'Fit a shelf at U3, at the rear.',
+      'Put Modem on the shelf at U3, at the rear.',
+      'Fit a shelf, Mini PC shelf, at U5–U6.',
+      'Put NUC on Mini PC shelf at U5.',
+      'Put Pi on Mini PC shelf at U6, right half.',
+      'Mount Switch at U12, at the front.',
+    ]);
+  });
+
   it('says the units of a rack numbered from the top', () => {
     const plan = buildSetupPlan({ nodes: rackNodes({ rack_numbering: 'top' }), links: [], services: [] });
     const rack = section(plan, 'rack:rack');

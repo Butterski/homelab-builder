@@ -1,22 +1,41 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { HardwareSpec } from '../../../types';
 import type { RackDrop } from '../lib/rack/drop';
 import type { RackView } from '../lib/rack/view';
-import { rackBox, rackSpecOf, type RackFace } from '../lib/rack/geometry';
+import { rackBox, rackSpecOf, unitsRect, type RackFace } from '../lib/rack/geometry';
 import { useRackView } from '../store/rack-view';
 import { RackNode } from './rack-node';
 
-const store = vi.hoisted(() => ({ state: { rackDrop: null as RackDrop | null, selectedRackItem: null } }));
+const initial = () => ({
+  rackDrop: null as RackDrop | null,
+  selectedRackItem: null,
+  selectedNodeId: null,
+  hardwareNodes: [],
+  setRackDrop: vi.fn(),
+  selectRackItem: vi.fn(),
+  updateRackItem: vi.fn(),
+});
+const store = vi.hoisted(() => ({ state: {} as ReturnType<typeof initial> }));
+const flow = vi.hoisted(() => ({ zoom: 1 }));
+
+beforeEach(() => {
+  store.state = initial();
+});
 
 afterEach(() => {
-  store.state = { rackDrop: null, selectedRackItem: null };
+  flow.zoom = 1;
   useRackView.getState().close();
 });
 
+// The toolbar is shown only while React Flow is told to show it.
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) => selector({ nodesDraggable: true }),
+  useStore: (selector: (state: unknown) => unknown) =>
+    selector({ nodesDraggable: true, transform: [0, 0, flow.zoom], nodeLookup: new Map() }),
   useReactFlow: () => ({ getInternalNode: () => undefined, screenToFlowPosition: (point: unknown) => point }),
+  NodeToolbar: ({ children, isVisible }: { children: React.ReactNode; isVisible?: boolean }) =>
+    isVisible ? <div data-testid="toolbar">{children}</div> : null,
+  Position: { Top: 'top' },
 }));
 
 vi.mock('../store/builder-store', () => ({
@@ -35,11 +54,17 @@ const view = (faces: RackFace[], front = 1, rear = 0): RackView => ({
   key: '',
 });
 
-function rack(details: HardwareSpec, faces: RackFace[] = ['front'], rackView = view(faces), extra: Record<string, unknown> = {}) {
+function rack(
+  details: HardwareSpec,
+  faces: RackFace[] = ['front'],
+  rackView = view(faces),
+  extra: Record<string, unknown> = {},
+  selected = false,
+) {
   return render(
     <RackNode
       id="rack"
-      selected={false}
+      selected={selected}
       data={{ label: 'Main rack', details, rackFaces: faces, rackView, ...extra }}
       dragging={false}
       draggable
@@ -89,21 +114,52 @@ describe('a rack card', () => {
     expect(busy.container.querySelector('.rack-card-figures')?.textContent).toBe('10" · 60U · 58 used · 2 free · 12,345 W');
   });
 
-  it('opens in the rack view from its header button and a double-click on the header', () => {
-    rack({ rack_size: 6 });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Main rack in the rack view' }));
+  it('offers the rack view above the rack while it is selected, and opens it on a double-click anywhere', () => {
+    const { container, unmount } = rack({ rack_size: 6 });
+    expect(screen.queryByRole('button', { name: /rack view/ })).toBeNull();
+    // A double-click on its empty units.
+    fireEvent.doubleClick(container.querySelector('[data-face="front"] .rack-card-rows') as HTMLElement);
     expect(useRackView.getState().rackId).toBe('rack');
-
     useRackView.getState().close();
-    fireEvent.doubleClick(screen.getByText('Main rack'));
+    unmount();
+
+    rack({ rack_size: 6 }, ['front'], view(['front']), {}, true);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Main rack in the rack view' }));
     expect(useRackView.getState().rackId).toBe('rack');
   });
 
   it('cannot open the rack view on a shared canvas', () => {
-    rack({ rack_size: 6 }, ['front'], view(['front']), { fixedItems: true });
+    const { container } = rack({ rack_size: 6 }, ['front'], view(['front']), { fixedItems: true }, true);
     expect(screen.queryByRole('button', { name: /rack view/ })).toBeNull();
-    fireEvent.doubleClick(screen.getByText('Main rack'));
+    fireEvent.doubleClick(container.querySelector('.rack-card') as HTMLElement);
     expect(useRackView.getState().rackId).toBeNull();
+  });
+
+  it('draws its name large and every fifth unit number when the canvas is zoomed far out', () => {
+    flow.zoom = 0.3;
+    const { container } = rack({ rack_size: 12 });
+    expect(container.querySelector('.rack-card')).toHaveClass('is-far');
+    expect(unitsOf(container, 'front')).toEqual(['10', '5', '1']);
+    expect(container.querySelector('.rack-card-figures')).toBeNull();
+  });
+
+  it('keeps an accessory where it is when it is grabbed and wobbled, and moves it by whole units', () => {
+    rack({ rack_size: 6, rack_items: [{ id: 'pp', kind: 'patch_panel', position: 2, units: 1 }] });
+    const plate = screen.getByRole('button', { name: 'Patch panel' });
+    const spec = rackSpecOf({ rack_size: 6 });
+    const top = unitsRect(spec, ['front'], { slot: 2, units: 1, face: 'front', half: null }).y;
+    const x = 200;
+    // Grabbed low on the plate, then moved 12 px down: less than half a unit, nothing moves.
+    fireEvent.pointerDown(plate, { button: 0, clientX: x, clientY: top + 28 });
+    fireEvent.pointerMove(window, { clientX: x, clientY: top + 40 });
+    fireEvent.pointerUp(window, { clientX: x, clientY: top + 40 });
+    expect(store.state.updateRackItem).not.toHaveBeenCalled();
+
+    // Moved one unit down from the same grab: it takes the next unit.
+    fireEvent.pointerDown(plate, { button: 0, clientX: x, clientY: top + 28 });
+    fireEvent.pointerMove(window, { clientX: x, clientY: top + 28 + 36 });
+    fireEvent.pointerUp(window, { clientX: x, clientY: top + 28 + 36 });
+    expect(store.state.updateRackItem).toHaveBeenCalledWith('rack', 'pp', { slot: 3 });
   });
 
   it('draws the rear beside the front, with the face names in the tray', () => {

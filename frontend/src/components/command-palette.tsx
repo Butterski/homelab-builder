@@ -39,7 +39,7 @@ import { useAuth } from '../features/auth/hooks/use-auth';
 import { useBuilderStore } from '../features/builder/store/builder-store';
 import { useRackView } from '../features/builder/store/rack-view';
 import { isClassicRack } from '../features/builder/lib/rack/geometry';
-import { switchAllToNewView } from '../features/builder/lib/rack/switch-view';
+import { redrawAllToScale } from '../features/builder/lib/rack/switch-view';
 import { useFullInterface } from '../lib/interface-mode';
 import { LAYOUT_STYLES } from '../features/builder/lib/layout';
 import { polishCanvas } from '../features/builder/lib/polish';
@@ -396,13 +396,13 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             {
               id: 'switch-racks',
               group: 'builder',
-              label: 'Switch every rack to the new view',
-              hint: 'Racks drawn to scale, with front and rear; Undo takes it back',
+              label: 'Redraw every rack to scale',
+              hint: 'Classic racks drawn to scale, with front and rear; Undo takes it back',
               icon: RackIcon,
-              keywords: ['rack', 'classic', 'elevation', 'migrate', 'new view', 'switch'],
+              keywords: ['rack', 'classic', 'elevation', 'migrate', 'redraw', 'scale', 'new view'],
               run: () => {
                 onOpenChange(false);
-                switchAllToNewView();
+                redrawAllToScale();
               },
             } satisfies CommandAction,
           ]

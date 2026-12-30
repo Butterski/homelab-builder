@@ -8,6 +8,7 @@ type Block struct {
 	Slot, Units    int
 	Face, Half     string
 	Depth          string
+	Surface        bool // a shelf: devices stand in its units
 }
 
 // Strip is a vertical strip in a side channel.
@@ -19,9 +20,11 @@ type Strip struct {
 
 // Want is what a device needs to fit somewhere.
 type Want struct {
+	Kind       string // "device" | "item"
 	Units      int
 	Face, Half string
 	Depth      string
+	Surface    bool // a shelf
 }
 
 // Contents are the accessories and mounted devices of a rack.
@@ -36,7 +39,7 @@ type Contents struct {
 func ContentsOf(spec Spec, devices []Device) Contents {
 	c := Contents{Mounts: make(map[string]Mount, len(devices))}
 	for _, item := range spec.Items {
-		c.Blocks = append(c.Blocks, Block{ID: item.ID, Kind: "item", Name: item.Label, Slot: item.Slot, Units: item.Units, Face: item.Face, Half: item.Half, Depth: Half})
+		c.Blocks = append(c.Blocks, Block{ID: item.ID, Kind: "item", Name: item.Label, Slot: item.Slot, Units: item.Units, Face: item.Face, Half: item.Half, Depth: Half, Surface: item.Kind == "shelf"})
 	}
 	for _, d := range devices {
 		m := MountOf(d.Type, d.Details, spec.Style)
@@ -53,8 +56,19 @@ func ContentsOf(spec Spec, devices []Device) Contents {
 	return c
 }
 
-// WantOf is what a mount needs to fit.
-func WantOf(m Mount) Want { return Want{Units: m.Units, Face: m.Face, Half: m.Half, Depth: m.Depth} }
+// WantOf is what a device's mount needs to fit.
+func WantOf(m Mount) Want {
+	return Want{Kind: "device", Units: m.Units, Face: m.Face, Half: m.Half, Depth: m.Depth}
+}
+
+// ItemWant is what an accessory of a kind needs to fit.
+func ItemWant(kind string, units int, face, half string) Want {
+	return Want{Kind: "item", Units: units, Face: face, Half: half, Depth: Half, Surface: kind == "shelf"}
+}
+
+func (b Block) want() Want {
+	return Want{Kind: b.Kind, Units: b.Units, Face: b.Face, Half: b.Half, Depth: b.Depth, Surface: b.Surface}
+}
 
 func rowsOverlap(aSlot, aUnits, bSlot, bUnits int) bool {
 	return aSlot < bSlot+bUnits && bSlot < aSlot+aUnits
@@ -76,8 +90,20 @@ func mirror(half string) string {
 // blockClashes reports whether want at slot takes space b takes. On the same
 // face halves must overlap; across faces only a full-depth device reaches
 // the other face, where its half is mirrored.
+// standsOn reports whether a device stands on a shelf: on the same face,
+// within the shelf's width, with its bottom at or above the shelf's ledge
+// (it may reach above the shelf).
+func standsOn(slot int, thing Want, shelfSlot int, shelf Want) bool {
+	return thing.Kind == "device" && shelf.Surface && thing.Face == shelf.Face &&
+		(shelf.Half == "" || thing.Half == shelf.Half) &&
+		slot+thing.Units <= shelfSlot+shelf.Units
+}
+
 func blockClashes(slot int, w Want, b Block) bool {
 	if !rowsOverlap(slot, w.Units, b.Slot, b.Units) {
+		return false
+	}
+	if standsOn(slot, w, b.Slot, b.want()) || standsOn(b.Slot, b.want(), slot, w) {
 		return false
 	}
 	if w.Face == b.Face {
@@ -98,7 +124,7 @@ func Clashes(c Contents) []Pair {
 	var pairs []Pair
 	for i, a := range c.Blocks {
 		for _, b := range c.Blocks[i+1:] {
-			if blockClashes(a.Slot, Want{a.Units, a.Face, a.Half, a.Depth}, b) {
+			if blockClashes(a.Slot, a.want(), b) {
 				pairs = append(pairs, Pair{a.ID, a.Name, b.ID, b.Name})
 			}
 		}
@@ -139,19 +165,37 @@ func NearestFreeSlot(spec Spec, blocks []Block, want Want, preferred int, ignore
 	return 0, false
 }
 
-// FirstFreeSlot is the first slot from the top (or from the bottom) where want fits.
+// FirstFreeSlot is the first slot from the top (or from the bottom) where want
+// fits, in empty units first and only then standing on a shelf.
 func FirstFreeSlot(spec Spec, blocks []Block, want Want, fromBottom bool, ignoreID string) (int, bool) {
 	last := spec.Size - want.Units
-	for step := range last + 1 {
-		slot := step
-		if fromBottom {
-			slot = last - step
+	scan := func(among []Block) (int, bool) {
+		for step := range last + 1 {
+			slot := step
+			if fromBottom {
+				slot = last - step
+			}
+			if FitsAt(spec, among, want, slot, ignoreID) {
+				return slot, true
+			}
 		}
-		if FitsAt(spec, blocks, want, slot, ignoreID) {
-			return slot, true
-		}
+		return 0, false
 	}
-	return 0, false
+	// Empty units first: every shelf counts as solid, then devices may stand on shelves.
+	solid := make([]Block, len(blocks))
+	shelves := false
+	for i, b := range blocks {
+		shelves = shelves || b.Surface
+		b.Surface = false
+		solid[i] = b
+	}
+	if !shelves {
+		return scan(blocks)
+	}
+	if slot, ok := scan(solid); ok {
+		return slot, true
+	}
+	return scan(blocks)
 }
 
 // NearestFreeStripSlot is the slot nearest to preferred where a strip fits in its channel.

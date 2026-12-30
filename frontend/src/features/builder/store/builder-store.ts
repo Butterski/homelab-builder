@@ -250,7 +250,7 @@ function racksOf(hardware: readonly HardwareNode[], ids: Iterable<string>): stri
 
 const REVIEW_LOCKED = 'Nothing can be changed while a proposal is reviewed.';
 
-/** What switching racks to the new view did: what to tell the owner, or why it could not. */
+/** What redrawing racks to scale did: what to tell the owner, or why it could not. */
 export type RackSwitch = { message: string } | { error: string };
 
 /** The undo step for an edit of the canvas `state` holds now. */
@@ -544,7 +544,7 @@ interface BuilderState {
   /** Mounts a card in a classic rack at a row, as the classic rack did (cards may overlap there). */
   mountClassic: (deviceId: string, rackId: string, slot: number, options?: { from?: { x: number; y: number } }) => string | null;
   /**
-   * Switches a classic rack to the new view, as one undo step (migrateClassic).
+   * Redraws a classic rack to scale, as one undo step (migrateClassic).
    * Says what moved, or why it could not; lib/rack/switch-view.ts shows it.
    */
   migrateRack: (rackId: string) => RackSwitch;
@@ -746,7 +746,7 @@ export const useBuilderStore = create<BuilderState>()(
         set({ ...recordEdit(before), ...withRackEdit(state, edit.hardware, edit.racks), rackDrop: null });
         return null;
       };
-      /** Switches classic racks to the new view as one undo step, and says what moved. */
+      /** Redraws classic racks to scale as one undo step, and says what moved. */
       const migrate = (rackIds: string[]): RackSwitch => {
         const state = get();
         const result = migrateClassic(state.hardwareNodes, rackIds);
@@ -754,7 +754,7 @@ export const useBuilderStore = create<BuilderState>()(
         const error = commitRackEdit(result);
         if (error) return { error };
         const names = result.racks.map(id => state.hardwareNodes.find(node => node.id === id)?.name ?? 'The rack');
-        return { message: migrationMessage(names, result.moved.length, result.setDown) };
+        return { message: migrationMessage(names, result.moved, result.setDown) };
       };
       return {
       virtualHostId: null,
@@ -1233,7 +1233,7 @@ export const useBuilderStore = create<BuilderState>()(
           const items = orig.details?.rack_items?.map(item => ({ ...item, id: randomUUID() }));
           const rackCopy = items ? { ...rack, details: { ...rack.details, rack_items: items } } : rack;
           let added = [rackCopy, ...devices.map(device => copyOf(device, { parent_id: rackCopy.id }))];
-          // Nothing makes a new classic rack: the copy of one uses the new view.
+          // Nothing makes a new classic rack: the copy of one is drawn to scale.
           if (isClassicRack(orig.details)) {
             const migrated = migrateClassic([...state.hardwareNodes, ...added], [rackCopy.id]);
             if (!('error' in migrated)) added = migrated.hardware.slice(state.hardwareNodes.length);

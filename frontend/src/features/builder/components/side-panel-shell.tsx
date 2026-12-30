@@ -34,6 +34,8 @@ export interface ResizableAsideProps {
    * divider. It also covers it when the room is too small for its minimum.
    */
   overlayBelow: 'md' | 'lg';
+  /** Told the aside's width and the room it shares with the canvas whenever either changes. */
+  onLayout?: (layout: { width: number; room: number }) => void;
 }
 
 // Tailwind sees only whole class names.
@@ -95,6 +97,7 @@ export function ResizableAside({
   minWidth,
   maxWidth,
   overlayBelow,
+  onLayout,
 }: ResizableAsideProps) {
   const asideRef = useRef<HTMLElement>(null);
   const [room, setRoom] = useState(() => window.innerWidth);
@@ -159,6 +162,9 @@ export function ResizableAside({
   useEffect(() => {
     window.dispatchEvent(new Event('resize'));
   }, [width, cramped]);
+  useEffect(() => {
+    onLayout?.({ width, room });
+  }, [onLayout, width, room]);
 
   return (
     <aside

@@ -66,6 +66,18 @@ type vectors struct {
 		Rackable bool   `json:"rackable"`
 		Classic  bool   `json:"classic"`
 	} `json:"rackable"`
+	ItemFree []struct {
+		Rack string `json:"rack"`
+		Item struct {
+			Kind  string `json:"kind"`
+			Units int    `json:"units"`
+			Face  string `json:"face"`
+			Half  string `json:"half"`
+		} `json:"item"`
+		Preferred int    `json:"preferred"`
+		Ignore    string `json:"ignore"`
+		Nearest   *int   `json:"nearest"`
+	} `json:"item_free"`
 	ClassicSlots []struct {
 		Details map[string]any `json:"details"`
 		Y       float64        `json:"y"`
@@ -245,6 +257,14 @@ func TestVectors(t *testing.T) {
 		if got := IsClassicMountable(r.Type); got != r.Classic {
 			t.Errorf("IsClassicMountable(%q) = %v, want %v", r.Type, got, r.Classic)
 		}
+	}
+	if len(v.ItemFree) == 0 {
+		t.Fatal("the vectors file has no item_free section")
+	}
+	for _, f := range v.ItemFree {
+		rc := contentsByName[f.Rack]
+		want := ItemWant(f.Item.Kind, f.Item.Units, f.Item.Face, f.Item.Half)
+		same(t, "item free "+f.Item.Kind, slotOrNil(NearestFreeSlot(rc.spec, rc.c.Blocks, want, f.Preferred, f.Ignore)), f.Nearest)
 	}
 	if len(v.ClassicSlots) == 0 {
 		t.Fatal("the vectors file has no classic_slots section")

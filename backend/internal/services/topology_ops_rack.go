@@ -71,7 +71,7 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 			return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
 		}
 		if op.RackFace != nil || op.RackHalf != nil {
-			return "", fmt.Errorf("%s uses the classic rack view; the owner can switch it to the new view on the canvas", rackNode.Name)
+			return "", fmt.Errorf("%s is a classic rack; the owner can redraw it to scale on the canvas", rackNode.Name)
 		}
 		// A classic rack has one face and full-width rows only.
 		for _, key := range elevationMountKeys {

@@ -34,9 +34,9 @@ func TestValidateRacks_Classic(t *testing.T) {
 		change func(nodes []NodeDTO)
 		want   string
 	}{
-		{"rack key", func(n []NodeDTO) { n[0].Details["rack_width"] = 10.0 }, "Old rack: rack_width needs the new rack view"},
-		{"items", func(n []NodeDTO) { n[0].Details["rack_items"] = []any{} }, "Old rack: rack_items needs the new rack view"},
-		{"device key", func(n []NodeDTO) { n[1].Details["rack_face"] = "rear" }, "Old rack: rack_face of A needs the new rack view"},
+		{"rack key", func(n []NodeDTO) { n[0].Details["rack_width"] = 10.0 }, "Old rack: rack_width needs the rack redrawn to scale"},
+		{"items", func(n []NodeDTO) { n[0].Details["rack_items"] = []any{} }, "Old rack: rack_items needs the rack redrawn to scale"},
+		{"device key", func(n []NodeDTO) { n[1].Details["rack_face"] = "rear" }, "Old rack: rack_face of A needs the rack redrawn to scale"},
 		{"position", func(n []NodeDTO) { n[1].Details["rack_position"] = 1.5 }, "A in Old rack: rack_position must be a whole number from 0 to 59"},
 		{"units", func(n []NodeDTO) { n[2].Details["rack_units"] = 0.0 }, "B in Old rack: rack_units must be a whole number from 1 to 60"},
 		{"size", func(n []NodeDTO) { n[0].Details["rack_size"] = 2.5 }, "Old rack: rack_size must be a whole number from 1 to 60"},
@@ -95,10 +95,10 @@ func TestApplyOps_ClassicRacks(t *testing.T) {
 	if slotOf(t, sw) != 3 || sw.X != want.X || sw.Y != want.Y {
 		t.Fatalf("switch at U4 of a classic rack: %+v", sw)
 	}
-	if opErr := applyError(t, base, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "switch", Parent: strPtr(rackID), RackU: numPtr(2), RackFace: strPtr("rear")}); !strings.Contains(opErr.Message, "Old rack uses the classic rack view; the owner can switch it to the new view on the canvas") {
+	if opErr := applyError(t, base, ApplyOptions{}, TopologyOp{Op: "add_node", Type: "switch", Parent: strPtr(rackID), RackU: numPtr(2), RackFace: strPtr("rear")}); !strings.Contains(opErr.Message, "Old rack is a classic rack; the owner can redraw it to scale on the canvas") {
 		t.Fatalf("rack_face on a classic rack: %+v", opErr)
 	}
-	if opErr := applyError(t, base, ApplyOptions{}, TopologyOp{Op: "update_node", Node: base.Nodes[1].ID, RackHalf: strPtr("left")}); !strings.Contains(opErr.Message, "uses the classic rack view") {
+	if opErr := applyError(t, base, ApplyOptions{}, TopologyOp{Op: "update_node", Node: base.Nodes[1].ID, RackHalf: strPtr("left")}); !strings.Contains(opErr.Message, "is a classic rack; the owner can redraw it to scale") {
 		t.Fatalf("rack_half on a classic rack: %+v", opErr)
 	}
 	// A classic rack still takes a VPS.

@@ -275,7 +275,7 @@ describe('classic racks', () => {
     },
   } satisfies WhatsNewNotice;
 
-  it('says which racks keep the classic look and how to switch, and Show opens the build at them', async () => {
+  it('says which racks keep the classic look and how to redraw them to scale, and Show opens the build at them', async () => {
     const user = userEvent.setup();
     server = {
       seen: '1.4.0',
@@ -287,7 +287,7 @@ describe('classic racks', () => {
     const build = within(dialog).getByRole('region', { name: 'Old rack' });
     expect(within(build).getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Main rack and Spare rack in Old rack keep the classic look. ' +
-        'Switch a rack to the new rack view with "Switch to the new view" on the rack.',
+        'To draw one to scale, select it and choose "Redraw to scale".',
     ]);
     // The power-cable explanation belongs to the other kind of notice.
     expect(dialog).not.toHaveTextContent('Cables from before power wiring');

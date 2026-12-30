@@ -1,7 +1,7 @@
 /**
  * Classic racks in the builder store: a rack made before the elevation keeps
  * its look and behaviour (no load repair, cards kept inside it, mounted at the
- * nearest free row), and switching it to the new view keeps what its owner saw.
+ * nearest free row), and redrawing it to scale keeps what its owner saw.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +26,7 @@ import { useBuilderStore, type ProposalPreviewState } from './builder-store';
 import { useRackView } from './rack-view';
 import type { Build, BuildNode } from '../api/builds';
 import { classicFreeSlot, migrationMessage } from '../lib/rack/edits';
+import { estimateNodeSize } from '../lib/layout/from-flow';
 import {
   classicMountRect,
   classicRackBox,
@@ -75,6 +76,27 @@ function open(build: Build = classicBuild()) {
 
 const device = (id: string) => useBuilderStore.getState().hardwareNodes.find(node => node.id === id)!;
 const flowNode = (id: string) => useBuilderStore.getState().nodes.find(node => node.id === id)!;
+
+/** Every two cards standing on their own that overlap, by name. */
+function overlapping(): string[] {
+  const { nodes, hardwareNodes } = useBuilderStore.getState();
+  const boxes = nodes
+    .filter(node => !node.parentId)
+    .map(node => {
+      const own = hardwareNodes.find(entry => entry.id === node.id)!;
+      const size = node.type === 'rack' ? (node.style as { width: number; height: number }) : estimateNodeSize(own);
+      return { name: own.name, x: node.position.x, y: node.position.y, width: size.width, height: size.height };
+    });
+  const pairs: string[] = [];
+  boxes.forEach((a, index) => {
+    for (const b of boxes.slice(index + 1)) {
+      if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
+        pairs.push(`${a.name} and ${b.name}`);
+      }
+    }
+  });
+  return pairs;
+}
 
 beforeEach(() => open());
 
@@ -137,12 +159,12 @@ describe('a classic rack', () => {
   });
 });
 
-describe('switching to the new view', () => {
+describe('redrawing to scale', () => {
   it('keeps every unit number and height, sets down what an elevation refuses and moves clashes apart, as one undo step', () => {
     const steps = useBuilderStore.getState().historyPast.length;
     const result = useBuilderStore.getState().migrateRack(RACK);
     expect(result).toEqual({
-      message: 'Main rack uses the new rack view. 1 device moved to free units; VPS and GPU 1 were set down beside the rack.',
+      message: 'Main rack is now drawn to scale. Switch moved to U3; VPS and GPU 1 were set down beside the rack.',
     });
 
     const rack = device(RACK);
@@ -173,7 +195,7 @@ describe('switching to the new view', () => {
     expect(flowNode(SERVER)).toMatchObject({ extent: 'parent' });
   });
 
-  it('switches every classic rack at once, as one undo step', () => {
+  it('redraws every classic rack at once, as one undo step', () => {
     open(
       classicBuild([
         { id: 'rack-2', type: 'rack', name: 'Cabin rack', x: 900, y: 100, details: { rack_size: 6, rack_style: 'classic' } },
@@ -182,22 +204,38 @@ describe('switching to the new view', () => {
     );
     const steps = useBuilderStore.getState().historyPast.length;
     expect(useBuilderStore.getState().migrateAllRacks()).toEqual({
-      message: '2 racks use the new rack view. 1 device moved to free units; VPS and GPU 1 were set down beside their racks.',
+      message: '2 racks are now drawn to scale. Switch moved to U3; VPS and GPU 1 were set down beside their racks.',
     });
     expect(device('rack-2').details?.rack_style).toBeUndefined();
     expect(device('nas-2').details).toEqual({ rack_position: 0, rack_units: 2 });
     expect(useBuilderStore.getState().historyPast).toHaveLength(steps + 1);
-    expect(useBuilderStore.getState().migrateAllRacks()).toEqual({ error: 'There is no rack in the classic view to switch' });
+    expect(useBuilderStore.getState().migrateAllRacks()).toEqual({ error: 'There is no classic rack to redraw' });
   });
 
   it('says what moved in plain words', () => {
-    expect(migrationMessage(['Main rack'], 0, [])).toBe('Main rack uses the new rack view.');
-    expect(migrationMessage(['Main rack'], 2, ['GPU 1'])).toBe(
-      'Main rack uses the new rack view. 2 devices moved to free units; GPU 1 was set down beside the rack.',
+    expect(migrationMessage(['Main rack'], [], [])).toBe('Main rack is now drawn to scale.');
+    const moved = [
+      { name: 'Proxmox 2', units: 'U14–U15' },
+      { name: 'NAS', units: 'U3' },
+    ];
+    expect(migrationMessage(['Main rack'], moved, ['GPU 1'])).toBe(
+      'Main rack is now drawn to scale. Proxmox 2 moved to U14–U15 and NAS moved to U3; GPU 1 was set down beside the rack.',
     );
-    expect(migrationMessage(['A', 'B', 'C'], 0, ['x', 'y', 'z'])).toBe(
-      '3 racks use the new rack view. x, y and z were set down beside their racks.',
+    expect(migrationMessage(['A', 'B', 'C'], [], ['x', 'y', 'z'])).toBe(
+      '3 racks are now drawn to scale. x, y and z were set down beside their racks.',
     );
+  });
+
+  it('leaves no card on another, with two classic racks standing 60 px apart', () => {
+    const second = 100 + classicRackBox(12).width + 60;
+    const build = classicBuild([
+      { id: 'rack-2', type: 'rack', name: 'Cabin rack', x: second, y: 100, details: { rack_size: 12, rack_style: 'classic' } },
+      { id: 'nas-2', type: 'nas', name: 'NAS', x: 28, y: 40, parent_id: 'rack-2', details: {} },
+      { id: 'vps-2', type: 'vps', name: 'VPS 2', x: 28, y: 400, parent_id: 'rack-2', details: {} },
+    ]);
+    open({ ...build, nodes: build.nodes?.filter(node => node.id !== PC) });
+    expect(useBuilderStore.getState().migrateAllRacks()).not.toHaveProperty('error');
+    expect(overlapping()).toEqual([]);
   });
 
   it('is refused during a review', () => {

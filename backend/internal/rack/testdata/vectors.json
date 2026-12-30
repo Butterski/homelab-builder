@@ -1163,9 +1163,173 @@
       "placed": {},
       "used_front": 2,
       "used_rear": 2
+    },
+    {
+      "name": "shelf",
+      "rack": {
+        "rack_size": 6,
+        "rack_items": [
+          {
+            "id": "sh",
+            "kind": "shelf",
+            "position": 2,
+            "units": 2
+          },
+          {
+            "id": "pp",
+            "kind": "patch_panel",
+            "position": 0
+          }
+        ]
+      },
+      "devices": [
+        {
+          "id": "mo",
+          "name": "Modem",
+          "type": "modem",
+          "details": {
+            "rack_position": 3,
+            "rack_half": "left"
+          }
+        },
+        {
+          "id": "sw",
+          "name": "Switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 0
+          }
+        }
+      ],
+      "clashes": [
+        [
+          "pp",
+          "sw"
+        ]
+      ],
+      "placed": {},
+      "used_front": 3,
+      "used_rear": 0
+    },
+    {
+      "name": "ledges",
+      "rack": {
+        "rack_size": 8,
+        "rack_show_rear": true,
+        "rack_items": [
+          {
+            "id": "rs",
+            "kind": "shelf",
+            "position": 1,
+            "units": 2,
+            "face": "rear"
+          },
+          {
+            "id": "ls",
+            "kind": "shelf",
+            "position": 5,
+            "units": 2,
+            "half": "left"
+          }
+        ]
+      },
+      "devices": [
+        {
+          "id": "srv",
+          "name": "Server",
+          "type": "server",
+          "details": {
+            "rack_position": 1
+          }
+        },
+        {
+          "id": "wide",
+          "name": "Wide",
+          "type": "minipc",
+          "details": {
+            "rack_position": 5
+          }
+        },
+        {
+          "id": "hang",
+          "name": "Hanging",
+          "type": "nas",
+          "details": {
+            "rack_position": 6,
+            "rack_half": "left",
+            "rack_depth": "half"
+          }
+        }
+      ],
+      "clashes": [
+        [
+          "rs",
+          "srv"
+        ],
+        [
+          "ls",
+          "wide"
+        ],
+        [
+          "ls",
+          "hang"
+        ]
+      ],
+      "placed": {},
+      "used_front": 5,
+      "used_rear": 2
     }
   ],
   "free": [
+    {
+      "rack": "shelf",
+      "want": {
+        "type": "minipc",
+        "details": {
+          "rack_half": "right"
+        }
+      },
+      "preferred": 3,
+      "nearest": 3,
+      "first_top": 1,
+      "first_bottom": 5
+    },
+    {
+      "rack": "shelf",
+      "want": {
+        "type": "switch",
+        "details": {}
+      },
+      "preferred": 0,
+      "nearest": 1,
+      "first_top": 1,
+      "first_bottom": 5
+    },
+    {
+      "rack": "ledges",
+      "want": {
+        "type": "switch",
+        "details": {}
+      },
+      "preferred": 5,
+      "nearest": 4,
+      "first_top": 0,
+      "first_bottom": 4
+    },
+    {
+      "rack": "ledges",
+      "want": {
+        "type": "minipc",
+        "details": {
+          "rack_half": "left"
+        }
+      },
+      "preferred": 5,
+      "ignore": "wide",
+      "nearest": 5,
+      "first_top": 0,
+      "first_bottom": 4
+    },
     {
       "rack": "lab",
       "want": {
@@ -1546,6 +1710,53 @@
       },
       "y": 130,
       "slot": 1
+    }
+  ],
+  "item_free": [
+    {
+      "rack": "shelf",
+      "item": {
+        "kind": "patch_panel",
+        "units": 1,
+        "face": "front",
+        "half": null
+      },
+      "preferred": 2,
+      "nearest": 1
+    },
+    {
+      "rack": "shelf",
+      "item": {
+        "kind": "shelf",
+        "units": 1,
+        "face": "front",
+        "half": null
+      },
+      "preferred": 3,
+      "nearest": 4
+    },
+    {
+      "rack": "shelf",
+      "item": {
+        "kind": "shelf",
+        "units": 2,
+        "face": "front",
+        "half": null
+      },
+      "preferred": 3,
+      "ignore": "sh",
+      "nearest": 3
+    },
+    {
+      "rack": "lab",
+      "item": {
+        "kind": "blank",
+        "units": 1,
+        "face": "front",
+        "half": null
+      },
+      "preferred": 1,
+      "nearest": 5
     }
   ]
 }

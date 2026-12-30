@@ -18,6 +18,7 @@ import {
 import {
   clashes,
   firstFreeSlot,
+  itemWant,
   nearestFreeSlot,
   placeUnplaced,
   rackContents,
@@ -153,7 +154,53 @@ PLACEMENTS.push({
   ],
 });
 
+// A device may stand on a shelf; another accessory may not share its units.
+PLACEMENTS.push({
+  name: 'shelf',
+  rack: {
+    rack_size: 6,
+    rack_items: [
+      { id: 'sh', kind: 'shelf', position: 2, units: 2 },
+      { id: 'pp', kind: 'patch_panel', position: 0 },
+    ],
+  },
+  devices: [
+    { id: 'mo', name: 'Modem', type: 'modem', details: { rack_position: 3, rack_half: 'left' } },
+    { id: 'sw', name: 'Switch', type: 'switch', details: { rack_position: 0 } },
+  ],
+});
+
+// A device stands on a shelf only on its face, within its width, above its ledge.
+PLACEMENTS.push({
+  name: 'ledges',
+  rack: {
+    rack_size: 8,
+    rack_show_rear: true,
+    rack_items: [
+      { id: 'rs', kind: 'shelf', position: 1, units: 2, face: 'rear' },
+      { id: 'ls', kind: 'shelf', position: 5, units: 2, half: 'left' },
+    ],
+  },
+  devices: [
+    { id: 'srv', name: 'Server', type: 'server', details: { rack_position: 1 } },
+    { id: 'wide', name: 'Wide', type: 'minipc', details: { rack_position: 5 } },
+    { id: 'hang', name: 'Hanging', type: 'nas', details: { rack_position: 6, rack_half: 'left', rack_depth: 'half' } },
+  ],
+});
+
+/** Free units for accessories: a shelf goes under devices, nothing else does. */
+const ITEM_FREE: Array<{ rack: string; item: { kind: 'patch_panel' | 'shelf' | 'blank'; units: number; face: 'front' | 'rear'; half: null | 'left' | 'right' }; preferred: number; ignore?: string }> = [
+  { rack: 'shelf', item: { kind: 'patch_panel', units: 1, face: 'front', half: null }, preferred: 2 },
+  { rack: 'shelf', item: { kind: 'shelf', units: 1, face: 'front', half: null }, preferred: 3 },
+  { rack: 'shelf', item: { kind: 'shelf', units: 2, face: 'front', half: null }, preferred: 3, ignore: 'sh' },
+  { rack: 'lab', item: { kind: 'blank', units: 1, face: 'front', half: null }, preferred: 1 },
+];
+
 const FREE: Array<{ rack: string; want: { type: string; details: Details }; preferred: number; ignore?: string }> = [
+  { rack: 'shelf', want: { type: 'minipc', details: { rack_half: 'right' } }, preferred: 3 },
+  { rack: 'shelf', want: { type: 'switch', details: {} }, preferred: 0 },
+  { rack: 'ledges', want: { type: 'switch', details: {} }, preferred: 5 },
+  { rack: 'ledges', want: { type: 'minipc', details: { rack_half: 'left' } }, preferred: 5, ignore: 'wide' },
   { rack: 'lab', want: { type: 'server', details: {} }, preferred: 0 },
   { rack: 'lab', want: { type: 'switch', details: {} }, preferred: 6 },
   { rack: 'lab', want: { type: 'minipc', details: { rack_half: 'left' } }, preferred: 6 },
@@ -244,8 +291,14 @@ function compute() {
     const result = slotsAfterResize(entry, entry.to, RESIZED);
     return { ...entry, things: RESIZED, result: 'error' in result ? { error: result.error } : { slots: Object.fromEntries(result.slots) } };
   });
+  const itemFree = ITEM_FREE.map(entry => {
+    const placement = PLACEMENTS.find(candidate => candidate.name === entry.rack)!;
+    const spec = rackSpecOf(placement.rack);
+    const { blocks } = contentsOf(placement.rack, placement.devices);
+    return { ...entry, nearest: nearestFreeSlot(spec, blocks, itemWant(entry.item), entry.preferred, entry.ignore) };
+  });
   const rackable = RACKABLE.map(type => ({ type, rackable: isRackable(type), classic: isClassicMountable(type) }));
-  return { racks, mounts, labels, placements, free, resizes, rackable, classic_slots: classicSlots };
+  return { racks, mounts, labels, placements, free, resizes, rackable, classic_slots: classicSlots, item_free: itemFree };
 }
 
 describe('rack vectors shared with the backend', () => {

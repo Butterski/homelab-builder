@@ -230,6 +230,8 @@ interface RackWork {
   face: 'front' | 'rear';
   half: 'left' | 'right' | null;
   name: string;
+  /** A shelf: what stands on it is put there after it. */
+  surface: boolean;
 }
 
 /** "a 24-port patch panel", "a blanking panel", with the owner's label when it has one. */
@@ -251,16 +253,31 @@ function itemWork(rackId: string, spec: RackSpec, item: RackItem): RackWork {
     face: item.face,
     half: item.half,
     name: item.label,
+    surface: item.kind === 'shelf',
   };
 }
 
+/** The shelf a device stands on: one on its face, in its units and its half; undefined when there is none. */
+function shelfUnder(items: RackItem[], place: { slot: number; units: number; face: string; half: string | null }) {
+  return items.find(
+    item =>
+      item.kind === 'shelf' &&
+      item.face === place.face &&
+      item.slot < place.slot + place.units &&
+      place.slot < item.slot + item.units &&
+      (item.half === null || place.half === null || item.half === place.half),
+  );
+}
+
 /**
- * Lower first, as a rack is filled: by the row its bottom sits in, then the
- * taller and full-depth device first, the front before the rear.
+ * Lower first, as a rack is filled: by the row its bottom sits in, a shelf
+ * before what stands on it, then the taller and full-depth device first, the
+ * front before the rear.
  */
 function bottomUp(a: RackWork, b: RackWork): number {
   return (
     b.slot + b.units - (a.slot + a.units) ||
+    Number(b.surface) - Number(a.surface) ||
     b.units - a.units ||
     Number(b.full) - Number(a.full) ||
     (a.face === b.face ? 0 : a.face === 'front' ? -1 : 1) ||
@@ -308,17 +325,24 @@ function rackSections(nodes: HardwareNode[]): SetupSection[] {
         });
         continue;
       }
+      const unit = unitLabel(spec, slot, mount.units);
+      const half = mount.half ? `, ${mount.half} half` : '';
+      const shelf = shelfUnder(spec.items, { ...mount, slot });
       work.push({
         id,
         text: classic
-          ? `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}.`
-          : `Mount ${device.name} at ${unitLabel(spec, slot, mount.units)}${mount.half ? `, ${mount.half} half` : ''}, at the ${mount.face}.`,
+          ? `Mount ${device.name} at ${unit}.`
+          : shelf
+            ? `Put ${device.name} on ${shelf.label === RACK_ITEM_KINDS.shelf.label ? 'the shelf' : shelf.label} at ${unit}${half}` +
+              `${mount.face === 'rear' ? ', at the rear' : ''}.`
+            : `Mount ${device.name} at ${unit}${half}, at the ${mount.face}.`,
         slot,
         units: mount.units,
         full: mount.depth === 'full',
         face: mount.face,
         half: mount.half,
         name: device.name,
+        surface: false,
       });
     }
     strips.sort((a, b) => a.face.localeCompare(b.face) || a.side.localeCompare(b.side) || a.slot - b.slot || byName(a, b));

@@ -10,9 +10,10 @@ import {
   type Mount,
   type RackFace,
   type RackHalf,
+  type RackItemKind,
   type RackSide,
 } from './geometry';
-import { facesOf, nearestFreeSlot, nearestFreeStripSlot, rackContents, wantOf } from './occupancy';
+import { facesOf, fitsAt, itemWant, nearestFreeSlot, nearestFreeStripSlot, rackContents, wantOf } from './occupancy';
 
 // Where something dragged over a rack would go: the nearest free units to the
 // pointer, on the face under it, or nowhere when the rack has no room. The
@@ -38,10 +39,22 @@ export interface RackDrop extends RackPlace {
   label: string;
 }
 
-/** What is dropped: a device (its type and details) or an accessory (its height). */
+/** What is dropped: a device (its type and details) or an accessory (its kind and height). */
 export type DropThing =
   | { kind: 'device'; type: HardwareType | string; details?: HardwareSpec; id?: string | null }
-  | { kind: 'item'; units: number; id?: string | null };
+  | { kind: 'item'; item: RackItemKind; units: number; id?: string | null };
+
+/** Devices small enough to sit in half the width when that is what is free. */
+const HALF_CAPABLE: Readonly<Record<string, true>> = {
+  minipc: true,
+  sbc: true,
+  modem: true,
+  router: true,
+  firewall: true,
+  switch: true,
+  access_point: true,
+};
+export const canTakeHalf = (type: HardwareType | string) => Object.hasOwn(HALF_CAPABLE, type);
 
 const where = (place: { face: RackFace; half: RackHalf | null; side: RackSide | null }) =>
   place.side ? `in the ${place.side} channel` : place.half ? `at the ${place.face}, ${place.half} half` : `at the ${place.face}`;
@@ -66,12 +79,15 @@ export function sameDrop(a: RackDrop | null, b: RackDrop | null): boolean {
  * Where `thing` lands when dropped at `point` (relative to the rack card); null
  * outside the rack's faces or for something that cannot be mounted. A new
  * vertical strip is as long as the rack; one being moved keeps its length.
+ * `anchorY`: for a thing being moved, how far below its top the pointer holds
+ * it (see mountTargetAt); leave it out for something new.
  */
 export function dropTarget(
   rack: HardwareNode,
   devices: readonly HardwareNode[],
   point: { x: number; y: number },
   thing: DropThing,
+  options: { anchorY?: number } = {},
 ): RackDrop | null {
   if (thing.kind === 'device' && !isRackable(thing.type)) return null;
   const spec = rackSpecOf(rack.details);
@@ -84,7 +100,7 @@ export function dropTarget(
       ? mountOf(thing.type, thing.details)
       : { slot: null, units: thing.units, face: 'front', half: null, depth: 'half', side: null };
   const units = Math.min(spec.size, mount.units);
-  const target = mountTargetAt(spec, faces, point, units, mount.half !== null);
+  const target = mountTargetAt(spec, faces, point, units, mount.half !== null, options.anchorY);
   if (!target) return null;
   const base = { rackId: rack.id, deviceId: thing.kind === 'device' ? ignoreId : null, face: target.face };
 
@@ -105,7 +121,20 @@ export function dropTarget(
   if (mount.units > spec.size) {
     return { ...place, slot: 0, fits: false, label: `${mount.units}U does not fit in a ${spec.size}U rack` };
   }
-  const want = { ...wantOf(mount), units, face: target.face, half: target.half };
+  const own = thing.kind === 'device' ? wantOf(mount) : itemWant({ kind: thing.item, units, face: target.face, half: target.half });
+  const want = { ...own, units, face: target.face, half: target.half };
+  // A small device dropped on a free half, beside a half-width device, takes that half there
+  // rather than the full width further away.
+  if (thing.kind === 'device' && target.half === null && canTakeHalf(thing.type)) {
+    const middle = equipmentLeft(spec, faces, target.face) + RACK_EQUIPMENT_PX[spec.width] / 2;
+    const half: RackHalf = point.x < middle ? 'left' : 'right';
+    if (
+      !fitsAt(spec, contents.blocks, want, target.slot, ignoreId) &&
+      fitsAt(spec, contents.blocks, { ...want, half }, target.slot, ignoreId)
+    ) {
+      return { ...place, half, fits: true, slot: target.slot, label: `${unitLabel(spec, target.slot, units)}, ${half} half` };
+    }
+  }
   const slot = nearestFreeSlot(spec, contents.blocks, want, target.slot, ignoreId);
   return slot === null
     ? { ...place, slot: target.slot, fits: false, label: `No free ${units}U ${where(place)}` }

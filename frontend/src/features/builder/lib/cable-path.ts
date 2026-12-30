@@ -113,22 +113,51 @@ export function outsideEnds(
   return { source: end(route.source, source), target: end(route.target, target) };
 }
 
-export type DrawnPath = { path: string; labelX: number; labelY: number };
+/**
+ * A cable as drawn: its path, and where its badge goes. `align` says which way
+ * the badge reaches from the point: a cable at a rack has its badge beside the
+ * rack, reaching away from it, so the rack never covers it.
+ */
+export type DrawnPath = { path: string; labelX: number; labelY: number; align?: 'left' | 'right' };
+
+/** Room between a rack's edge and the badge of one of its cables. */
+const BADGE_GAP = 6;
+
+/** The CSS transform that puts a cable's badge at its point, reaching the way `align` says. */
+export function labelTransform(drawn: DrawnPath): string {
+  const shift = drawn.align === 'left' ? '-100%' : drawn.align === 'right' ? '0%' : '-50%';
+  return `translate(${shift}, -50%) translate(${drawn.labelX}px,${drawn.labelY}px)`;
+}
+
+/** The badge of a cable leaving a rack: just outside the edge it leaves by, at that height. */
+function besideExit(leg: Leg): Pick<DrawnPath, 'labelX' | 'labelY' | 'align'> {
+  const outward = leg.side === 'left' ? -BADGE_GAP : BADGE_GAP;
+  return { labelX: leg.exit.x + outward, labelY: leg.exit.y, align: leg.side };
+}
 
 /**
  * The whole cable as one SVG path: inside a rack with rounded corners, the
  * part outside racks as the cable's own style drew it (`outside`, from exit to
- * exit), and the label in the middle of that part. Without a rack route the
- * cable is `outside` alone.
+ * exit). Its badge sits outside the rack: beside the exit it leaves by, or for
+ * a cable that stays in one rack beside the rack's nearer edge at the height
+ * of the cable's middle. Without a rack route the cable is `outside` alone.
  */
 export function rackCablePath(route: RackCableRoute | null, outside: DrawnPath | null): DrawnPath {
   if (!route) return outside ?? { path: '', labelX: 0, labelY: 0 };
   if (route.inside) {
     const middle = middleOf(route.points);
-    return { path: roundedPath(route.points, RACK_CORNER, 'M'), labelX: middle.x, labelY: middle.y };
+    const { box } = route;
+    const left = middle.x < box.x + box.width / 2;
+    return {
+      path: roundedPath(route.points, RACK_CORNER, 'M'),
+      labelX: left ? box.x - BADGE_GAP : box.x + box.width + BADGE_GAP,
+      labelY: middle.y,
+      align: left ? 'left' : 'right',
+    };
   }
   let path = route.source ? roundedPath(route.source.points, RACK_CORNER, 'M') : '';
   if (outside) path += route.source ? outside.path.replace(/^\s*M/, 'L') : outside.path;
   if (route.target) path += roundedPath(route.target.points.toReversed(), RACK_CORNER, 'L');
-  return { path, labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 };
+  const leg = route.source ?? route.target;
+  return { path, ...(leg ? besideExit(leg) : { labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 }) };
 }

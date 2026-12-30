@@ -1,14 +1,19 @@
 import type { HardwareNode } from '../../../../types';
 import {
+  RACK_DUCT_PX,
+  RACK_EQUIPMENT_PX,
   RACK_HEADER_PX,
   RACK_ITEM_KINDS,
+  RACK_UNIT_PX,
   elevationWidth,
+  equipmentLeft,
   faceLeft,
   mountOf,
   mountRect,
   mountTargetAt,
   rackBox,
   unitLabel,
+  unitTop,
   unitsRect,
   type Mount,
   type RackFace,
@@ -19,21 +24,26 @@ import {
   type Rect,
 } from '../../lib/rack/geometry';
 import { dropTarget, type RackDrop, type RackPlace } from '../../lib/rack/drop';
-import { fitsAt, nearestFreeSlot, rackContents, stripsClash, type RackContents } from '../../lib/rack/occupancy';
+import { fitsAt, itemWant, nearestFreeSlot, rackContents, stripsClash, type RackContents } from '../../lib/rack/occupancy';
 
 // The rack view's arithmetic, apart from React: which faces it shows, which
 // part of the rack card it crops, the zoom that fits, where a pointer lands in
-// rack-card coordinates, and where a key press moves something.
+// rack-card coordinates, where a unit cursor is, and where a key press moves
+// something.
 
-export const MIN_ZOOM = 0.75;
+/** The fit buttons go down to whatever shows the whole rack, but not below this. */
+export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 3;
-/** Both faces stand side by side when they fit the pane's width at least this large. */
+/** Both faces stand side by side when they fit the pane's width at least this large (fit width). */
 export const BOTH_FACES_ZOOM = 1.25;
-const ZOOM_STEPS = [0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+/** The view opens fitting the rack's height when the whole rack is readable at this zoom, else fitting its width up to 100%. */
+export const OVERVIEW_MIN_ZOOM = 0.45;
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 /** Room around the rack inside the scrolled area. */
 export const STAGE_PAD_PX = 16;
 
 export type FaceMode = 'auto' | 'front' | 'rear' | 'both';
+export type ZoomSetting = { fit: 'overview' | 'width' | 'height' } | { value: number };
 
 export const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
@@ -61,18 +71,58 @@ export function cropOf(spec: RackSpec, faces: readonly RackFace[], shown: readon
 /** The zoom at which `length` px of the rack fill `room` px of the pane. */
 export const fitZoom = (room: number, length: number) => clampZoom((room - 2 * STAGE_PAD_PX) / length);
 
-/** The faces drawn for a mode: 'auto' shows both when they fit at BOTH_FACES_ZOOM, else the front. */
-export function shownFaces(
+/** What the view draws: the faces, the crop of the rack card, the zoom, and which fit it follows. */
+export interface ViewLayout {
+  shown: RackFace[];
+  crop: Rect;
+  zoom: number;
+  fit: 'width' | 'height' | null;
+}
+
+/**
+ * The faces, crop and zoom for a face mode and a zoom setting in a pane of
+ * `pane` px. 'auto' shows both faces when they fit: at BOTH_FACES_ZOOM when the
+ * width is fitted (or the zoom is set), at the fitted zoom when the height is.
+ */
+export function viewLayout(
   mode: FaceMode,
+  setting: ZoomSetting,
   spec: RackSpec,
   faces: readonly RackFace[],
-  paneWidth: number,
-): RackFace[] {
-  if (faces.length < 2) return ['front'];
-  if (mode === 'front' || mode === 'rear') return [mode];
-  if (mode === 'both') return ['front', 'rear'];
-  const both = cropOf(spec, faces, faces);
-  return (paneWidth - 2 * STAGE_PAD_PX) / both.width >= BOTH_FACES_ZOOM ? ['front', 'rear'] : ['front'];
+  pane: { width: number; height: number },
+): ViewLayout {
+  const front = cropOf(spec, faces, ['front']);
+  const fit =
+    'value' in setting
+      ? null
+      : setting.fit === 'overview'
+        ? fitZoom(pane.height, front.height) >= OVERVIEW_MIN_ZOOM
+          ? 'height'
+          : 'width'
+        : setting.fit;
+  let shown: RackFace[];
+  if (faces.length < 2) shown = ['front'];
+  else if (mode === 'front' || mode === 'rear') shown = [mode];
+  else if (mode === 'both') shown = ['front', 'rear'];
+  else {
+    const both = cropOf(spec, faces, faces);
+    const fits =
+      fit === 'height'
+        ? both.width * fitZoom(pane.height, both.height) + 2 * STAGE_PAD_PX <= pane.width
+        : (pane.width - 2 * STAGE_PAD_PX) / both.width >= BOTH_FACES_ZOOM;
+    shown = fits ? ['front', 'rear'] : ['front'];
+  }
+  const crop = cropOf(spec, faces, shown);
+  const widthZoom = fitZoom(pane.width, crop.width);
+  const zoom =
+    'value' in setting
+      ? setting.value
+      : fit === 'height'
+        ? fitZoom(pane.height, crop.height)
+        : setting.fit === 'overview'
+          ? Math.min(1, widthZoom)
+          : widthZoom;
+  return { shown, crop, zoom, fit };
 }
 
 /** A point of the zoomed drawing, from the pointer: rack-card coordinates, as dropTarget wants them. */
@@ -91,17 +141,29 @@ export type ElevationThing =
   | { kind: 'device'; id: string; node: HardwareNode; mount: Mount & { slot: number }; rect: Rect; name: string }
   | { kind: 'item'; id: string; item: RackItem; rect: Rect; name: string };
 
-/** Every device and accessory with a place in the rack, where it is drawn. */
-export function elevationThings(spec: RackSpec, faces: readonly RackFace[], devices: readonly HardwareNode[]): ElevationThing[] {
+/** The place of a thing in its rack. */
+export function placeOf(thing: ElevationThing) {
+  return thing.kind === 'device'
+    ? thing.mount
+    : { slot: thing.item.slot, units: thing.item.units, face: thing.item.face, half: thing.item.half, side: null, depth: 'half' as const };
+}
+
+/** Every device and accessory with a place on the faces shown, where it is drawn. */
+export function elevationThings(
+  spec: RackSpec,
+  faces: readonly RackFace[],
+  shown: readonly RackFace[],
+  devices: readonly HardwareNode[],
+): ElevationThing[] {
   const things: ElevationThing[] = [];
   for (const item of spec.items) {
-    if (!faces.includes(item.face)) continue;
+    if (!shown.includes(item.face)) continue;
     things.push({ kind: 'item', id: item.id, item, rect: unitsRect(spec, faces, item), name: item.label });
   }
   for (const node of devices) {
     const mount = mountOf(node.type, node.details);
     const rect = mountRect(spec, faces, mount);
-    if (!rect || mount.slot === null) continue;
+    if (!rect || mount.slot === null || !shown.includes(mount.face)) continue;
     things.push({ kind: 'device', id: node.id, node, mount: { ...mount, slot: mount.slot }, rect, name: node.name });
   }
   return things;
@@ -109,40 +171,46 @@ export function elevationThings(spec: RackSpec, faces: readonly RackFace[], devi
 
 /** "Core switch, U24, front", "Pi, U5, front, left half", "PDU, U1–U24, rear, left channel". */
 export function accessibleName(spec: RackSpec, thing: ElevationThing): string {
-  const place =
-    thing.kind === 'device'
-      ? { slot: thing.mount.slot, units: thing.mount.units, face: thing.mount.face, half: thing.mount.half, side: thing.mount.side }
-      : { ...thing.item, side: null };
+  const place = placeOf(thing);
   const parts = [thing.name, unitLabel(spec, place.slot, place.units), place.face];
   if (place.side) parts.push(`${place.side} channel`);
   else if (place.half) parts.push(`${place.half} half`);
   return parts.join(', ');
 }
 
-/** What the pointer carries in the rack view. */
+/** What the pointer carries in the rack view. `anchorY`: how far below its top a thing of the rack is held. */
 export type Carried =
-  | { kind: 'device'; node: HardwareNode }
-  | { kind: 'item'; item: RackItem }
+  | { kind: 'device'; node: HardwareNode; anchorY?: number }
+  | { kind: 'item'; item: RackItem; anchorY?: number }
   | { kind: 'new-item'; itemKind: RackItemKind };
 
 /**
  * Where `carried` lands at `point` (rack-card coordinates), with the canvas's
- * preview and refusal text (dropTarget). A half-width accessory keeps its half
- * width: it goes to the half under the pointer.
+ * preview and refusal text (dropTarget). A thing of the rack keeps its grab
+ * offset (anchorY). A half-width accessory keeps its half width and goes to the
+ * half under the pointer; a small device over a free half takes that half
+ * (dropTarget's rule, as on the canvas).
  */
-export function dropOf(rack: HardwareNode, devices: readonly HardwareNode[], spec: RackSpec, faces: readonly RackFace[], point: { x: number; y: number }, carried: Carried): RackDrop | null {
-  if (carried.kind === 'device') {
-    const { node } = carried;
-    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id });
-  }
+export function dropOf(
+  rack: HardwareNode,
+  devices: readonly HardwareNode[],
+  spec: RackSpec,
+  faces: readonly RackFace[],
+  point: { x: number; y: number },
+  carried: Carried,
+): RackDrop | null {
   if (carried.kind === 'new-item') {
-    return dropTarget(rack, devices, point, { kind: 'item', units: RACK_ITEM_KINDS[carried.itemKind].units });
+    return dropTarget(rack, devices, point, { kind: 'item', item: carried.itemKind, units: RACK_ITEM_KINDS[carried.itemKind].units });
   }
-  const { item } = carried;
-  if (!item.half) return dropTarget(rack, devices, point, { kind: 'item', units: item.units, id: item.id });
-  const hit = mountTargetAt(spec, faces, point, item.units, true);
+  if (carried.kind === 'device') {
+    const { node, anchorY } = carried;
+    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id }, { anchorY });
+  }
+  const { item, anchorY } = carried;
+  if (!item.half) return dropTarget(rack, devices, point, { kind: 'item', item: item.kind, units: item.units, id: item.id }, { anchorY });
+  const hit = mountTargetAt(spec, faces, point, item.units, true, anchorY);
   if (!hit) return null;
-  const want = { units: item.units, face: hit.face, half: hit.half, depth: 'half' as const };
+  const want = itemWant({ kind: item.kind, units: item.units, face: hit.face, half: hit.half });
   const slot = nearestFreeSlot(spec, rackContents(spec, devices).blocks, want, hit.slot, item.id);
   const place = { rackId: rack.id, deviceId: null, face: hit.face, half: hit.half, side: null, units: item.units };
   return slot === null
@@ -150,15 +218,93 @@ export function dropOf(rack: HardwareNode, devices: readonly HardwareNode[], spe
     : { ...place, slot, fits: true, label: unitLabel(spec, slot, item.units) };
 }
 
-/** Where the cursor of the view is: a unit row on a face. */
+// ─── The unit cursor ───────────────────────────────────────────────────────
+
+/** A column of a face: a side channel (where a vertical PDU stands), or a half of the units. */
+export type CursorColumn = 'left-channel' | 'left' | 'right' | 'right-channel';
+const COLUMNS: CursorColumn[] = ['left-channel', 'left', 'right', 'right-channel'];
+
+/** Where the cursor of the view is: a unit row, on a face, in a column. */
 export interface UnitCursor {
   face: RackFace;
   slot: number;
+  column: CursorColumn;
 }
 
-/** Whether one full-width unit at `cursor` is free (nothing at that face, nor a full-depth device from the other). */
-export function unitIsFree(spec: RackSpec, contents: RackContents, cursor: UnitCursor): boolean {
-  return fitsAt(spec, contents.blocks, { units: 1, face: cursor.face, half: null, depth: 'half' }, cursor.slot);
+export const sameCursor = (a: UnitCursor | null, b: UnitCursor | null) =>
+  a === b || (!!a && !!b && a.face === b.face && a.slot === b.slot && a.column === b.column);
+
+/** The cursor under a point of the rack card, on a face shown; null outside the unit rows. */
+export function cursorAt(spec: RackSpec, faces: readonly RackFace[], shown: readonly RackFace[], point: { x: number; y: number }): UnitCursor | null {
+  const row = Math.floor((point.y - unitTop(0)) / RACK_UNIT_PX);
+  if (row < 0 || row >= spec.size) return null;
+  const face = shown.find(candidate => {
+    const left = faceLeft(spec, faces, candidate);
+    return point.x >= left && point.x < left + elevationWidth(spec.width);
+  });
+  if (!face) return null;
+  const x = point.x - faceLeft(spec, faces, face);
+  const column: CursorColumn =
+    x < RACK_DUCT_PX
+      ? 'left-channel'
+      : x >= elevationWidth(spec.width) - RACK_DUCT_PX
+        ? 'right-channel'
+        : point.x < equipmentLeft(spec, faces, face) + RACK_EQUIPMENT_PX[spec.width] / 2
+          ? 'left'
+          : 'right';
+  return { face, slot: row, column };
+}
+
+/** The cursor one column left or right, across the faces shown; the same cursor at the edge. */
+export function cursorSideways(cursor: UnitCursor, shown: readonly RackFace[], step: -1 | 1): UnitCursor {
+  const order = shown.flatMap(face => COLUMNS.map(column => ({ face, column })));
+  const at = order.findIndex(entry => entry.face === cursor.face && entry.column === cursor.column);
+  const next = order[Math.min(order.length - 1, Math.max(0, at + step))];
+  return { ...cursor, ...next };
+}
+
+/** The thing at the cursor: a strip in a channel, else what takes that half of the unit. */
+export function thingAt(things: readonly ElevationThing[], cursor: UnitCursor): ElevationThing | null {
+  const channel = cursor.column === 'left-channel' ? 'left' : cursor.column === 'right-channel' ? 'right' : null;
+  return (
+    things.find(thing => {
+      const place = placeOf(thing);
+      if (place.face !== cursor.face || cursor.slot < place.slot || cursor.slot >= place.slot + place.units) return false;
+      if (channel) return place.side === channel;
+      return !place.side && (place.half === null || place.half === cursor.column);
+    }) ?? null
+  );
+}
+
+/**
+ * What the "+" at the cursor adds to: the whole unit when it is free, else the
+ * cursor's half when that half is free; null in a channel or on taken units.
+ */
+export function freeAtCursor(spec: RackSpec, contents: RackContents, cursor: UnitCursor): { half: RackHalf | null } | null {
+  if (cursor.column === 'left-channel' || cursor.column === 'right-channel') return null;
+  const want = { kind: 'item' as const, units: 1, face: cursor.face, depth: 'half' as const };
+  if (fitsAt(spec, contents.blocks, { ...want, half: null }, cursor.slot)) return { half: null };
+  if (fitsAt(spec, contents.blocks, { ...want, half: cursor.column }, cursor.slot)) return { half: cursor.column };
+  return null;
+}
+
+/** The rack-card point at the middle of the cursor's column, `units` tall from its row: where a thing put there aims. */
+export function cursorPoint(spec: RackSpec, faces: readonly RackFace[], cursor: UnitCursor, half: RackHalf | null, units: number) {
+  const left = equipmentLeft(spec, faces, cursor.face);
+  const width = RACK_EQUIPMENT_PX[spec.width];
+  return {
+    x: half === 'left' ? left + width / 4 : half === 'right' ? left + (3 * width) / 4 : left + width / 2,
+    y: unitTop(cursor.slot) + (Math.min(units, spec.size) * RACK_UNIT_PX) / 2,
+  };
+}
+
+/** What the live region says of the cursor: "U12, front, left half: free". */
+export function cursorText(spec: RackSpec, things: readonly ElevationThing[], contents: RackContents, cursor: UnitCursor): string {
+  const column =
+    cursor.column === 'left-channel' ? 'left channel' : cursor.column === 'right-channel' ? 'right channel' : `${cursor.column} half`;
+  const thing = thingAt(things, cursor);
+  const what = thing ? thing.name : freeAtCursor(spec, contents, cursor) ? 'free' : 'empty';
+  return `${unitLabel(spec, cursor.slot, 1)}, ${cursor.face}, ${column}: ${what}`;
 }
 
 /**
@@ -168,16 +314,20 @@ export function unitIsFree(spec: RackSpec, contents: RackContents, cursor: UnitC
 export function steppedSlot(
   spec: RackSpec,
   contents: RackContents,
-  thing: { id: string; slot: number; units: number; face: RackFace; half: RackHalf | null; depth: 'full' | 'half'; side: 'left' | 'right' | null },
+  thing: { id: string; kind: 'device' | 'item'; itemKind?: RackItemKind; slot: number; units: number; face: RackFace; half: RackHalf | null; depth: 'full' | 'half'; side: 'left' | 'right' | null },
   direction: -1 | 1,
   step: number,
 ): number | null {
+  const want =
+    thing.kind === 'item' && thing.itemKind
+      ? itemWant({ kind: thing.itemKind, units: thing.units, face: thing.face, half: thing.half })
+      : { kind: thing.kind, units: thing.units, face: thing.face, half: thing.half, depth: thing.depth };
   const fits = (slot: number) =>
     thing.side
       ? slot >= 0 &&
         slot + thing.units <= spec.size &&
         contents.strips.every(strip => strip.id === thing.id || !stripsClash({ ...thing, side: thing.side!, slot }, strip))
-      : fitsAt(spec, contents.blocks, thing, slot, thing.id);
+      : fitsAt(spec, contents.blocks, want, slot, thing.id);
   const last = spec.size - thing.units;
   const first = Math.min(last, Math.max(0, thing.slot + direction * step));
   if (first === thing.slot) return null;

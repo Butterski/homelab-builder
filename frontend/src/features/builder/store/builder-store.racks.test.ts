@@ -25,6 +25,8 @@ vi.mock('../api/proposals', () => ({
 import { useBuilderStore, type ProposalPreviewState } from './builder-store';
 import { buildApi, type Build, type BuildNode } from '../api/builds';
 import { dropTarget } from '../lib/rack/drop';
+import { setDownBeside } from '../lib/rack/canvas';
+import { estimateNodeSize } from '../lib/layout/from-flow';
 import { rackCanvas } from '../lib/rack/view';
 import { mountRect, rackBox, rackSpecOf, unitNumber, type RackFace } from '../lib/rack/geometry';
 import { mountOf } from '../lib/rack/geometry';
@@ -342,12 +344,102 @@ describe('accessories', () => {
     expect(useBuilderStore.getState().selectedRackItem).toBeNull();
   });
 
-  it('take units a device then cannot have', () => {
-    useBuilderStore.getState().addRackItem(RACK, 'shelf', { slot: 4 });
+  it('take units a device then cannot have, except a shelf, which devices stand on', () => {
+    useBuilderStore.getState().addRackItem(RACK, 'blank', { slot: 4 });
     expect(useBuilderStore.getState().moveInRack(SWITCH, 'down')).toBeNull();
     expect(slotOf(SWITCH)).toBe(3);
     expect(useBuilderStore.getState().moveInRack(SWITCH, 'down')).toBeNull();
     expect(slotOf(SWITCH)).toBe(5);
+    useBuilderStore.getState().addRackItem(RACK, 'shelf', { slot: 6 });
+    expect(useBuilderStore.getState().moveInRack(SWITCH, 'down')).toBeNull();
+    expect(slotOf(SWITCH)).toBe(6);
+  });
+});
+
+/** Every two cards standing on their own that overlap, by name. */
+function overlapping(): string[] {
+  const { nodes, hardwareNodes } = useBuilderStore.getState();
+  const boxes = nodes
+    .filter(node => !node.parentId)
+    .map(node => {
+      const own = hardwareNodes.find(entry => entry.id === node.id)!;
+      const size = node.type === 'rack' ? (node.style as { width: number; height: number }) : estimateNodeSize(own);
+      return { name: own.name, x: node.position.x, y: node.position.y, width: size.width, height: size.height };
+    });
+  const pairs: string[] = [];
+  boxes.forEach((a, index) => {
+    for (const b of boxes.slice(index + 1)) {
+      if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
+        pairs.push(`${a.name} and ${b.name}`);
+      }
+    }
+  });
+  return pairs;
+}
+
+describe('room on the canvas', () => {
+  const frontWidth = rackBox(rackSpecOf({ rack_size: 12 }), ['front']).width;
+  const twoRacks = () => {
+    const build = rackBuild([
+      { id: 'rack-2', type: 'rack', name: 'Rack B', x: 100 + frontWidth + 40, y: 100, details: { rack_size: 12 } },
+      { id: 'pdu-1', type: 'pdu', name: 'PDU', x: 0, y: 0, parent_id: RACK, details: { rack_position: 6 } },
+    ]);
+    return { ...build, nodes: build.nodes?.filter(node => node.id !== PC) };
+  };
+
+  it('moves the rack beside just clear of a rack that grows a rear face, and only once', () => {
+    open(twoRacks());
+    const steps = useBuilderStore.getState().historyPast.length;
+    // The PDU goes to the rear of rack A: the rear face would reach into rack B.
+    expect(useBuilderStore.getState().updateMount('pdu-1', { face: 'rear' })).toBeNull();
+    const wide = rackBox(rackSpecOf({ rack_size: 12 }), ['front', 'rear']).width;
+    expect(flowNode('rack-2').position).toEqual({ x: 100 + wide + 24, y: 100 });
+    expect(device('rack-2')).toMatchObject({ x: 100 + wide + 24, y: 100 });
+    expect(overlapping()).toEqual([]);
+    expect(useBuilderStore.getState().historyPast).toHaveLength(steps + 1);
+    // Back to the front and to the rear again: rack B does not drift further.
+    expect(useBuilderStore.getState().updateMount('pdu-1', { face: 'front' })).toBeNull();
+    expect(useBuilderStore.getState().updateMount('pdu-1', { face: 'rear' })).toBeNull();
+    expect(device('rack-2')).toMatchObject({ x: 100 + wide + 24, y: 100 });
+    // Undoing the three edits puts rack B back where it stood.
+    useBuilderStore.getState().undo();
+    useBuilderStore.getState().undo();
+    useBuilderStore.getState().undo();
+    expect(device('rack-2')).toMatchObject({ x: 100 + frontWidth + 40, y: 100 });
+  });
+
+  it('sets three devices taken out side by side, clear of everything', () => {
+    const build = rackBuild([
+      { id: 'mini-1', type: 'minipc', name: 'Mini 1', x: 0, y: 0, parent_id: RACK, details: { rack_position: 4 } },
+      // In the way of what is set down beside rack A.
+      { id: 'rack-2', type: 'rack', name: 'Rack B', x: 100 + frontWidth + 300, y: 100, details: { rack_size: 6 } },
+    ]);
+    open({ ...build, nodes: build.nodes?.filter(node => node.id !== PC) });
+    for (const id of [SERVER, SWITCH, 'mini-1']) {
+      const { hardwareNodes } = useBuilderStore.getState();
+      const rest = hardwareNodes.filter(node => node.id !== id);
+      expect(useBuilderStore.getState().unmountDevice(id, setDownBeside(rest, device(RACK), 100 + device(id).y, device(id)))).toBeNull();
+    }
+    expect(overlapping()).toEqual([]);
+    for (const id of [SERVER, SWITCH, 'mini-1']) expect(device(id).x).toBeGreaterThan(100 + frontWidth);
+  });
+});
+
+describe('a panel dragged on the canvas', () => {
+  it('keeps its units while the pointer that holds it by its name wobbles', () => {
+    const rack = device(RACK);
+    const devices = useBuilderStore.getState().hardwareNodes.filter(node => node.parent_id === RACK);
+    const panel = flowNode(SERVER);
+    // Grabbed by its name, 10 px below the panel's top (as onNodeDragStart measures it).
+    const grab = { x: panel.position.x + 60, y: panel.position.y + 10 };
+    const anchorY = grab.y - panel.position.y;
+    const thing = { kind: 'device' as const, type: device(SERVER).type, details: device(SERVER).details, id: SERVER };
+    for (const dx of [-5, 0, 5]) {
+      for (const dy of [-3, -1, 0, 1, 3]) {
+        const drop = dropTarget(rack, devices, { x: grab.x + dx, y: grab.y + dy }, thing, { anchorY });
+        expect(drop).toMatchObject({ slot: 0, face: 'front', fits: true });
+      }
+    }
   });
 });
 

@@ -1,7 +1,6 @@
 import {
-  useEffect,
+  useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -11,38 +10,50 @@ import type { HardwareNode } from '../../../../types';
 import { cn } from '../../../../lib/utils';
 import { useBuilderStore } from '../../store/builder-store';
 import { DeviceFace, RackBackdrop, RackDropArt, RackItemPlate } from '../rack-art';
-import { panelGeometry, panelStatus } from '../rack-art-data';
+import { detailForZoom, panelGeometry, panelStatus } from '../rack-art-data';
 import {
+  RACK_EQUIPMENT_PX,
   RACK_UNIT_PX,
   equipmentLeft,
-  mountTargetAt,
   rackBox,
+  stripRect,
   unitLabel,
   unitTop,
   unitsRect,
   type RackFace,
+  type RackHalf,
   type RackSpec,
-  type Rect,
 } from '../../lib/rack/geometry';
+import type { RackDrop } from '../../lib/rack/drop';
 import { rackContents } from '../../lib/rack/occupancy';
 import type { RackView } from '../../lib/rack/view';
 import {
   STAGE_PAD_PX,
   accessibleName,
+  cursorAt,
+  cursorSideways,
+  cursorText,
+  freeAtCursor,
+  placeOf,
   rackPoint,
-  unitIsFree,
+  sameCursor,
+  thingAt,
   type Carried,
   type ElevationThing,
   type UnitCursor,
+  type ViewLayout,
 } from './rack-view-model';
 import { addAtCursor, removeThing, sideways, stepThing } from './rack-view-actions';
-import type { CarryState } from './use-carry';
 import { RackAddMenu } from './rack-add-menu';
+import { SelectedCableLabels, SelectedCables } from './selected-cables';
+import type { CableEnd } from './selected-cables-data';
 
 // The rack drawn large: the same pictures as the rack card (rack-art.tsx), in
-// rack-card coordinates, scaled by the zoom and cropped to the faces shown.
-// The pointer is divided by the zoom to land in those coordinates, so the drop
-// preview and its refusal text are the canvas's (dropTarget).
+// rack-card coordinates, scaled by the zoom and cropped to the faces shown;
+// only what is on those faces is drawn. The pointer is divided by the zoom to
+// land in those coordinates, so the drop preview and its refusal text are the
+// canvas's (dropTarget). The area never scrolls by itself: the scrolled box
+// around it does, and the pointer maths reads where the area really is.
 
 interface ElevationProps {
   rack: HardwareNode;
@@ -50,66 +61,80 @@ interface ElevationProps {
   tray: readonly HardwareNode[];
   spec: RackSpec;
   faces: RackFace[];
-  shown: readonly RackFace[];
+  layout: ViewLayout;
   view: RackView;
   things: ElevationThing[];
   selected: ElevationThing | null;
-  zoom: number;
-  crop: Rect;
   locked: boolean;
   /** Devices and accessories that take the same units as something else. */
   clashing: ReadonlySet<string>;
   cabled: ReadonlyMap<string, ReadonlySet<string>>;
   issues: ReadonlyMap<string, 'error' | 'warning'>;
+  portInfo: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** The cables of the selected device. */
+  cables: readonly CableEnd[];
   areaRef: RefObject<HTMLDivElement | null>;
-  carry: CarryState | null;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  /** What is being dragged over the rack would go here (a drag in the pane, or from the library). */
+  drop: RackDrop | null;
+  carriedId: string | null;
+  carrying: boolean;
+  /** A tray chip waiting for a unit: the next click on a free unit (or Enter) puts it there. */
+  armedName: string | null;
   onBegin: (carried: Carried, event: ReactPointerEvent, onClick: () => void) => void;
   onSelect: (thing: ElevationThing | null) => void;
-}
-
-const sameCursor = (a: UnitCursor | null, b: UnitCursor | null) => a === b || (!!a && !!b && a.face === b.face && a.slot === b.slot);
-
-/** The thing that takes the unit under the cursor on its face (a strip stands beside the units). */
-function thingAt(things: readonly ElevationThing[], cursor: UnitCursor): ElevationThing | null {
-  return (
-    things.find(thing => {
-      const place = thing.kind === 'device' ? thing.mount : { ...thing.item, side: null };
-      return !place.side && place.face === cursor.face && cursor.slot >= place.slot && cursor.slot < place.slot + place.units;
-    }) ?? null
-  );
+  onPlaceArmed: (cursor: UnitCursor, half: RackHalf | null) => void;
 }
 
 export function RackElevation(props: ElevationProps) {
-  const { rack, devices, tray, spec, faces, shown, view, things, selected, zoom, crop, locked, clashing, cabled, issues, areaRef, carry, onBegin, onSelect } = props;
+  const {
+    rack, devices, tray, spec, faces, layout, view, things, selected, locked, clashing, cabled, issues, portInfo, cables,
+    areaRef, scrollRef, drop, carriedId, carrying, armedName, onBegin, onSelect, onPlaceArmed,
+  } = props;
+  const { shown, crop, zoom } = layout;
   const simpleMode = useBuilderStore(state => state.simpleMode);
   const [cursor, setCursor] = useState<UnitCursor | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [announce, setAnnounce] = useState('');
   const box = rackBox(spec, faces);
   const contents = useMemo(() => rackContents(spec, devices), [spec, devices]);
-  const selectedRef = useRef<HTMLDivElement | null>(null);
+  const detail = detailForZoom(zoom);
   // A cursor on a face no longer shown is forgotten.
   const liveCursor = cursor && shown.includes(cursor.face) && cursor.slot < spec.size ? cursor : null;
-  const cursorFree = !!liveCursor && unitIsFree(spec, contents, liveCursor);
+  const free = liveCursor ? freeAtCursor(spec, contents, liveCursor) : null;
 
-  // What the keys moved stays in sight.
-  const selectedSlot = selected ? (selected.kind === 'device' ? selected.mount.slot : selected.item.slot) : null;
-  useEffect(() => {
-    selectedRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [selectedSlot, selected?.id]);
+  // What the keys moved, or what was picked on the canvas, comes into sight: the scrolled box moves, never the area.
+  const selectedPlace = selected ? placeOf(selected) : null;
+  const selectedKey = selected ? `${selected.id}:${selectedPlace!.slot}:${selectedPlace!.face}` : null;
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    const area = areaRef.current;
+    if (!selected || !scroller || !area) return;
+    const top = area.offsetTop + (selected.rect.y - crop.y) * zoom;
+    const bottom = top + selected.rect.height * zoom;
+    if (top < scroller.scrollTop) scroller.scrollTop = Math.max(0, top - 8);
+    else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight + 8;
+    const left = area.offsetLeft + (selected.rect.x - crop.x) * zoom;
+    const right = left + selected.rect.width * zoom;
+    if (left < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left - 8);
+    else if (right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = right - scroller.clientWidth + 8;
+    // Only when the selection or where it stands changes; the zoom and crop are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey]);
 
   const moveCursor = (next: UnitCursor | null) => {
     if (!menuOpen && !sameCursor(cursor, next)) setCursor(next);
   };
+  const moveCursorByKey = (next: UnitCursor) => {
+    setCursor(next);
+    setAnnounce(cursorText(spec, things, contents, next));
+  };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (carry || menuOpen) return;
+    if (carrying || menuOpen) return;
     const area = areaRef.current?.getBoundingClientRect();
     if (!area) return;
-    const point = rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop);
-    const hit = mountTargetAt(spec, faces, point, 1, false);
-    // Only over the unit rows: the header tray and the plinth add nothing.
-    const row = Math.floor((point.y - unitTop(0)) / RACK_UNIT_PX);
-    moveCursor(hit && shown.includes(hit.face) && row >= 0 && row < spec.size ? { face: hit.face, slot: row } : null);
+    moveCursor(cursorAt(spec, faces, shown, rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop)));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -121,7 +146,7 @@ export function RackElevation(props: ElevationProps) {
       event.preventDefault();
       event.stopPropagation();
     };
-    if (selected) {
+    if (selected && !armedName) {
       if (vertical) {
         handled();
         if (!locked && !event.repeat) stepThing(rack, devices, selected, vertical, step);
@@ -134,30 +159,41 @@ export function RackElevation(props: ElevationProps) {
       }
       return;
     }
-    const at = liveCursor ?? { face: shown[0], slot: 0 };
+    const at: UnitCursor = liveCursor ?? { face: shown[0], slot: 0, column: 'left' };
     if (vertical) {
       handled();
-      setCursor({ face: at.face, slot: liveCursor ? Math.min(spec.size - 1, Math.max(0, at.slot + vertical * step)) : 0 });
+      moveCursorByKey({ ...at, slot: liveCursor ? Math.min(spec.size - 1, Math.max(0, at.slot + vertical * step)) : 0 });
     } else if (horizontal) {
       handled();
-      const face: RackFace = horizontal === 'left' ? 'front' : 'rear';
-      if (shown.includes(face)) setCursor({ face, slot: at.slot });
-    } else if ((event.key === 'Enter' || event.key === ' ') && liveCursor) {
+      moveCursorByKey(cursorSideways(at, shown, horizontal === 'left' ? -1 : 1));
+    } else if (event.key === 'Enter' || event.key === ' ') {
       handled();
+      if (!liveCursor) {
+        moveCursorByKey(at);
+        return;
+      }
+      if (locked) return;
       const thing = thingAt(things, liveCursor);
-      if (thing) {
-        if (!locked) onSelect(thing);
-      } else if (!locked && cursorFree) setMenuOpen(true);
+      if (armedName) {
+        if (free) onPlaceArmed(liveCursor, free.half);
+      } else if (thing) onSelect(thing);
+      else if (free) setMenuOpen(true);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       handled();
     }
   };
 
   const toArea = (x: number, y: number) => ({ left: (x - crop.x) * zoom, top: (y - crop.y) * zoom });
-  const cursorRect = liveCursor ? unitsRect(spec, faces, { slot: liveCursor.slot, units: 1, face: liveCursor.face, half: null }) : null;
-  const plusAt = liveCursor ? toArea(equipmentLeft(spec, faces, liveCursor.face), unitTop(liveCursor.slot)) : null;
-  const where = liveCursor ? `${unitLabel(spec, liveCursor.slot, 1)}, ${liveCursor.face}` : '';
-  const carriedId = carry ? (carry.carried.kind === 'device' ? carry.carried.node.id : carry.carried.kind === 'item' ? carry.carried.item.id : null) : null;
+  const cursorRect = !liveCursor
+    ? null
+    : liveCursor.column === 'left-channel' || liveCursor.column === 'right-channel'
+      ? stripRect(spec, faces, { slot: liveCursor.slot, units: 1, face: liveCursor.face, side: liveCursor.column === 'left-channel' ? 'left' : 'right' })
+      : unitsRect(spec, faces, { slot: liveCursor.slot, units: 1, face: liveCursor.face, half: free ? free.half : liveCursor.column });
+  const plusAt =
+    liveCursor && free
+      ? toArea(equipmentLeft(spec, faces, liveCursor.face) + (free.half === 'right' ? RACK_EQUIPMENT_PX[spec.width] / 2 : 0), unitTop(liveCursor.slot))
+      : null;
+  const where = liveCursor ? `${unitLabel(spec, liveCursor.slot, 1)}, ${liveCursor.face}${free?.half ? `, ${free.half} half` : ''}` : '';
 
   return (
     <div
@@ -167,14 +203,21 @@ export function RackElevation(props: ElevationProps) {
       aria-describedby="rack-view-keys"
       tabIndex={0}
       data-rack-view-area=""
-      className={cn('rack-view-area', locked && 'is-locked', carry && 'is-carrying')}
+      className={cn('rack-view-area', locked && 'is-locked', carrying && 'is-carrying', armedName && 'is-armed')}
       style={{ width: crop.width * zoom, height: crop.height * zoom, margin: STAGE_PAD_PX }}
       onPointerMove={onPointerMove}
       onPointerLeave={() => moveCursor(null)}
       onPointerDown={event => {
-        // A press on the rack itself (not on a panel) clears the selection.
         const target = event.target instanceof Element ? event.target : null;
-        if (event.button === 0 && !locked && !target?.closest('.rack-view-thing, .rack-view-plus')) onSelect(null);
+        if (event.button !== 0 || locked || target?.closest('.rack-view-thing, .rack-view-plus')) return;
+        // A tray chip waiting for a unit goes to the free unit clicked.
+        if (armedName && liveCursor && free) {
+          event.preventDefault();
+          onPlaceArmed(liveCursor, free.half);
+          return;
+        }
+        // A press on the rack itself (not on a panel) clears the selection.
+        onSelect(null);
       }}
       onKeyDown={onKeyDown}
     >
@@ -186,10 +229,10 @@ export function RackElevation(props: ElevationProps) {
           transform: `scale(${zoom}) translate(${-crop.x}px, ${-crop.y}px)`,
         }}
       >
-        <RackBackdrop spec={spec} faces={faces} shadows={view.shadows} />
-        {cursorRect && !carry && (
+        <RackBackdrop spec={spec} faces={faces} shadows={view.shadows.filter(shadow => shown.includes(shadow.face))} />
+        {cursorRect && !carrying && (
           <span
-            className={cn('rack-view-cursor', !cursorFree && 'is-taken')}
+            className={cn('rack-view-cursor', !free && 'is-taken')}
             style={{ left: cursorRect.x, top: cursorRect.y, width: cursorRect.width, height: cursorRect.height }}
             aria-hidden
           />
@@ -200,12 +243,18 @@ export function RackElevation(props: ElevationProps) {
             'aria-label': accessibleName(spec, thing),
             'aria-pressed': isSelected,
             tabIndex: -1,
-            ref: isSelected ? selectedRef : undefined,
             onPointerDown: (event: ReactPointerEvent) => {
               if (locked) return;
               areaRef.current?.focus({ preventScroll: true });
-              onBegin(thing.kind === 'device' ? { kind: 'device', node: thing.node } : { kind: 'item', item: thing.item }, event, () =>
-                onSelect(thing),
+              // Held where it was grabbed: the thing keeps its units until the pointer has moved half a unit.
+              const area = areaRef.current?.getBoundingClientRect();
+              const anchorY = area
+                ? rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop).y - unitTop(placeOf(thing).slot)
+                : undefined;
+              onBegin(
+                thing.kind === 'device' ? { kind: 'device', node: thing.node, anchorY } : { kind: 'item', item: thing.item, anchorY },
+                event,
+                () => onSelect(thing),
               );
             },
           };
@@ -234,21 +283,29 @@ export function RackElevation(props: ElevationProps) {
               details={node.details}
               vms={node.vms}
               components={node.internal_components}
+              watts={node.power_draw}
               geometry={panelGeometry(node.type, node.details, spec.width, simpleMode)}
               status={panelStatus(node.type, node.details, node.vms, node.internal_components, issues.get(node.id))}
               clash={clashing.has(node.id)}
               cabled={cabled.get(node.id)}
+              portInfo={portInfo[node.id]}
+              detail={detail}
               selected={isSelected}
               className={cn('rack-view-thing', carriedId === thing.id && 'is-carried')}
               style={{ position: 'absolute', left: thing.rect.x, top: thing.rect.y }}
-              title={node.name}
               {...common}
             />
           );
         })}
-        {carry?.drop && <RackDropArt spec={spec} faces={faces} drop={carry.drop} />}
+        {selected?.kind === 'device' && !carrying && (
+          <SelectedCables spec={spec} faces={faces} zoom={zoom} things={things} device={selected} cables={cables} />
+        )}
+        {drop && <RackDropArt spec={spec} faces={faces} drop={drop} />}
       </div>
-      {liveCursor && cursorFree && !carry && !locked && plusAt && (
+      {selected?.kind === 'device' && !carrying && (
+        <SelectedCableLabels spec={spec} faces={faces} zoom={zoom} crop={crop} things={things} device={selected} cables={cables} />
+      )}
+      {liveCursor && free && !carrying && !locked && !armedName && plusAt && (
         <RackAddMenu
           where={where}
           tray={tray}
@@ -257,10 +314,13 @@ export function RackElevation(props: ElevationProps) {
             setMenuOpen(open);
             if (!open) areaRef.current?.focus({ preventScroll: true });
           }}
-          onChoose={choice => addAtCursor(rack, devices, liveCursor, choice)}
+          onChoose={choice => addAtCursor(rack, devices, liveCursor, free.half, choice)}
           style={{ left: plusAt.left + 4, top: plusAt.top + (RACK_UNIT_PX * zoom - 24) / 2 }}
         />
       )}
+      <div role="status" className="sr-only">
+        {announce}
+      </div>
     </div>
   );
 }

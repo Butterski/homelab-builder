@@ -81,3 +81,49 @@ func TestExportRackPlan_SameNamesDoNotInterleave(t *testing.T) {
 		t.Fatalf("racks of one name are listed one after the other, by id: %q", lines)
 	}
 }
+
+func TestShoppingListHasRackAccessories(t *testing.T) {
+	build := models.Build{Nodes: []models.Node{
+		{ID: uuid.New(), Type: "rack", Name: "Main rack", Details: json.RawMessage(`{"rack_size": 24, "rack_items": [
+			{"id": "a", "kind": "patch_panel", "position": 0},
+			{"id": "b", "kind": "blank", "position": 3},
+			{"id": "c", "kind": "blank", "position": 4},
+			{"id": "d", "kind": "shelf", "position": 10, "units": 2},
+			{"id": "e", "kind": "patch_panel", "position": 1, "ports": 48}]}`)},
+		{ID: uuid.New(), Type: "rack", Name: "Cabin rack", Details: json.RawMessage(`{"rack_size": 9, "rack_width": 10, "rack_items": [
+			{"id": "f", "kind": "blank", "position": 0}]}`)},
+		{ID: uuid.New(), Type: "rack", Name: "Old rack", Details: json.RawMessage(`{"rack_style": "classic"}`)},
+	}}
+	got := strings.ReplaceAll(string(exportShoppingList(build)), "\r\n", "\n")
+	for _, want := range []string{
+		"Patch panel,rack_accessory,\"1U, 24 ports\",1,,,Main rack\n",
+		"Patch panel,rack_accessory,\"1U, 48 ports\",1,,,Main rack\n",
+		"Shelf,rack_accessory,2U,1,,,Main rack\n",
+		"Blanking panel,rack_accessory,1U,3,,,Main rack; Cabin rack\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("shopping list lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Index(got, "Patch panel") > strings.Index(got, "Shelf") || strings.Index(got, "Shelf") > strings.Index(got, "Blanking") {
+		t.Errorf("accessories are listed patch panels, shelves, blanks:\n%s", got)
+	}
+}
+
+func TestValidateRacks_DeviceOnAShelf(t *testing.T) {
+	rackID := uuid.NewString()
+	nodes := []NodeDTO{
+		{ID: rackID, Type: "rack", Name: "Rack", Details: map[string]any{"rack_size": 6.0, "rack_items": []any{
+			map[string]any{"id": "sh", "kind": "shelf", "position": 2.0, "units": 2.0, "label": "Shelf"},
+		}}},
+		{ID: uuid.NewString(), Type: "minipc", Name: "Mini", ParentID: &rackID, Details: map[string]any{"rack_position": 2.0}},
+	}
+	if err := validateRacks(nodes, nil); err != nil {
+		t.Fatalf("a device stands on a shelf: %v", err)
+	}
+	items := nodes[0].Details["rack_items"].([]any)
+	nodes[0].Details["rack_items"] = append(items, map[string]any{"id": "bl", "kind": "blank", "position": 3.0, "label": "Vent"})
+	if err := validateRacks(nodes, nil); err == nil || !strings.Contains(err.Error(), "hold both Shelf and Vent") {
+		t.Fatalf("another accessory clashes with a shelf: %v", err)
+	}
+}

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
 vi.mock('@/features/builder/api/builds', () => ({ buildApi: {} }));
 vi.mock('@/features/builder/api/proposals', () => ({ proposalApi: {} }));
@@ -8,12 +10,15 @@ vi.mock('@/features/builder/api/proposals', () => ({ proposalApi: {} }));
 import type { HardwareNode } from '@/types';
 import { useBuilderStore, type ProposalPreviewState } from '@/features/builder/store/builder-store';
 import { useRackView } from '@/features/builder/store/rack-view';
+import { useLibraryPanel } from '@/features/builder/store/library-panel';
+import { noteLibraryDrag } from '@/features/builder/lib/rack/library-drag';
 import {
   RACK_EQUIPMENT_PX,
   RACK_HEADER_PX,
   RACK_UNIT_PX,
   elevationWidth,
   equipmentLeft,
+  faceLeft,
   mountOf,
   unitTop,
 } from '@/features/builder/lib/rack/geometry';
@@ -22,6 +27,9 @@ import { RackViewHost } from './rack-view-pane';
 const RACK = 'aaaaaaaa-0000-4000-8000-000000000001';
 const SWITCH = 'aaaaaaaa-0000-4000-8000-000000000002';
 const SERVER = 'aaaaaaaa-0000-4000-8000-000000000003';
+const OOB = 'aaaaaaaa-0000-4000-8000-000000000004';
+const NAS = 'aaaaaaaa-0000-4000-8000-000000000005';
+const MINI = 'aaaaaaaa-0000-4000-8000-000000000006';
 
 /** Where the elevation and the tray stand on the "screen" of the test. */
 const AREA = { left: 100, top: 50 };
@@ -36,27 +44,48 @@ const rack = (details: HardwareNode['details'] = {}): HardwareNode => ({
   details: { rack_size: 12, ...details },
 });
 
-function setUp(rackDetails?: HardwareNode['details']) {
+const mounted = (id: string, type: HardwareNode['type'], name: string, details: HardwareNode['details']): HardwareNode => ({
+  id,
+  type,
+  name,
+  x: 0,
+  y: 0,
+  parent_id: RACK,
+  details,
+});
+
+function setUp(rackDetails?: HardwareNode['details'], more: HardwareNode[] = []) {
   useBuilderStore.getState().clearCurrentBuild();
   useBuilderStore.setState({ currentBuildId: 'b1', currentRevision: 1, buildStatus: 'ready' });
   const store = useBuilderStore.getState();
   store.addHardware(rack(rackDetails));
-  store.addHardware({ id: SWITCH, type: 'switch', name: 'Core switch', x: 0, y: 0, parent_id: RACK, details: { rack_position: 0 } });
+  store.addHardware(mounted(SWITCH, 'switch', 'Core switch', { rack_position: 0 }));
   store.addHardware({ id: SERVER, type: 'server_v2', name: 'Spare server', x: 600, y: 0, details: {} });
+  for (const node of more) store.addHardware(node);
   useBuilderStore.setState({ historyPast: [], historyFuture: [] });
   useRackView.setState({ rackId: RACK });
-  return render(<RackViewHost />);
+  // My inventory is empty and never fetched.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(['inventory'], { items: [], limit: 0 });
+  return render(
+    <QueryClientProvider client={client}>
+      <RackViewHost />
+    </QueryClientProvider>,
+  );
 }
 
 const device = (id: string) => useBuilderStore.getState().hardwareNodes.find(node => node.id === id)!;
 const slotOf = (id: string) => mountOf(device(id).type, device(id).details).slot;
 const elevation = () => screen.getByRole('region', { name: 'Elevation of Main rack' });
 
-/** The pointer over the rack card point `point`, at `zoom`, with only the front drawn (crop x 0, y below the header). */
-const clientAt = (point: { x: number; y: number }, zoom: number) => ({
-  clientX: AREA.left + point.x * zoom,
+/** The pointer over the rack card point `point`, at `zoom`, with one face drawn from `cropX` (y below the header). */
+const clientAt = (point: { x: number; y: number }, zoom: number, cropX = 0) => ({
+  clientX: AREA.left + (point.x - cropX) * zoom,
   clientY: AREA.top + (point.y - RACK_HEADER_PX) * zoom,
 });
+const middleOf = (face: 'front' | 'rear', faces: ('front' | 'rear')[]) =>
+  equipmentLeft({ width: 19 }, faces, face) + RACK_EQUIPMENT_PX[19] / 2;
+const actualSize = () => fireEvent.click(screen.getByRole('button', { name: /set to 100%/ }));
 
 function drag(element: Element, from: { clientX: number; clientY: number }, to: { clientX: number; clientY: number }) {
   fireEvent.pointerDown(element, { button: 0, pointerId: 1, ...from });
@@ -67,6 +96,7 @@ function drag(element: Element, from: { clientX: number; clientY: number }, to: 
 
 beforeEach(() => {
   localStorage.clear();
+  useLibraryPanel.setState({ minimized: false, makingRoom: false });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const box = (left: number, top: number, width: number, height: number) =>
       ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
@@ -84,7 +114,7 @@ afterEach(() => {
 });
 
 describe('The rack view on the builder store', () => {
-  it('opens on a rack and closes with its button, Escape, and Ctrl+Shift+R', async () => {
+  it('opens on a rack and closes with its button, Escape, and R', async () => {
     setUp();
     expect(elevation()).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Core switch, U12, front' })).toBeInTheDocument();
@@ -95,7 +125,10 @@ describe('The rack view on the builder store', () => {
 
     // The shortcut opens the rack of the selected device.
     act(() => useBuilderStore.getState().selectNode(SWITCH));
+    // Not with a modifier: Ctrl+Shift+R stays the browser's.
     fireEvent.keyDown(window, { key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true });
+    expect(useRackView.getState().rackId).toBeNull();
+    fireEvent.keyDown(window, { key: 'r', code: 'KeyR' });
     expect(useRackView.getState().rackId).toBe(RACK);
 
     // Escape clears the selection first, then closes.
@@ -152,8 +185,8 @@ describe('The rack view on the builder store', () => {
     const out = device(SWITCH);
     expect(out.parent_id).toBeUndefined();
     expect(out.details?.rack_position).toBeUndefined();
-    // Beside the rack, on the canvas.
-    expect(out.x).toBe(elevationWidth(19) + 40);
+    // Beside the rack, on the canvas, clear of it.
+    expect(out.x).toBeGreaterThanOrEqual(elevationWidth(19));
     expect(within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Core switch/ })).toBeInTheDocument();
   });
 
@@ -200,10 +233,136 @@ describe('The rack view on the builder store', () => {
     expect(screen.getByRole('button', { name: 'Take out' })).toBeDisabled();
   });
 
-  it('offers the switch on a classic rack instead of the elevation', () => {
+  it('folds the library while the canvas is too narrow for it and the properties panel, and gives it back on close', () => {
+    // The window (1024 px) is the room: the pane takes 512, leaving the canvas 512 px.
+    setUp();
+    expect(useLibraryPanel.getState()).toMatchObject({ minimized: false, makingRoom: true });
+
+    // Unfolded by its owner, it stays unfolded while the pane is open.
+    act(() => useLibraryPanel.getState().setMinimized(false));
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize the rack view' }), { key: 'ArrowRight' });
+    expect(useLibraryPanel.getState().makingRoom).toBe(false);
+
+    act(() => useLibraryPanel.setState({ minimized: false, makingRoom: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close the rack view' }));
+    expect(useLibraryPanel.getState()).toMatchObject({ minimized: false, makingRoom: false });
+
+    // An owner who had folded it finds it folded again.
+    act(() => useLibraryPanel.getState().setMinimized(true));
+    act(() => useRackView.getState().open(RACK));
+    fireEvent.click(screen.getByRole('button', { name: 'Close the rack view' }));
+    expect(useLibraryPanel.getState()).toMatchObject({ minimized: true, makingRoom: false });
+  });
+
+  it('leaves the library alone when the canvas has room for both panels', () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1800);
+    setUp();
+    expect(useLibraryPanel.getState().makingRoom).toBe(false);
+  });
+
+  it('keeps a rear device at the rear: picking it shows the rear, and a drag of one unit stays there', () => {
+    setUp({}, [mounted(OOB, 'switch', 'OOB switch', { rack_position: 3, rack_face: 'rear' })]);
+    // The pane has no width here: only the front fits.
+    expect(screen.queryByRole('button', { name: /OOB switch/ })).toBeNull();
+    act(() => useBuilderStore.getState().selectNode(OOB));
+    const panel = screen.getByRole('button', { name: 'OOB switch, U9, rear' });
+    expect(screen.queryByRole('button', { name: /Core switch/ })).toBeNull();
+    actualSize();
+
+    const faces: ('front' | 'rear')[] = ['front', 'rear'];
+    const cropX = faceLeft({ width: 19 }, faces, 'rear');
+    const x = middleOf('rear', faces);
+    drag(panel, clientAt({ x, y: unitTop(3) + 10 }, 1, cropX), clientAt({ x, y: unitTop(4) + 10 }, 1, cropX));
+    expect(slotOf(OOB)).toBe(4);
+    expect(device(OOB).details?.rack_face).toBe('rear');
+  });
+
+  it('moves nothing on a wobbly click on the name of a 2U device', () => {
+    setUp({}, [mounted(NAS, 'nas', 'NAS', { rack_position: 4 })]);
+    actualSize();
+    const panel = screen.getByRole('button', { name: 'NAS, U7–U8, front' });
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(4) + 8 }, 1);
+    fireEvent.pointerDown(panel, { button: 0, pointerId: 1, ...at });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: at.clientX + 5, clientY: at.clientY + 3 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: at.clientX + 5, clientY: at.clientY + 3 });
+    expect(slotOf(NAS)).toBe(4);
+    expect(useBuilderStore.getState().historyPast).toHaveLength(0);
+  });
+
+  it('lets go of a drag on Escape, and the view stays open', () => {
+    setUp();
+    actualSize();
+    const panel = screen.getByRole('button', { name: 'Core switch, U12, front' });
+    const x = middleOf('front', ['front']);
+    fireEvent.pointerDown(panel, { button: 0, pointerId: 1, ...clientAt({ x, y: unitTop(0) + 18 }, 1) });
+    fireEvent.pointerMove(window, { pointerId: 1, ...clientAt({ x, y: unitTop(6) + 18 }, 1) });
+    fireEvent.keyDown(elevation(), { key: 'Escape' });
+    fireEvent.pointerUp(window, { pointerId: 1, ...clientAt({ x, y: unitTop(6) + 18 }, 1) });
+    expect(slotOf(SWITCH)).toBe(0);
+    expect(useRackView.getState().rackId).toBe(RACK);
+  });
+
+  it('mounts a device dropped from the library where the preview shows it', () => {
+    setUp();
+    actualSize();
+    noteLibraryDrag({ kind: 'device', type: 'switch' });
+    const scroller = elevation().parentElement!;
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(6) + 18 }, 1);
+    // jsdom has no DragEvent: the pointer's place is set on a plain event.
+    const dragEvent = (kind: 'dragOver' | 'drop', getData: (type: string) => string) => {
+      const event = createEvent[kind](scroller, { dataTransfer: { dropEffect: 'none', getData } });
+      Object.defineProperties(event, { clientX: { value: at.clientX }, clientY: { value: at.clientY } });
+      fireEvent(scroller, event);
+    };
+    dragEvent('dragOver', () => '');
+    expect(screen.getByText('U6')).toBeInTheDocument();
+    dragEvent('drop', type => (type === 'application/reactflow' ? 'switch' : ''));
+    const added = useBuilderStore.getState().hardwareNodes.find(node => node.type === 'switch' && node.id !== SWITCH);
+    expect(added).toMatchObject({ parent_id: RACK });
+    expect(mountOf('switch', added!.details).slot).toBe(6);
+  });
+
+  it('offers "+" on a free half beside a half-width device and adds there', async () => {
+    setUp({}, [mounted(MINI, 'minipc', 'Mini 1', { rack_position: 2, rack_half: 'left' })]);
+    const user = userEvent.setup();
+    elevation().focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowRight}{Enter}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Blanking panel' }));
+    expect(device(RACK).details?.rack_items).toEqual([expect.objectContaining({ kind: 'blank', position: 2, half: 'right' })]);
+  });
+
+  it('says where a device added at a unit went when it is taller', async () => {
+    const info = vi.spyOn(toast, 'info');
+    setUp();
+    const user = userEvent.setup();
+    elevation().focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await user.click(await screen.findByRole('menuitem', { name: /^NAS/ }));
+    const nas = useBuilderStore.getState().hardwareNodes.find(node => node.type === 'nas')!;
+    expect(mountOf('nas', nas.details).slot).toBe(1);
+    expect(info).toHaveBeenCalledWith('New NAS is 2U: put at U10–U11.');
+  });
+
+  it('puts a tray chip on the free unit clicked next', () => {
+    setUp();
+    actualSize();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    fireEvent.pointerDown(chip, { button: 0, pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(5) + 18 }, 1);
+    fireEvent.pointerMove(elevation(), at);
+    fireEvent.pointerDown(elevation(), { button: 0, ...at });
+    expect(device(SERVER).parent_id).toBe(RACK);
+    expect(mountOf('server_v2', device(SERVER).details).slot).toBe(5);
+    expect(useBuilderStore.getState().historyPast).toHaveLength(1);
+  });
+
+  it('offers the redraw on a classic rack instead of the elevation', () => {
     setUp({ rack_style: 'classic' });
-    expect(screen.getByText('Main rack still uses the classic view. Switch it to the new rack view to edit it here.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Switch to the new view' })).toBeEnabled();
+    expect(screen.getByText('Main rack is a classic rack. Redraw it to scale to edit it here.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Redraw to scale' })).toBeEnabled();
     expect(screen.queryByRole('region', { name: /Elevation/ })).toBeNull();
   });
 });

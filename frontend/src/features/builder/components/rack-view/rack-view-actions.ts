@@ -1,23 +1,36 @@
 import { toast } from 'sonner';
 import type { HardwareNode, HardwareType } from '../../../../types';
+import { withFreshChildIds } from '../../lib/hardware-instance';
 import { useBuilderStore } from '../../store/builder-store';
-import { besideRack } from '../../lib/rack/canvas';
+import { setDownBeside } from '../../lib/rack/canvas';
 import { dropTarget, type DropThing, type RackDrop } from '../../lib/rack/drop';
 import { placedDetails } from '../../lib/rack/edits';
 import {
-  RACK_EQUIPMENT_PX,
-  RACK_UNIT_PX,
-  equipmentLeft,
+  RACK_ITEM_KINDS,
+  isRackItemKind,
+  isRackable,
   mountOf,
   mountRect,
   rackSpecOf,
-  unitTop,
+  unitLabel,
   type RackFace,
+  type RackHalf,
   type RackItemKind,
 } from '../../lib/rack/geometry';
 import { facesOf, rackContents } from '../../lib/rack/occupancy';
+import { RACK_ITEM_DRAG, type LibraryDrag } from '../../lib/rack/library-drag';
 import { newToolNode } from '../../lib/toolbox-nodes';
-import { movedPlace, steppedSlot, type Carried, type ElevationThing, type UnitCursor } from './rack-view-model';
+import { placeDevice } from '../../../inventory/lib/place';
+import type { InventoryDragData } from '../../../inventory/lib/inventory';
+import {
+  cursorPoint,
+  movedPlace,
+  placeOf,
+  steppedSlot,
+  type Carried,
+  type ElevationThing,
+  type UnitCursor,
+} from './rack-view-model';
 
 // What the rack view changes, each through one store action (one undo step),
 // with the refusal shown as the canvas shows it. Nothing is written while the
@@ -42,12 +55,13 @@ function writable(): boolean {
 
 const refused = (drop: RackDrop, rack: HardwareNode) => `${drop.label} in ${rack.name}.`;
 
-/** Takes a device out of the rack: it is set down on the canvas beside the rack, at the height it had. */
+/** Takes a device out of the rack: it is set down on the canvas beside the rack, at the height it had, clear of every card. */
 export function takeOut(rack: HardwareNode, devices: readonly HardwareNode[], device: HardwareNode): void {
   if (!writable()) return;
   const spec = rackSpecOf(rack.details);
   const rect = mountRect(spec, facesOf(spec, devices), mountOf(device.type, device.details));
-  const error = useBuilderStore.getState().unmountDevice(device.id, besideRack(rack, devices, rack.y + (rect?.y ?? 0)));
+  const store = useBuilderStore.getState();
+  const error = store.unmountDevice(device.id, setDownBeside(store.hardwareNodes, rack, rack.y + (rect?.y ?? 0), device));
   if (error) toast.error(error);
 }
 
@@ -97,10 +111,7 @@ export function stepThing(rack: HardwareNode, devices: readonly HardwareNode[], 
   }
   const spec = rackSpecOf(rack.details);
   const contents = rackContents(spec, devices);
-  const place =
-    thing.kind === 'device'
-      ? { id: thing.id, ...thing.mount }
-      : { id: thing.id, slot: thing.item.slot, units: thing.item.units, face: thing.item.face, half: thing.item.half, depth: 'half' as const, side: null };
+  const place = { id: thing.id, kind: thing.kind, itemKind: thing.kind === 'item' ? thing.item.kind : undefined, ...placeOf(thing) };
   const slot = steppedSlot(spec, contents, place, direction, step);
   if (slot === null) {
     toast.info(`No free units ${direction < 0 ? 'above' : 'below'} ${thing.name}`);
@@ -147,7 +158,7 @@ export function sideways(rack: HardwareNode, thing: ElevationThing, toward: 'lef
 export function turnAround(rack: HardwareNode, thing: ElevationThing): void {
   if (!writable()) return;
   const store = useBuilderStore.getState();
-  const face: RackFace = (thing.kind === 'device' ? thing.mount.face : thing.item.face) === 'front' ? 'rear' : 'front';
+  const face: RackFace = placeOf(thing).face === 'front' ? 'rear' : 'front';
   const error = thing.kind === 'device' ? store.updateMount(thing.id, { face }) : store.updateRackItem(rack.id, thing.id, { face });
   if (error) toast.error(error);
 }
@@ -156,51 +167,169 @@ export function turnAround(rack: HardwareNode, thing: ElevationThing): void {
 export function nextHalf(rack: HardwareNode, thing: ElevationThing): void {
   if (!writable()) return;
   const store = useBuilderStore.getState();
-  const half = thing.kind === 'device' ? thing.mount.half : thing.item.half;
+  const half = placeOf(thing).half;
   const next = half === null ? 'left' : half === 'left' ? 'right' : null;
   const error = thing.kind === 'device' ? store.updateMount(thing.id, { half: next }) : store.updateRackItem(rack.id, thing.id, { half: next });
   if (error) toast.error(error);
 }
 
-/** The drop of a device of `units` whose top is at the cursor's unit (the nearest free units to it). */
-function dropAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, thing: DropThing): RackDrop | null {
+/** Renames a device or an accessory of the rack. */
+export function rename(rack: HardwareNode, thing: ElevationThing, name: string): void {
+  if (!writable()) return;
+  const store = useBuilderStore.getState();
+  const trimmed = name.trim();
+  if (thing.kind === 'item') {
+    const error = store.updateRackItem(rack.id, thing.id, { label: trimmed });
+    if (error) toast.error(error);
+  } else if (trimmed && trimmed !== thing.node.name) {
+    store.updateHardware(thing.id, { name: trimmed });
+  }
+}
+
+/**
+ * Where a thing put at the cursor goes: its top at the cursor's unit, in the
+ * cursor's half when only that half is free, else the nearest free units.
+ */
+function dropAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, half: RackHalf | null, thing: DropThing): RackDrop | null {
   const spec = rackSpecOf(rack.details);
   const faces = facesOf(spec, devices);
   const units = thing.kind === 'device' ? mountOf(thing.type, thing.details).units : thing.units;
-  const point = {
-    x: equipmentLeft(spec, faces, cursor.face) + RACK_EQUIPMENT_PX[spec.width] / 2,
-    y: unitTop(cursor.slot) + (Math.min(units, spec.size) * RACK_UNIT_PX) / 2,
-  };
-  return dropTarget(rack, devices, point, thing);
+  // Aimed at the free half: a small device takes it (dropTarget), a large one finds its full width.
+  return dropTarget(rack, devices, cursorPoint(spec, faces, cursor, half, units), thing);
+}
+
+/** Says where a thing put at a unit went when that is not just there: "NAS is 2U: put at U23–U24". */
+function sayWhere(name: string, cursor: UnitCursor, drop: RackDrop, rack: HardwareNode) {
+  const spec = rackSpecOf(rack.details);
+  if (drop.slot === cursor.slot && drop.units === 1 && drop.face === cursor.face) return;
+  const at = unitLabel(spec, drop.slot, drop.units);
+  const moved = drop.slot > cursor.slot || drop.slot + drop.units <= cursor.slot || drop.face !== cursor.face;
+  toast.info(
+    moved
+      ? `${unitLabel(spec, cursor.slot, 1)} has no room for ${name} (${drop.units}U): put at ${at}${drop.face !== cursor.face ? `, ${drop.face}` : ''}.`
+      : `${name} is ${drop.units}U: put at ${at}.`,
+  );
 }
 
 export type AddChoice =
   | { kind: 'item'; itemKind: RackItemKind }
   | { kind: 'tray'; device: HardwareNode }
+  | { kind: 'inventory'; data: InventoryDragData }
   | { kind: 'new'; type: HardwareType; name: string };
 
-/** What the "+" menu of a free unit adds there: an accessory, a device from the tray, or a new device (added and mounted in one step). */
-export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, choice: AddChoice): void {
+/**
+ * What the "+" menu of a free unit (or a tray chip put there) adds: an
+ * accessory, a device from the tray, an owned device from the inventory, or a
+ * new device, added and mounted in one step. It says where it went when that
+ * is not exactly the unit, and why when it fits nowhere.
+ */
+export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, half: RackHalf | null, choice: AddChoice): void {
   if (!writable()) return;
   const store = useBuilderStore.getState();
   if (choice.kind === 'item') {
-    const error = store.addRackItem(rack.id, choice.itemKind, { slot: cursor.slot, face: cursor.face });
+    const error = store.addRackItem(rack.id, choice.itemKind, { slot: cursor.slot, face: cursor.face, half });
     if (error) toast.error(error);
     return;
   }
-  if (choice.kind === 'tray') {
-    const { device } = choice;
-    const drop = dropAtCursor(rack, devices, cursor, { kind: 'device', type: device.type, details: device.details, id: device.id });
-    if (drop) putDown(rack, devices, { kind: 'device', node: device }, drop);
+  const subject =
+    choice.kind === 'tray'
+      ? { name: choice.device.name, thing: { kind: 'device', type: choice.device.type, details: choice.device.details, id: choice.device.id } as DropThing }
+      : choice.kind === 'inventory'
+        ? { name: choice.data.name, thing: { kind: 'device', type: choice.data.type, details: choice.data.details } as DropThing }
+        : { name: choice.name, thing: { kind: 'device', type: choice.type, details: {} } as DropThing };
+  const drop = dropAtCursor(rack, devices, cursor, half, subject.thing);
+  if (!drop) {
+    toast.error(`${subject.name} cannot be mounted in a rack.`);
     return;
   }
-  const node = newToolNode(choice.type, { name: choice.name }, { x: rack.x, y: rack.y });
-  const drop = dropAtCursor(rack, devices, cursor, { kind: 'device', type: node.type, details: node.details });
-  if (!drop) return;
   if (!drop.fits) {
     toast.error(refused(drop, rack));
     return;
   }
-  store.addHardware({ ...node, parent_id: rack.id, details: placedDetails(node.details, drop) });
+  if (choice.kind === 'tray') {
+    putDown(rack, devices, { kind: 'device', node: choice.device }, drop);
+  } else if (choice.kind === 'inventory') {
+    const result = placeDevice(choice.data, { x: rack.x, y: rack.y }, { parent_id: rack.id, details: placedDetails(choice.data.details, drop) });
+    if (!result.ok) {
+      toast.info(result.message);
+      return;
+    }
+  } else {
+    const node = newToolNode(choice.type, { name: choice.name }, { x: rack.x, y: rack.y });
+    store.addHardware({ ...node, parent_id: rack.id, details: placedDetails(node.details, drop) });
+    store.selectNode(node.id);
+  }
+  sayWhere(subject.name, cursor, drop, rack);
+}
+
+/** What the library (or My inventory) is dragging, as a thing a rack takes; null for anything else. */
+export function libraryDropThing(drag: LibraryDrag): DropThing | null {
+  if (drag.kind === 'item') return { kind: 'item', item: drag.itemKind, units: RACK_ITEM_KINDS[drag.itemKind].units };
+  return isRackable(drag.type) ? { kind: 'device', type: drag.type, details: drag.details } : null;
+}
+
+/**
+ * A drop from the library or My inventory onto the rack view, at `drop` (what
+ * the preview showed). An accessory is added; a device from the library is
+ * added and mounted; an owned device is placed from the inventory and mounted;
+ * a service or a part is not for a rack and says so.
+ */
+export function dropFromLibrary(rack: HardwareNode, data: DataTransfer, drop: RackDrop | null): void {
+  if (!writable()) return;
+  const store = useBuilderStore.getState();
+  const itemText = data.getData(RACK_ITEM_DRAG);
+  if (itemText) {
+    let item: { kind?: unknown; ports?: unknown } = {};
+    try {
+      item = JSON.parse(itemText);
+    } catch {
+      return;
+    }
+    if (!isRackItemKind(item.kind)) return;
+    if (!drop?.fits) {
+      toast.error(drop ? refused(drop, rack) : `There is no room for it in ${rack.name}.`);
+      return;
+    }
+    const error = store.addRackItem(rack.id, item.kind, {
+      slot: drop.slot,
+      face: drop.face,
+      half: drop.half,
+      ...(typeof item.ports === 'number' ? { ports: item.ports } : {}),
+    });
+    if (error) toast.error(error);
+    return;
+  }
+  if (data.getData('service-drag') === 'true') {
+    toast.info('A service goes onto a device on the canvas, not into the units of a rack.');
+    return;
+  }
+  let dropped: (Partial<HardwareNode> & { type?: HardwareType; inventory?: InventoryDragData['inventory'] }) | null = null;
+  const json = data.getData('application/reactflow-data');
+  const type = data.getData('application/reactflow') as HardwareType;
+  try {
+    dropped = json ? JSON.parse(json) : type ? { type, name: `New ${type.replace('_', ' ')}` } : null;
+  } catch {
+    dropped = null;
+  }
+  if (!dropped?.type) return;
+  if (!isRackable(dropped.type)) {
+    toast.info(`${dropped.name ?? 'It'} does not go into the units of a rack: drop it on the canvas.`);
+    return;
+  }
+  if (!drop?.fits) {
+    toast.error(drop ? refused(drop, rack) : `There is no room for it in ${rack.name}.`);
+    return;
+  }
+  const mounted = { parent_id: rack.id, details: placedDetails(dropped.details, drop) };
+  if (dropped.inventory) {
+    const result = placeDevice(dropped as InventoryDragData, { x: rack.x, y: rack.y }, mounted);
+    if (!result.ok) toast.info(result.message);
+    return;
+  }
+  const node = withFreshChildIds({
+    ...newToolNode(dropped.type, dropped, { x: rack.x, y: rack.y }),
+    ...mounted,
+  });
+  store.addHardware(node);
   store.selectNode(node.id);
 }

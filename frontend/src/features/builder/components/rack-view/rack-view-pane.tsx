@@ -1,46 +1,75 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
+import type { Edge } from '@xyflow/react';
 import { toast } from 'sonner';
+import type { HardwareNode, HardwareNodeValidationIssue } from '../../../../types';
 import { useBuilderStore } from '../../store/builder-store';
 import { useRackView } from '../../store/rack-view';
+import { LIBRARY_AND_PROPERTIES_PX, useLibraryPanel } from '../../store/library-panel';
 import { ResizableAside } from '../side-panel-shell';
-import { rackFigures } from '../rack-art-data';
+import { portInfoOf } from '../rack-art-data';
 import { rackCanvas } from '../../lib/rack/view';
-import { firstPlaceFor } from '../../lib/rack/edits';
-import { isClassicRack, rackSpecOf, type RackFace, type RackItemKind } from '../../lib/rack/geometry';
-import { switchToNewView } from '../../lib/rack/switch-view';
-import type { Edge } from '@xyflow/react';
-import type { HardwareNode, HardwareNodeValidationIssue } from '../../../../types';
+import { dropTarget, sameDrop, type RackDrop } from '../../lib/rack/drop';
+import { libraryDrag, noteLibraryDrag } from '../../lib/rack/library-drag';
+import { RACK_ITEM_KINDS, isClassicRack, rackSpecOf, type RackFace, type RackHalf } from '../../lib/rack/geometry';
+import { redrawToScale } from '../../lib/rack/switch-view';
 import {
   clampZoom,
-  cropOf,
   dropOf,
   elevationThings,
-  fitZoom,
+  placeOf,
   rackPoint,
-  shownFaces,
+  viewLayout,
   zoomStep,
+  type Carried,
   type ElevationThing,
   type FaceMode,
+  type UnitCursor,
+  type ViewLayout,
+  type ZoomSetting,
 } from './rack-view-model';
-import { nextHalf, putDown, removeThing, sideways, stepThing, turnAround } from './rack-view-actions';
+import {
+  addAtCursor,
+  dropFromLibrary,
+  libraryDropThing,
+  nextHalf,
+  putDown,
+  removeThing,
+  rename,
+  sideways,
+  stepThing,
+  turnAround,
+} from './rack-view-actions';
 import { useRackViewData, useRackViewLock } from './use-rack-view-data';
 import { useRackViewShortcut } from './use-rack-view-shortcut';
 import { useCarry } from './use-carry';
-import { RackViewHeader, type ZoomSetting } from './rack-view-header';
+import { RackViewHeader } from './rack-view-header';
 import { RackElevation } from './rack-elevation';
 import { RackSelectionStrip } from './rack-selection-strip';
 import { RackViewTray } from './rack-view-tray';
+import { cablesOfSelector } from './selected-cables-data';
 
 // The rack view: the builder split in two, the canvas on the left and one rack
 // drawn large on the right, where it is edited lightly. It reads the store
-// through narrow selectors (use-rack-view-data.ts) and writes only through
-// the store's rack actions, one undo step each.
+// through narrow selectors (use-rack-view-data.ts and the selectors below) and
+// writes only through the store's rack actions, one undo step each.
 
 /** The rack view never leaves the canvas narrower than this. */
 const CANVAS_MIN_PX = 360;
 const PANE_MIN_PX = 420;
 const FRONT_ONLY: RackFace[] = ['front'];
+const NO_CABLES: never[] = [];
 
 /** Mounted by the builder for as long as it is open: the shortcut, and the pane while a rack is shown. */
 export const RackViewHost = memo(function RackViewHost() {
@@ -49,15 +78,29 @@ export const RackViewHost = memo(function RackViewHost() {
   return rackId ? <RackViewPane key={rackId} rackId={rackId} /> : null;
 });
 
-/** The cabled handles and the worst issue of the rack's devices, as one string: equal while nothing of them changes. */
+type GraphState = { edges: Edge[]; hardwareNodes: HardwareNode[]; validationIssues: HardwareNodeValidationIssue[] };
+
+/**
+ * What the rack's devices show of the cables and checks around them: cabled
+ * handles, the worst issue, and the port tooltips. Worked out when the cables,
+ * devices or issues change (never on a drag frame) and handed back as the same
+ * object while it is the same for these devices.
+ */
 function extrasSelector(ids: ReadonlySet<string>) {
   let edges: unknown = null;
+  let nodes: unknown = null;
   let issues: unknown = null;
   let key = '';
-  return (state: { edges: Edge[]; validationIssues: HardwareNodeValidationIssue[] }) => {
-    if (state.edges === edges && state.validationIssues === issues) return key;
+  let last = {
+    cabled: new Map<string, ReadonlySet<string>>(),
+    issues: new Map<string, 'error' | 'warning'>(),
+    portInfo: {} as Record<string, Readonly<Record<string, string>>>,
+  };
+  return (state: GraphState) => {
+    if (state.edges === edges && state.validationIssues === issues && state.hardwareNodes === nodes) return last;
     edges = state.edges;
     issues = state.validationIssues;
+    nodes = state.hardwareNodes;
     const cabled = new Map<string, Set<string>>();
     const add = (id: string, handle: string | null | undefined) => {
       if (!handle || !ids.has(id)) return;
@@ -69,35 +112,60 @@ function extrasSelector(ids: ReadonlySet<string>) {
       add(edge.source, edge.sourceHandle);
       add(edge.target, edge.targetHandle);
     }
-    const levels: Record<string, 'error' | 'warning'> = {};
+    const levels = new Map<string, 'error' | 'warning'>();
     for (const issue of state.validationIssues) {
       if (!issue.node_id || !ids.has(issue.node_id)) continue;
-      if (issue.type === 'error') levels[issue.node_id] = 'error';
-      else if (issue.type === 'warning' && !levels[issue.node_id]) levels[issue.node_id] = 'warning';
+      if (issue.type === 'error') levels.set(issue.node_id, 'error');
+      else if (issue.type === 'warning' && !levels.has(issue.node_id)) levels.set(issue.node_id, 'warning');
     }
-    key = JSON.stringify({
+    const info = portInfoOf(state.hardwareNodes, state.edges);
+    const portInfo: Record<string, Readonly<Record<string, string>>> = {};
+    const infoKeys: string[] = [];
+    for (const id of ids) {
+      const entry = info.get(id);
+      if (!entry) continue;
+      portInfo[id] = entry.labels;
+      infoKeys.push(`${id}\n${entry.key}`);
+    }
+    const next = JSON.stringify({
       cabled: [...cabled].map(([id, set]) => [id, [...set].sort()]).sort(),
-      levels: Object.entries(levels).sort(),
+      levels: [...levels].sort(),
+      info: infoKeys.sort(),
     });
-    return key;
+    if (next !== key) {
+      key = next;
+      last = { cabled, issues: levels, portInfo };
+    }
+    return last;
   };
 }
 
 function useDeviceExtras(devices: readonly HardwareNode[]) {
   const idsKey = devices.map(device => device.id).join(',');
   const selector = useMemo(() => extrasSelector(new Set(idsKey ? idsKey.split(',') : [])), [idsKey]);
-  const key = useBuilderStore(selector);
-  return useMemo(() => {
-    const parsed = JSON.parse(key || '{"cabled":[],"levels":[]}') as {
-      cabled: Array<[string, string[]]>;
-      levels: Array<[string, 'error' | 'warning']>;
-    };
-    return {
-      cabled: new Map(parsed.cabled.map(([id, handles]) => [id, new Set(handles)] as const)),
-      issues: new Map(parsed.levels),
-    };
-  }, [key]);
+  return useBuilderStore(selector);
 }
+
+/**
+ * While the pane leaves the canvas too narrow for the library and the
+ * properties panel side by side, the library is folded; it comes back as the
+ * owner left it when there is room again or the pane closes. It is folded again
+ * only when the canvas becomes too narrow anew, so an owner who unfolds it keeps it.
+ */
+function useMakeRoomForPanels() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    useLibraryPanel.getState().setMakingRoom(narrow);
+  }, [narrow]);
+  useEffect(() => () => useLibraryPanel.getState().setMakingRoom(false), []);
+  return useCallback(
+    ({ width, room }: { width: number; room: number }) => setNarrow(room - width < LIBRARY_AND_PROPERTIES_PX),
+    [],
+  );
+}
+
+/** What waits on a tray chip for a free unit. */
+type Armed = { kind: 'device'; node: HardwareNode } | { kind: 'new-item'; itemKind: Extract<Carried, { kind: 'new-item' }>['itemKind'] };
 
 function RackViewPane({ rackId }: { rackId: string }) {
   const { rack, devices, tray, racks } = useRackViewData(rackId);
@@ -109,7 +177,8 @@ function RackViewPane({ rackId }: { rackId: string }) {
   );
   const close = useRackView(state => state.close);
   const open = useRackView(state => state.open);
-  const { cabled, issues } = useDeviceExtras(devices);
+  const { cabled, issues, portInfo } = useDeviceExtras(devices);
+  const onLayout = useMakeRoomForPanels();
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -117,9 +186,14 @@ function RackViewPane({ rackId }: { rackId: string }) {
   const ghostRef = useRef<HTMLDivElement>(null);
   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 });
   const [faceMode, setFaceMode] = useState<FaceMode>('auto');
-  const [zoomSetting, setZoomSetting] = useState<ZoomSetting>({ fit: 'width' });
+  const [zoomSetting, setZoomSetting] = useState<ZoomSetting>({ fit: 'overview' });
+  const [armed, setArmed] = useState<Armed | null>(null);
+  const [libraryDrop, setLibraryDrop] = useState<RackDrop | null>(null);
 
-  // The size of the scrolled area decides the zoom that fits.
+  const spec = useMemo(() => rackSpecOf(rack?.details), [rack?.details]);
+  const classic = !!rack && isClassicRack(rack.details);
+
+  // The size of the scrolled area decides the zoom that fits; it is there again once a classic rack is redrawn.
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -134,47 +208,73 @@ function RackViewPane({ rackId }: { rackId: string }) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [rack?.id]);
+  }, [rack?.id, classic]);
 
-  const spec = useMemo(() => rackSpecOf(rack?.details), [rack?.details]);
-  const classic = !!rack && isClassicRack(rack.details);
-  const drawn = useMemo(
-    () => (rack ? rackCanvas([rack, ...devices]) : null),
-    [rack, devices],
-  );
+  const drawn = useMemo(() => (rack ? rackCanvas([rack, ...devices]) : null), [rack, devices]);
   const view = rack ? drawn?.racks.get(rack.id) : undefined;
-  const faces = view?.faces ?? FRONT_ONLY;
-  const shown = shownFaces(faceMode, spec, faces, paneSize.width);
-  const crop = cropOf(spec, faces, shown);
-  const zoom =
-    'value' in zoomSetting
-      ? zoomSetting.value
-      : zoomSetting.fit === 'width'
-        ? fitZoom(paneSize.width, crop.width)
-        : fitZoom(paneSize.height, crop.height);
-  const things = useMemo(() => elevationThings(spec, faces, devices), [spec, faces, devices]);
+  const faces = useMemo(() => view?.faces ?? FRONT_ONLY, [view]);
+  const liveLayout = viewLayout(faceMode, zoomSetting, spec, faces, paneSize);
+  const allThings = useMemo(() => elevationThings(spec, faces, faces, devices), [spec, faces, devices]);
+  const selectedAll: ElevationThing | null =
+    (pickedItem
+      ? allThings.find(thing => thing.kind === 'item' && thing.id === pickedItem)
+      : allThings.find(thing => thing.kind === 'device' && thing.id === selectedNodeId)) ?? null;
+
+  // The face shown follows the selection: a device picked at the rear, or sent
+  // there, shows the rear (both faces when they fit).
+  const selectedFace = selectedAll ? placeOf(selectedAll).face : null;
+  const followKey = selectedAll ? `${selectedAll.id}:${selectedFace}` : null;
+  const [followed, setFollowed] = useState(followKey);
+  if (followKey !== followed) {
+    setFollowed(followKey);
+    if (selectedFace && !liveLayout.shown.includes(selectedFace)) {
+      const both = viewLayout('auto', zoomSetting, spec, faces, paneSize).shown.length > 1;
+      setFaceMode(both ? 'both' : selectedFace);
+    }
+  }
+
+  const cablesSelector = useMemo(() => cablesOfSelector(selectedAll?.kind === 'device' ? selectedAll.id : null), [selectedAll?.kind, selectedAll?.id]);
+  const selectedCables = useBuilderStore(cablesSelector);
+
+  const { carry, begin } = useCarry<ViewLayout>({
+    areaRef,
+    trayRef,
+    ghostRef,
+    scrollRef,
+    dropAt: (client, carried, layout) => {
+      const area = areaRef.current?.getBoundingClientRect();
+      if (!rack || !area) return null;
+      return dropOf(rack, devices, spec, faces, rackPoint(client, area, layout.zoom, layout.crop), carried);
+    },
+    finish: (carried, target) => {
+      if (rack) putDown(rack, devices, carried, target);
+    },
+  });
+  // While something is carried the view keeps the faces and zoom it had when the drag began.
+  const layout = carry?.view ?? liveLayout;
+  const things = useMemo(
+    () => allThings.filter(thing => layout.shown.includes(placeOf(thing).face)),
+    [allThings, layout.shown],
+  );
+  const selected = selectedAll && layout.shown.includes(placeOf(selectedAll).face) ? selectedAll : null;
   const clashing = useMemo(() => {
     const ids = new Set(view?.clashIds ?? []);
     for (const [id, panel] of drawn?.panels ?? []) if (panel.clash) ids.add(id);
     return ids;
   }, [view, drawn]);
-  const selected: ElevationThing | null =
-    (pickedItem
-      ? things.find(thing => thing.kind === 'item' && thing.id === pickedItem)
-      : things.find(thing => thing.kind === 'device' && thing.id === selectedNodeId)) ?? null;
 
   // Ctrl+wheel zooms about the pointer; the wheel alone scrolls.
-  const zoomRef = useRef(zoom);
+  const zoomRef = useRef(layout.zoom);
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
-    zoomRef.current = zoom;
+    zoomRef.current = layout.zoom;
     const element = scrollRef.current;
     if (element && pendingScroll.current) {
       element.scrollLeft = pendingScroll.current.left;
       element.scrollTop = pendingScroll.current.top;
     }
     pendingScroll.current = null;
-  }, [zoom]);
+  }, [layout.zoom]);
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -197,22 +297,9 @@ function RackViewPane({ rackId }: { rackId: string }) {
     return () => element.removeEventListener('wheel', onWheel);
   }, [classic, rack?.id]);
 
-  const { carry, begin } = useCarry({
-    areaRef,
-    trayRef,
-    ghostRef,
-    scrollRef,
-    dropAt: (client, carried) => {
-      const area = areaRef.current?.getBoundingClientRect();
-      if (!rack || !area) return null;
-      return dropOf(rack, devices, spec, faces, rackPoint(client, area, zoom, crop), carried);
-    },
-    finish: (carried, target) => {
-      if (rack) putDown(rack, devices, carried, target);
-    },
-  });
-
   if (!rack) return null;
+
+  const beginCarry = (carried: Carried, event: ReactPointerEvent, onClick: () => void) => begin(carried, event, liveLayout, onClick);
 
   const select = (thing: ElevationThing | null) => {
     const store = useBuilderStore.getState();
@@ -229,11 +316,39 @@ function RackViewPane({ rackId }: { rackId: string }) {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      if (selected) select(null);
+      if (armed) setArmed(null);
+      else if (selectedAll) select(null);
       else close();
       return;
     }
     if (['Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) event.stopPropagation();
+  };
+
+  // Something dragged from the library or My inventory over the rack: the same preview as on the canvas.
+  const libraryDropAt = (event: DragEvent): RackDrop | null => {
+    const drag = libraryDrag();
+    const thing = drag ? libraryDropThing(drag) : null;
+    const area = areaRef.current?.getBoundingClientRect();
+    if (!thing || !area || locked || classic) return null;
+    return dropTarget(rack, devices, rackPoint({ x: event.clientX, y: event.clientY }, area, layout.zoom, layout.crop), thing);
+  };
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (locked || classic) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const next = libraryDropAt(event);
+    if (!sameDrop(next, libraryDrop)) setLibraryDrop(next);
+  };
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setLibraryDrop(null);
+  };
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const drop = libraryDropAt(event) ?? libraryDrop;
+    setLibraryDrop(null);
+    noteLibraryDrag(null);
+    if (!locked && !classic) dropFromLibrary(rack, event.dataTransfer, drop);
   };
 
   const showRear = () => {
@@ -241,23 +356,26 @@ function RackViewPane({ rackId }: { rackId: string }) {
     if (error) toast.error(error);
     else setFaceMode('auto');
   };
-  const mountFirstFree = (device: HardwareNode) => {
-    const place = firstPlaceFor(useBuilderStore.getState().hardwareNodes, device, rack.id);
-    if (!place) {
-      toast.error(`${rack.name} has no free units for ${device.name}.`);
-      return;
-    }
-    putDown(rack, devices, { kind: 'device', node: device }, { ...place, rackId: rack.id, deviceId: device.id, fits: true, label: '' });
+  const placeArmed = (cursor: UnitCursor, half: RackHalf | null) => {
+    if (!armed) return;
+    if (armed.kind === 'device') addAtCursor(rack, devices, cursor, half, { kind: 'tray', device: armed.node });
+    else addAtCursor(rack, devices, cursor, half, { kind: 'item', itemKind: armed.itemKind });
+    setArmed(null);
   };
-  const addItem = (kind: RackItemKind) => {
-    const error = useBuilderStore.getState().addRackItem(rack.id, kind);
-    if (error) toast.error(error);
+  const arm = (next: Armed, fromKeyboard: boolean) => {
+    const same =
+      armed &&
+      ((armed.kind === 'device' && next.kind === 'device' && armed.node.id === next.node.id) ||
+        (armed.kind === 'new-item' && next.kind === 'new-item' && armed.itemKind === next.itemKind));
+    setArmed(same ? null : next);
+    if (!same && fromKeyboard) areaRef.current?.focus({ preventScroll: true });
   };
 
-  const showsRear = faces.includes('rear');
-  const figures = view && !classic ? rackFigures(spec, view, showsRear, Infinity) : [];
-  const carryingFromRack = !!carry && carry.carried.kind !== 'new-item' && !(carry.carried.kind === 'device' && carry.carried.node.parent_id !== rack.id);
-  const carriedName = carry ? (carry.carried.kind === 'device' ? carry.carried.node.name : carry.carried.kind === 'item' ? carry.carried.item.label : null) : null;
+  const armedLabel = armed ? (armed.kind === 'device' ? armed.node.name : RACK_ITEM_KINDS[armed.itemKind].label) : null;
+  const carryingFromRack =
+    !!carry && carry.carried.kind !== 'new-item' && !(carry.carried.kind === 'device' && carry.carried.node.parent_id !== rack.id);
+  const carriedName = carry ? (carry.carried.kind === 'device' ? carry.carried.node.name : carry.carried.kind === 'item' ? carry.carried.item.label : 'Accessory') : null;
+  const carriedId = carry ? (carry.carried.kind === 'device' ? carry.carried.node.id : carry.carried.kind === 'item' ? carry.carried.item.id : null) : null;
 
   return (
     <ResizableAside
@@ -268,38 +386,40 @@ function RackViewPane({ rackId }: { rackId: string }) {
       minWidth={PANE_MIN_PX}
       maxWidth={room => room - CANVAS_MIN_PX}
       overlayBelow="lg"
+      onLayout={onLayout}
       className="rack-view"
     >
       <div className="flex h-full min-h-0 flex-col" onKeyDown={onKeyDown}>
         <RackViewHeader
           rackId={rack.id}
           racks={racks}
-          figures={figures}
+          spec={spec}
+          view={classic ? null : (view ?? null)}
           faces={faces}
-          shown={shown}
+          shown={layout.shown}
           faceMode={faceMode}
-          zoom={zoom}
-          zoomSetting={zoomSetting}
+          zoom={layout.zoom}
+          fit={'value' in zoomSetting ? null : layout.fit}
           locked={locked}
           classic={classic}
           onPickRack={open}
           onFaceMode={setFaceMode}
           onShowRear={showRear}
           onZoom={setZoomSetting}
-          onZoomStep={direction => setZoomSetting({ value: zoomStep(zoom, direction) })}
+          onZoomStep={direction => setZoomSetting({ value: zoomStep(layout.zoom, direction) })}
           onShowOnCanvas={() => useBuilderStore.getState().requestCanvasFocus([rack.id])}
           onClose={close}
         />
         {classic ? (
           <div className="rack-view-notice m-4 rounded-lg border p-4 text-sm">
-            <p>{rack.name} still uses the classic view. Switch it to the new rack view to edit it here.</p>
+            <p>{rack.name} is a classic rack. Redraw it to scale to edit it here.</p>
             <button
               type="button"
               disabled={locked}
-              onClick={() => switchToNewView(rack.id)}
+              onClick={() => redrawToScale(rack.id)}
               className="mt-3 inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
             >
-              Switch to the new view
+              Redraw to scale
             </button>
             {lock && <p className="mt-2 text-xs text-muted-foreground">{lock}</p>}
           </div>
@@ -310,7 +430,13 @@ function RackViewPane({ rackId }: { rackId: string }) {
                 {lock}
               </p>
             )}
-            <div ref={scrollRef} className="rack-view-scroll min-h-0 flex-1 overflow-auto">
+            <div
+              ref={scrollRef}
+              className="rack-view-scroll min-h-0 flex-1 overflow-auto"
+              onDragOver={onDragOver}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
+            >
               {view && (
                 <RackElevation
                   rack={rack}
@@ -318,28 +444,33 @@ function RackViewPane({ rackId }: { rackId: string }) {
                   tray={tray}
                   spec={spec}
                   faces={faces}
-                  shown={shown}
+                  layout={layout}
                   view={view}
                   things={things}
                   selected={selected}
-                  zoom={zoom}
-                  crop={crop}
                   locked={locked}
                   clashing={clashing}
                   cabled={cabled}
                   issues={issues}
+                  portInfo={portInfo}
+                  cables={selected?.kind === 'device' ? selectedCables : NO_CABLES}
                   areaRef={areaRef}
-                  carry={carry}
-                  onBegin={begin}
+                  scrollRef={scrollRef}
+                  drop={carry?.drop ?? libraryDrop}
+                  carriedId={carriedId}
+                  carrying={!!carry}
+                  armedName={armedLabel}
+                  onBegin={beginCarry}
                   onSelect={select}
+                  onPlaceArmed={placeArmed}
                 />
               )}
             </div>
             <p id="rack-view-keys" className="sr-only">
               Arrow keys move the selected device or accessory one unit, five with Shift; Left and Right change its
-              half, channel or face; Delete takes it out. With nothing selected, the arrow keys move along the units
-              and Enter selects what is there or adds something to a free unit. Escape clears the selection, then
-              closes the rack view.
+              half, channel or face; Delete takes it out. With nothing selected, the arrow keys move along the units,
+              halves and side channels, and Enter selects what is there or adds something to a free unit. Escape
+              clears the selection, then closes the rack view.
             </p>
             <div role="status" className="sr-only">
               {selected ? `Selected: ${selected.name}` : ''}
@@ -348,6 +479,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
               spec={spec}
               thing={selected}
               locked={locked}
+              armedName={armedLabel}
               onStep={direction => selected && stepThing(rack, devices, selected, direction, 1)}
               onFace={() => selected && turnAround(rack, selected)}
               onHalf={() => selected && nextHalf(rack, selected)}
@@ -356,28 +488,26 @@ function RackViewPane({ rackId }: { rackId: string }) {
                 sideways(rack, selected, selected.mount.side === 'left' ? 'right' : 'left');
               }}
               onRemove={() => selected && removeThing(rack, devices, selected)}
-              onRename={label => {
-                if (selected?.kind !== 'item') return;
-                const error = useBuilderStore.getState().updateRackItem(rack.id, selected.id, { label });
-                if (error) toast.error(error);
-              }}
+              onRename={name => selected && rename(rack, selected, name)}
+              onDisarm={() => setArmed(null)}
             />
             <RackViewTray
               ref={trayRef}
               tray={tray}
               locked={locked}
+              armed={armed ? (armed.kind === 'device' ? armed.node.id : armed.itemKind) : null}
               takesOut={!!carry?.overTray && carryingFromRack}
               carryingFromRack={carryingFromRack}
-              onBegin={begin}
-              onMountFirstFree={mountFirstFree}
-              onAddItem={addItem}
+              onBegin={beginCarry}
+              onArmDevice={(device, fromKeyboard) => arm({ kind: 'device', node: device }, fromKeyboard)}
+              onArmItem={(kind, fromKeyboard) => arm({ kind: 'new-item', itemKind: kind }, fromKeyboard)}
             />
           </>
         )}
       </div>
       {createPortal(
         <div ref={ghostRef} className="rack-view-ghost" hidden={!carry} aria-hidden>
-          {carriedName ?? (carry?.carried.kind === 'new-item' ? 'Accessory' : '')}
+          {carriedName}
         </div>,
         document.body,
       )}

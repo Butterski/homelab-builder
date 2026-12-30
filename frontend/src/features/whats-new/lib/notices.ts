@@ -17,14 +17,14 @@ function listOf(names: string[]): string {
 /**
  * What a notice says, one line each: for old cables, the converted ones first,
  * then the removed ones with why; for classic racks, which keep their look and
- * how to switch them.
+ * how to redraw them to scale.
  */
 export function noticeLines(notice: WhatsNewNotice): string[] {
   if (notice.kind === 'classic_racks') {
     const names = notice.details.racks.map(rack => rack.name);
     return [
       `${listOf(names)} in ${notice.build_name} ${names.length === 1 ? 'keeps' : 'keep'} the classic look. ` +
-        'Switch a rack to the new rack view with "Switch to the new view" on the rack.',
+        'To draw one to scale, select it and choose "Redraw to scale".',
     ];
   }
   const { converted, dropped } = notice.details;

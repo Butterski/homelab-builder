@@ -9,7 +9,7 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { useBuilderStore } from '../store/builder-store';
-import { outsideEnds, rackCablePath, rackRouteOf, stepCableBusY, type DrawnPath } from '../lib/cable-path';
+import { labelTransform, outsideEnds, rackCablePath, rackRouteOf, stepCableBusY, type DrawnPath } from '../lib/cable-path';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
 import type { DiffStatus } from '../lib/proposal-preview';
 
@@ -98,7 +98,7 @@ export function ProposalEdge({
             });
     outside = { path: outsidePath, labelX: outsideX, labelY: outsideY };
   }
-  const { path, labelX, labelY } = rackCablePath(rackRoute, outside);
+  const cable = rackCablePath(rackRoute, outside);
 
   const color = status ? DIFF_COLORS[status] : '#71717a';
   const wireless = connectionType === 'wireless';
@@ -112,7 +112,7 @@ export function ProposalEdge({
     <>
       <BaseEdge
         id={id}
-        path={path}
+        path={cable.path}
         {...(drawn ? { pathLength: 1 } : {})}
         className={
           drawn ? 'proposal-edge-drawn' : status === 'added' ? 'proposal-edge-faded' : undefined
@@ -137,7 +137,7 @@ export function ProposalEdge({
             className="proposal-edge-label pointer-events-none absolute rounded border bg-background px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide"
             style={{
               ...reveal,
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              transform: labelTransform(cable),
               borderColor: color,
               color,
             }}

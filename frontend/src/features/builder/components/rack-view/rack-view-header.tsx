@@ -1,7 +1,9 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { LocateFixed, MoveHorizontal, MoveVertical, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { RackFigure } from '../rack-art-data';
-import type { RackFace } from '../../lib/rack/geometry';
-import type { FaceMode } from './rack-view-model';
+import { rackFigures } from '../rack-art-data';
+import type { RackFace, RackSpec } from '../../lib/rack/geometry';
+import type { RackView } from '../../lib/rack/view';
+import type { FaceMode, ZoomSetting } from './rack-view-model';
 import { MAX_ZOOM, MIN_ZOOM } from './rack-view-model';
 import { cn } from '../../../../lib/utils';
 
@@ -9,18 +11,19 @@ import { cn } from '../../../../lib/utils';
 // figures, Show on canvas and Close on the first line; the faces drawn and the
 // zoom on the second.
 
-export type ZoomSetting = { fit: 'width' | 'height' } | { value: number };
-
 interface HeaderProps {
   rackId: string;
   racks: ReadonlyArray<{ id: string; name: string }>;
-  figures: RackFigure[];
+  spec: RackSpec;
+  /** What the rack card shows of its devices (its figures); null for a classic rack. */
+  view: RackView | null;
   /** The faces the rack has; a rack without a rear offers to show it. */
   faces: readonly RackFace[];
   shown: readonly RackFace[];
   faceMode: FaceMode;
   zoom: number;
-  zoomSetting: ZoomSetting;
+  /** The fit the zoom follows; null for a zoom set by hand. */
+  fit: 'width' | 'height' | null;
   locked: boolean;
   classic: boolean;
   onPickRack: (id: string) => void;
@@ -38,11 +41,24 @@ const segment =
   'h-7 px-2.5 text-xs font-medium transition-colors first:rounded-l-md last:rounded-r-md focus-visible:relative focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40';
 
 export function RackViewHeader(props: HeaderProps) {
-  const { rackId, racks, figures, faces, shown, faceMode, zoom, zoomSetting, locked, classic } = props;
+  const { rackId, racks, spec, view, faces, shown, faceMode, zoom, fit, locked, classic } = props;
+  // The figures that fit the room left, dropped as the card drops them (heat, then watts), never cut mid-word.
+  const figuresRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  useLayoutEffect(() => {
+    const element = figuresRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setRoom(element.clientWidth > 0 ? element.clientWidth : Infinity);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const all = view ? rackFigures(spec, view, faces.includes('rear'), Infinity) : [];
+  const figures = view ? rackFigures(spec, view, faces.includes('rear'), room) : [];
   const both = shown.length > 1;
   const pressedFace = (mode: 'front' | 'rear' | 'both') =>
     mode === 'both' ? both : !both && shown[0] === mode;
-  const fit = 'fit' in zoomSetting ? zoomSetting.fit : null;
   return (
     <div className="rack-view-header shrink-0 border-b">
       <div className="flex min-w-0 items-center gap-2 px-3 pt-2.5 pb-1.5">
@@ -61,7 +77,7 @@ export function RackViewHeader(props: HeaderProps) {
             </option>
           ))}
         </select>
-        <div className="rack-view-figures min-w-0 flex-1 truncate" title={figures.map(figure => figure.text).join(', ')}>
+        <div ref={figuresRef} className="rack-view-figures min-w-0 flex-1" title={all.map(figure => figure.text).join(', ')}>
           {figures.map(figure => (
             <span key={figure.key} data-figure={figure.key} className={cn(figure.warn && 'is-warn')}>
               {figure.text}

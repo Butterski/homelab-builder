@@ -30,9 +30,11 @@ import { facesOf, placeUnplaced, rackContents } from './occupancy';
 // lib/cable-path.ts) and the layout engine places cards by it (lib/layout), so
 // both read this one file.
 //
-// A cable never crosses a panel. It runs only where a real rack has room:
+// A cable never crosses a panel, nor a unit number on a rail. It runs only
+// where a real rack has room:
 // - in the seam under a panel (a cable leaves an output on the bottom edge
-//   straight down into it);
+//   straight down into it; from an ear it first runs down the gap between the
+//   panel and the rail), so it crosses a rail between two unit numbers;
 // - in the side channels, in one of four lanes spread over the part a
 //   vertical strip leaves free, between it and the rail; the lane is the slot
 //   of the device modulo 4, so the cables of one device run as one bundle;
@@ -113,8 +115,8 @@ export interface Leg {
 }
 
 export type RackCableRoute =
-  /** Both ends in one rack: the whole route. */
-  | { inside: true; points: Point[] }
+  /** Both ends in one rack: the whole route, and where the rack stands. */
+  | { inside: true; points: Point[]; box: Rect }
   /** The legs of the mounted ends (null for an end outside racks); the part between them is an ordinary cable. */
   | { inside: false; source: Leg | null; target: Leg | null };
 
@@ -188,8 +190,10 @@ function panelOf(end: MountedEnd): Rect {
 
 /**
  * From the handle into a lane of `channel`, relative to the rack: down into the
- * seam and sideways for an output on the bottom edge; sideways from an ear or
- * a strip's socket; up out of a strip's top and sideways.
+ * seam and sideways for an output on the bottom edge; from an ear down beside
+ * the panel to the same seam and sideways, so no cable crosses a unit number
+ * on the rail; sideways from a strip's socket; up out of a strip's top and
+ * sideways.
  */
 function toLane(end: MountedEnd, channel: Channel, lane: number): Point[] {
   const { rack, handle } = end;
@@ -197,20 +201,24 @@ function toLane(end: MountedEnd, channel: Channel, lane: number): Point[] {
   const x = handle.x - rack.x;
   const y = handle.y - rack.y;
   const lx = laneX(rack.spec, rack.faces, channel, lane);
+  const seam = panel.y + panel.height + PANEL_INSET_PX;
   switch (handle.side) {
     case 'left':
-      return [{ x: panel.x, y }, { x: lx, y }];
-    case 'right':
-      return [{ x: panel.x + panel.width, y }, { x: lx, y }];
+    case 'right': {
+      const edge = handle.side === 'left' ? panel.x : panel.x + panel.width;
+      // A strip's socket faces the equipment from inside the channel: straight into the lane.
+      if (end.mount.side) return [{ x: edge, y }, { x: lx, y }];
+      // An ear: down the gap between the panel and the rail to the seam under
+      // the panel, so the cable crosses the rail between two unit numbers.
+      const beside = handle.side === 'left' ? edge - PANEL_INSET_PX / 2 : edge + PANEL_INSET_PX / 2;
+      return [{ x: edge, y }, { x: beside, y }, { x: beside, y: seam }, { x: lx, y: seam }];
+    }
     case 'top': {
       const gap = panel.y - PANEL_INSET_PX;
       return [{ x, y: panel.y }, { x, y: gap }, { x: lx, y: gap }];
     }
-    default: {
-      const bottom = panel.y + panel.height;
-      const seam = bottom + PANEL_INSET_PX;
-      return [{ x, y: bottom }, { x, y: seam }, { x: lx, y: seam }];
-    }
+    default:
+      return [{ x, y: panel.y + panel.height }, { x, y: seam }, { x: lx, y: seam }];
   }
 }
 
@@ -340,7 +348,12 @@ const choiceOf = (end: MountedEnd): ExitChoice => ({
 export function rackCableRoute(source: CableEnd, target: CableEnd): RackCableRoute {
   if (isMounted(source) && isMounted(target)) {
     if (source.rackId === target.rackId) {
-      return { inside: true, points: offset(insideRoute(source, target), { x: source.rack.x, y: source.rack.y }) };
+      const { rack } = source;
+      return {
+        inside: true,
+        points: offset(insideRoute(source, target), { x: rack.x, y: rack.y }),
+        box: { x: rack.x, y: rack.y, ...rackBox(rack.spec, rack.faces) },
+      };
     }
     const from = choiceOf(source);
     const to = choiceOf(target);

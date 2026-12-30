@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import type { HardwareNode } from '../../../types';
@@ -8,7 +8,7 @@ import { Label } from '../../../components/ui/label';
 import { TickBox } from '../../../components/ui/tick-box';
 import { cn } from '../../../lib/utils';
 import { useBuilderStore } from '../store/builder-store';
-import { besideRack, devicesByRack } from '../lib/rack/canvas';
+import { setDownBeside } from '../lib/rack/canvas';
 import { isClassicRack, isRackable } from '../lib/rack/geometry';
 import {
   MAX_RACK_SIZE,
@@ -32,7 +32,7 @@ import { firstPlaceFor, type ItemPatch, type MountPatch, type RackPatch } from '
 import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 import { Maximize2 } from 'lucide-react';
 import { useRackView } from '../store/rack-view';
-import { switchToNewView } from '../lib/rack/switch-view';
+import { redrawToScale } from '../lib/rack/switch-view';
 
 // The rack sections of the properties panel: a rack's own settings and what is
 // in it, the place of a mounted device, and mounting a device that is not.
@@ -158,8 +158,14 @@ function AccessoryRow({ rack, spec, item, picked }: { rack: HardwareNode; spec: 
   const update = (patch: ItemPatch) =>
     store().updateRackItem(rack.id, item.id, patch);
   const low = unitSpan(spec, item.slot, item.units).low;
+  // An accessory picked on the canvas brings its fields into sight.
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (picked) row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [picked]);
   return (
     <li
+      ref={row}
       className={cn('space-y-2 rounded-md border p-2', picked && 'border-primary')}
       aria-label={`${item.label}, ${unitLabel(spec, item.slot, item.units)}`}
     >
@@ -407,8 +413,9 @@ export function MountFields({ device }: { device: HardwareNode }) {
   const slot = mount.slot ?? 0;
   const low = unitSpan(spec, slot, mount.units).low;
   const takeOut = () => {
-    const devices = devicesByRack(store().hardwareNodes).get(rack.id) ?? [];
-    const error = store().unmountDevice(device.id, besideRack(rack, devices.filter(node => node.id !== device.id), rack.y + device.y));
+    // The rack as it is drawn without the device, so it lands clear of what stays.
+    const rest = store().hardwareNodes.filter(node => node.id !== device.id);
+    const error = store().unmountDevice(device.id, setDownBeside(rest, rack, rack.y + device.y, device));
     if (error) toast.error(error);
   };
 
@@ -558,16 +565,16 @@ const CLASSIC_SIZES: ReadonlyArray<readonly [number, string]> = [
   [48, '48U, extended'],
 ];
 
-/** The switch to the new view, offered wherever a classic rack is edited. */
-function SwitchToNewView({ rack }: { rack: HardwareNode }) {
+/** The redraw to scale, offered wherever a classic rack is edited. */
+function RedrawToScale({ rack }: { rack: HardwareNode }) {
   return (
     <div className="space-y-1.5 rounded-md border p-2">
       <p className="text-[11px] text-muted-foreground">
-        This rack uses the classic view. The new view draws it to scale, with its front and rear, accessories and
-        half-width devices; every device keeps its units. Undo takes it back.
+        This is a classic rack. Drawn to scale, it shows its front and rear, accessories and half-width devices;
+        every device keeps its units. Undo takes it back.
       </p>
-      <Button type="button" size="sm" className="h-8 w-full text-xs" onClick={() => switchToNewView(rack.id)}>
-        Switch to the new view
+      <Button type="button" size="sm" className="h-8 w-full text-xs" onClick={() => redrawToScale(rack.id)}>
+        Redraw to scale
       </Button>
     </div>
   );
@@ -587,7 +594,7 @@ export function ClassicRackFields({ rack }: { rack: HardwareNode }) {
   return (
     <section className="space-y-3 border-t pt-3" aria-label="Rack">
       <h3 className={SECTION_HEADING}>Rack</h3>
-      <SwitchToNewView rack={rack} />
+      <RedrawToScale rack={rack} />
       <div className="space-y-2">
         <Label htmlFor={id} className={FIELD_LABEL}>
           Rack size
@@ -684,7 +691,7 @@ export function ClassicMountFields({ device }: { device: HardwareNode }) {
           }}
         />
       </div>
-      <SwitchToNewView rack={rack} />
+      <RedrawToScale rack={rack} />
     </section>
   );
 }

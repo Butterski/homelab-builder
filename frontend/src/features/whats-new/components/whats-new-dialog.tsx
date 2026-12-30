@@ -294,7 +294,8 @@ function InYourProjects({
       {notices.some(notice => notice.kind === 'classic_racks') && (
         <p className="text-sm leading-relaxed">
           Racks are now drawn to scale, front and rear, with each mounted device as its front panel.
-          Racks made before keep the look they had until you switch them.
+          Racks made before are classic racks: they keep the look they had until you redraw them
+          to scale.
         </p>
       )}
       <div className="grid gap-4 pt-1">

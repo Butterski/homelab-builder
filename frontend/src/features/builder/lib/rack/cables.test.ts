@@ -25,8 +25,12 @@ import {
   faceLeft,
   mountOf,
   mountRect,
+  PANEL_INSET_PX,
   RACK_BODY_TOP,
   RACK_DUCT_PX,
+  RACK_EQUIPMENT_PX,
+  RACK_RAIL_PX,
+  RACK_UNIT_PX,
   stripRect,
   panelHandles,
   rackBox,
@@ -209,13 +213,20 @@ describe('rackCableRoute', () => {
     const points = insidePoints(rack.end('core', 'eth3'), rack.end('server', 'target-0'));
     expectOrthogonal(points);
     // Down into the seam under the switch, to the lane of slot 1 in the left
-    // channel, down that lane, and into the server's left ear.
+    // channel, down that lane to the seam under the server, along it to the
+    // gap beside the server, and up into its left ear.
     const lane = RACK_AT.x + laneX(rack.spec, ['front'], { face: 'front', side: 'left' }, 1);
     const seam = RACK_AT.y + unitTop(2);
+    const serverSeam = RACK_AT.y + unitTop(8);
+    const panelX = RACK_AT.x + rack.panelOf('server').x;
     const ear = rack.end('server', 'target-0').handle.y;
     expect(points).toContainEqual({ x: lane, y: seam });
-    expect(points).toContainEqual({ x: lane, y: ear });
-    expect(points.at(-1)).toEqual({ x: RACK_AT.x + rack.panelOf('server').x, y: ear });
+    expect(points).toContainEqual({ x: lane, y: serverSeam });
+    expect(points.slice(-3)).toEqual([
+      { x: panelX - PANEL_INSET_PX / 2, y: serverSeam },
+      { x: panelX - PANEL_INSET_PX / 2, y: ear },
+      { x: panelX, y: ear },
+    ]);
   });
 
   it('crosses from one face to the other through the nearer tray', () => {
@@ -251,11 +262,20 @@ describe('rackCableRoute', () => {
     const rack = rackWith([server, strip], ['front']);
     const points = insidePoints(rack.end('strip', 'pwr-out-0'), rack.end('server', 'pwr-in-0'));
     expectOrthogonal(points);
-    // Out of the strip's inner side into its lane, along it, into the server's right ear.
+    // Out of the strip's inner side into its lane, along it to the seam under
+    // the server, into the gap beside it, and up into its right ear.
     const lane = RACK_AT.x + laneX(rack.spec, ['front'], { face: 'front', side: 'right' }, 2);
-    expect(new Set(points.slice(1, -1).map(point => point.x))).toEqual(new Set([lane]));
+    const right = RACK_AT.x + rack.panelOf('server').x + rack.panelOf('server').width;
+    const serverSeam = RACK_AT.y + unitTop(8);
+    const ear = rack.end('server', 'pwr-in-0').handle.y;
     expect(points[0].x).toBe(RACK_AT.x + rack.panelOf('strip').x);
-    expect(points.at(-1)!.x).toBe(RACK_AT.x + rack.panelOf('server').x + rack.panelOf('server').width);
+    expect(points[1].x).toBe(lane);
+    expect(points.slice(2)).toEqual([
+      { x: lane, y: serverSeam },
+      { x: right + PANEL_INSET_PX / 2, y: serverSeam },
+      { x: right + PANEL_INSET_PX / 2, y: ear },
+      { x: right, y: ear },
+    ]);
   });
 
   it('keeps the outputs of a half-width device in the channel on its own side', () => {
@@ -288,9 +308,26 @@ describe('rackCableRoute', () => {
     for (const segment of segmentsOf(leg.points)) expect(segmentCutsRect(segment, rack.panels[1])).toBe(false);
   });
 
-  it('never crosses a panel, a strip or an accessory', () => {
+  it('never crosses a panel, a strip, an accessory or a unit number', () => {
     const { rack, devices } = crowdedRack();
     const width = rackBox(rack.spec, ['front', 'rear']).width;
+    // Where each unit number is written: on both rails of both faces, in its row
+    // but for the seams above and below it.
+    const numbers: Rect[] = [];
+    for (const face of ['front', 'rear'] as RackFace[]) {
+      const left = faceLeft(rack.spec, ['front', 'rear'], face);
+      const rails = [left + RACK_DUCT_PX, left + RACK_DUCT_PX + RACK_RAIL_PX + RACK_EQUIPMENT_PX[rack.spec.width]];
+      for (const x of rails) {
+        for (let slot = 0; slot < rack.spec.size; slot++) {
+          numbers.push({
+            x: RACK_AT.x + x,
+            y: RACK_AT.y + unitTop(slot) + PANEL_INSET_PX,
+            width: RACK_RAIL_PX,
+            height: RACK_UNIT_PX - 2 * PANEL_INSET_PX,
+          });
+        }
+      }
+    }
     const ends: CableEnd[] = allEnds(rack, devices);
     const outside: CableEnd[] = [
       { point: { x: RACK_AT.x - 300, y: RACK_AT.y - 200 } },
@@ -306,11 +343,13 @@ describe('rackCableRoute', () => {
           if (segment.a.x !== segment.b.x && segment.a.y !== segment.b.y) wrong.push(`slanted ${JSON.stringify(segment)}`);
           const cut = rack.panels.find(panel => segmentCutsRect(segment, panel));
           if (cut) wrong.push(`${JSON.stringify(segment)} cuts ${JSON.stringify(cut)}`);
+          const number = numbers.find(box => segmentCutsRect(segment, box));
+          if (number) wrong.push(`${JSON.stringify(segment)} strikes the unit number at ${JSON.stringify(number)}`);
         }
         checked += 1;
       }
     }
-    expect(wrong).toEqual([]);
+    expect(wrong.slice(0, 5)).toEqual([]);
     expect(checked).toBeGreaterThan(1000);
   });
 

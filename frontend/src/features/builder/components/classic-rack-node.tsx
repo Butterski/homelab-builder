@@ -1,15 +1,15 @@
 import { memo } from 'react';
-import { useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import { NodeToolbar, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
 import type { HardwareSpec } from '../../../types';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { CLASSIC_RAIL_PX, CLASSIC_UNIT_PX, classicRackBox, isClassicRack, rackSizeOf } from '../lib/rack/geometry';
-import { switchToNewView } from '../lib/rack/switch-view';
+import { redrawToScale } from '../lib/rack/switch-view';
 import type { RackView } from '../lib/rack/view';
 import { RackNode } from './rack-node';
 
 // A classic rack: a rack made before the elevation, drawn and edited as it was
 // then (a column of full device cards, 90 px per unit, numbered from the top),
-// until its owner switches it to the new view. Its cards are nodes of their
+// until its owner redraws it to scale. Its cards are nodes of their
 // own, kept inside it by React Flow.
 
 type ClassicRackData = {
@@ -37,9 +37,30 @@ const ClassicRackNode = memo(
 
     return (
       <div className="rack-node-container" style={{ ...classicRackBox(rackSize), borderColor: selected ? '#8b5cf6' : undefined }}>
+        {/* The redraw floats above the card, over the cables that cross its header and
+            at the same size at any zoom, while the canvas can be edited. */}
+        {editable && (
+          <NodeToolbar isVisible position={Position.Top} align="start" offset={6}>
+            <div className="rack-node-switch-bar nodrag nopan">
+              <span>Classic rack</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="rack-node-switch"
+                title="Draw this rack to scale, with its front and rear; every device keeps its units"
+                onClick={event => {
+                  event.stopPropagation();
+                  redrawToScale(id);
+                }}
+              >
+                Redraw to scale
+              </button>
+            </div>
+          </NodeToolbar>
+        )}
         {/* The header keeps to its left third: the cables into the devices below come
             down through it at their ports (the uplink at half the width, power further
-            right) and would cross text there. The switch sits at its right end. */}
+            right) and would cross text there. */}
         <div className="rack-node-header">
           <div className="rack-node-header-title">
             <BrandIcon
@@ -74,19 +95,6 @@ const ClassicRackNode = memo(
               </span>
             </div>
           </div>
-          {editable && (
-            <button
-              type="button"
-              className="rack-node-switch nodrag nopan"
-              title="Switch this rack to the new rack view: drawn to scale, with front and rear"
-              onClick={event => {
-                event.stopPropagation();
-                switchToNewView(id);
-              }}
-            >
-              Switch to the new view
-            </button>
-          )}
         </div>
 
         <div className="rack-node-body" style={{ height: rackSize * CLASSIC_UNIT_PX }}>

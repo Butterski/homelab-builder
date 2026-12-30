@@ -89,7 +89,7 @@ describe('table rows', () => {
     const rows = deviceRows(
       [
         rack,
-        // Keys only the new rack view knows say nothing in a classic rack.
+        // Keys only a rack drawn to scale knows say nothing in a classic rack.
         { ...node('srv', 'server', { rack_position: 2, rack_face: 'rear', rack_half: 'left' }), parent_id: 'old' },
         // No row stored: its card stands in the second row; a UPS of old takes 4U.
         { ...node('ups', 'ups', {}), parent_id: 'old', y: 40 + 90 },

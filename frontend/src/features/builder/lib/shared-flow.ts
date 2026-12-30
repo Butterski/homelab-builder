@@ -7,6 +7,7 @@ import { rackedEnds, withRackCables } from './rack/cables';
 import { wanDevices } from './wan';
 import { flowNodesOf, repairClashes, settleRacks } from './rack/canvas';
 import { cabledHandles, rackCanvas } from './rack/view';
+import { portInfoOf } from '../components/rack-art-data';
 
 /**
  * Devices as a canvas outside the builder draws them: racks as elevations with
@@ -23,6 +24,7 @@ export function flowOfHardware(
   const lines = new Set(wanDevices(hardwareNodes, cables).map(device => device.id));
   const { racks, panels, classicCards } = rackCanvas(hardwareNodes);
   const cabled = cabledHandles(cables);
+  const portInfo = portInfoOf(hardwareNodes, cables);
   const nodes = flowNodesOf(hardwareNodes).map(node => {
     const rackView = racks.get(node.id);
     const panel = panels.get(node.id);
@@ -34,7 +36,7 @@ export function flowOfHardware(
       data: {
         ...node.data,
         ...(rackView ? { rackView, fixedItems: true } : {}),
-        ...(panel ? { ...panel, cabled: cabled.get(node.id) ?? '' } : {}),
+        ...(panel ? { ...panel, cabled: cabled.get(node.id) ?? '', portInfo: portInfo.get(node.id) } : {}),
         ...(classicUnits !== undefined ? { classicUnits } : {}),
         ...(lines.has(node.id) ? { isLine: true } : {}),
       },

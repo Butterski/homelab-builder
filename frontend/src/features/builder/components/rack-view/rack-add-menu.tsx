@@ -9,12 +9,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../../components/ui/dropdown-menu';
-import { RACK_ITEM_KINDS, deviceUnitsOf, type RackItemKind } from '../../lib/rack/geometry';
+import { RACK_ITEM_KINDS, deviceUnitsOf, isRackable, type RackItemKind } from '../../lib/rack/geometry';
+import { useInventory } from '../../../inventory/api/inventory';
+import { inventoryItemToDragData } from '../../../inventory/lib/inventory';
+import { useBuilderStore } from '../../store/builder-store';
 import { NEW_RACK_DEVICES, type AddChoice } from './rack-view-actions';
 
-// The "+" on a free unit of the elevation and its menu: an accessory there, a
-// device from the tray there, or a new device of a common rack type, added to
-// the build and mounted there in one step.
+// The "+" on a free unit (or a free half) of the elevation and its menu: an
+// accessory there, a device from the tray there, an owned device from My
+// inventory there, or a new device of a common rack type, added to the build
+// and mounted there in one step.
 
 const ITEM_KINDS = Object.keys(RACK_ITEM_KINDS) as RackItemKind[];
 
@@ -26,6 +30,35 @@ interface AddMenuProps {
   onOpenChange: (open: boolean) => void;
   onChoose: (choice: AddChoice) => void;
   style: CSSProperties;
+}
+
+/** Owned devices that can be mounted and are not on this canvas yet; fetched only while the menu is open. */
+function InventoryItems({ onChoose }: { onChoose: (choice: AddChoice) => void }) {
+  const { data } = useInventory();
+  // The canvas's devices that stand for an item, read once when the menu opens.
+  const placed = new Set(
+    useBuilderStore
+      .getState()
+      .hardwareNodes.map(node => node.details?.inventory_item_id)
+      .filter(Boolean),
+  );
+  const items = (data?.items ?? [])
+    .filter(item => item.kind === 'device' && item.status !== 'sold' && item.status !== 'broken' && !placed.has(item.id))
+    .map(item => inventoryItemToDragData(item))
+    .filter(entry => isRackable(entry.type));
+  if (items.length === 0) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-xs">My inventory</DropdownMenuLabel>
+      {items.map(entry => (
+        <DropdownMenuItem key={entry.inventory.id} onSelect={() => onChoose({ kind: 'inventory', data: entry })}>
+          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+          <span className="rack-view-figure text-muted-foreground">{deviceUnitsOf(entry.type, entry.details)}U</span>
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
 }
 
 export function RackAddMenu({ where, tray, open, onOpenChange, onChoose, style }: AddMenuProps) {
@@ -65,6 +98,7 @@ export function RackAddMenu({ where, tray, open, onOpenChange, onChoose, style }
             ))}
           </>
         )}
+        {open && <InventoryItems onChoose={onChoose} />}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs">New device</DropdownMenuLabel>
         {NEW_RACK_DEVICES.map(device => (

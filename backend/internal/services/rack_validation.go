@@ -188,7 +188,7 @@ func classicRackIssues(node NodeDTO) []string {
 	}
 	for _, key := range elevationRackKeys {
 		if _, ok := node.Details[key]; ok {
-			issues = append(issues, fmt.Sprintf("%s: %s needs the new rack view", name, key))
+			issues = append(issues, fmt.Sprintf("%s: %s needs the rack redrawn to scale", name, key))
 		}
 	}
 	return issues
@@ -207,7 +207,7 @@ func classicMountIssues(node, parent NodeDTO) []string {
 	}
 	for _, key := range elevationMountKeys {
 		if _, ok := node.Details[key]; ok {
-			issues = append(issues, fmt.Sprintf("%s: %s of %s needs the new rack view", rackLabel, key, name))
+			issues = append(issues, fmt.Sprintf("%s: %s of %s needs the rack redrawn to scale", rackLabel, key, name))
 		}
 	}
 	return issues

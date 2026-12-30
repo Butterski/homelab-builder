@@ -10,7 +10,9 @@ import {
   ReactFlowProvider,
   Panel,
   ConnectionMode,
+  useStore,
   useStoreApi,
+  type ReactFlowState,
 } from '@xyflow/react';
 import { toast } from 'sonner';
 import '@xyflow/react/dist/style.css';
@@ -23,7 +25,7 @@ import { saveErrorMessage } from '../lib/save-state';
 import { ProjectMenu } from './project-menu';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { HardwareToolbox } from './hardware-toolbox';
-import { HardwareNode as HardwareNodeComponent } from './hardware-node';
+import { FAR_ZOOM, HardwareNode as HardwareNodeComponent } from './hardware-node';
 import { RackCardNode } from './classic-rack-node';
 import { CanvasSideColumn } from './canvas-side-column';
 import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
@@ -100,6 +102,7 @@ import {
 import { dropTarget, type RackDrop } from '../lib/rack/drop';
 import { classicFreeSlot, classicPlacedDetails, placedDetails } from '../lib/rack/edits';
 import { cabledHandles, issueLevels, rackCanvas, type RackView } from '../lib/rack/view';
+import { portInfoOf, type PortInfo } from './rack-art-data';
 import { RACK_ITEM_DRAG, libraryDrag, noteLibraryDrag } from '../lib/rack/library-drag';
 import { cableBadges, withCableBadges } from '../lib/cable-badges';
 import { rackedEnds, withRackCables } from '../lib/rack/cables';
@@ -300,7 +303,10 @@ const DEFAULT_EDGE_OPTIONS = {
   style: { stroke: '#3F3F46', strokeWidth: 2 },
 };
 
-const drawnNodes = new WeakMap<ReactFlowNode, { marks: string; data: ReactFlowNode['data']; node: ReactFlowNode }>();
+const drawnNodes = new WeakMap<
+  ReactFlowNode,
+  { marks: string; data: ReactFlowNode['data']; fixed: boolean; node: ReactFlowNode }
+>();
 /**
  * What a card is drawn with beside its device: whether the interface is simple,
  * whether the device is the one cabled to the provider; for a rack what it
@@ -317,6 +323,8 @@ type CardContext = {
   clash?: boolean;
   cabled?: string;
   issue?: 'error' | 'warning';
+  /** For a mounted device: what is plugged into its handles (its port tooltips). */
+  portInfo?: PortInfo;
   /** A card in a classic rack: the units it is capped to. */
   classicUnits?: number;
 };
@@ -331,15 +339,19 @@ const sameContext = (a: CardContext, b: CardContext) =>
   a.clash === b.clash &&
   a.cabled === b.cabled &&
   a.issue === b.issue &&
+  a.portInfo?.key === b.portInfo?.key &&
   a.classicUnits === b.classicUnits;
+
+/** Whether the canvas is zoomed out so far that cards are drawn far (FAR_ZOOM). */
+const zoomedFarOut = (state: ReactFlowState) => state.transform[2] < FAR_ZOOM;
 
 /**
  * What React Flow is given for a node of the store, with the classes that mark
  * it. A node that did not change gets the object it got before, and a node
  * that only moved keeps its `data`: a drag moves one card, and the cards that
- * stay must not render (pitfall 42).
+ * stay must not render (pitfall 42). A `fixed` node cannot be dragged.
  */
-function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): ReactFlowNode {
+function drawnNode(node: ReactFlowNode, marks: string, context: CardContext, fixed: boolean): ReactFlowNode {
   let entry = drawnData.get(node.data);
   if (!entry || !sameContext(entry.context, context)) {
     entry = {
@@ -354,7 +366,7 @@ function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): Re
   }
   const data = entry.data;
   const drawn = drawnNodes.get(node);
-  if (drawn && drawn.marks === marks && drawn.data === data) return drawn.node;
+  if (drawn && drawn.marks === marks && drawn.data === data && drawn.fixed === fixed) return drawn.node;
 
   // A device a proposal removes stays visible behind what takes its place.
   const removed = (node.data as { proposalDiff?: string }).proposalDiff === 'removed';
@@ -363,8 +375,9 @@ function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): Re
     ...(marks ? { className: marks } : {}),
     data,
     zIndex: node.type === 'rack' ? 10 : removed ? 15 : 20,
+    ...(fixed ? { draggable: false } : {}),
   };
-  drawnNodes.set(node, { marks, data, node: flowNode });
+  drawnNodes.set(node, { marks, data, fixed, node: flowNode });
   return flowNode;
 }
 
@@ -687,6 +700,7 @@ const Flow = React.memo(function Flow() {
   );
   // What rack cards and the panels in them show, once per graph; cabled ports once per array of cables.
   // A device a proposal removes stands as a ghost: drawn, but not counted in its rack.
+  const farOut = useStore(zoomedFarOut);
   const racks = useMemo(() => {
     const removed = new Set(
       (previewNodes ?? []).filter(node => node.data.proposalDiff === 'removed').map(node => node.id),
@@ -694,6 +708,7 @@ const Flow = React.memo(function Flow() {
     return rackCanvas(canvasHardware, removed);
   }, [canvasHardware, previewNodes]);
   const cabled = useMemo(() => cabledHandles(canvasEdges), [canvasEdges]);
+  const portInfo = useMemo(() => portInfoOf(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
   const previewIssues = useBuilderStore(state => state.proposalPreview?.validationIssues);
   const issues = useMemo(() => issueLevels(previewIssues ?? validationIssues), [previewIssues, validationIssues]);
   const lineIds = useMemo(() => {
@@ -1047,6 +1062,8 @@ const Flow = React.memo(function Flow() {
           .filter(Boolean)
           .join(' '),
         cardContext(node.id),
+        // Far out a unit is a few screen pixels: a panel is moved in the rack view, not here.
+        farOut && racks.panels.has(node.id),
       ),
     );
     return sameListAsBefore(canvasNodes, drawn);
@@ -1065,10 +1082,11 @@ const Flow = React.memo(function Flow() {
         rackWidth: panel.rackWidth,
         clash: panel.clash,
         cabled: cabled.get(nodeId) ?? '',
+        portInfo: portInfo.get(nodeId),
         ...(issue ? { issue } : {}),
       };
     }
-  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks, cabled, issues]);
+  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks, cabled, portInfo, issues, farOut]);
 
   // Always reload on open: the store may still hold an older revision of this
   // build (renamed or edited elsewhere), and saves from a stale revision are rejected.
@@ -1442,7 +1460,7 @@ const Flow = React.memo(function Flow() {
           hit.devices,
           hit.at,
           drag.kind === 'item'
-            ? { kind: 'item', units: RACK_ITEM_KINDS[drag.itemKind].units }
+            ? { kind: 'item', item: drag.itemKind, units: RACK_ITEM_KINDS[drag.itemKind].units }
             : { kind: 'device', type: drag.type, details: drag.details },
         ),
       );
@@ -1489,10 +1507,10 @@ const Flow = React.memo(function Flow() {
           return;
         }
         if (isClassicRack(hit.rack.details)) {
-          toast.info(`${hit.rack.name} uses the classic view, which has no accessories. Switch it to the new view first.`);
+          toast.info(`${hit.rack.name} is a classic rack, which has no accessories. Redraw it to scale first.`);
           return;
         }
-        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'item', units: RACK_ITEM_KINDS[item.kind].units });
+        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'item', item: item.kind, units: RACK_ITEM_KINDS[item.kind].units });
         if (!drop?.fits) {
           toast.error(drop ? noRoom(drop, hit.rack.name) : `There is no room for it in ${hit.rack.name}.`);
           return;
@@ -1647,11 +1665,21 @@ const Flow = React.memo(function Flow() {
   // A card dragged over a rack shows where it would be mounted. Several cards
   // dragged together are never mounted nor taken out.
   const dragFrom = useRef<Map<string, { x: number; y: number }>>(new Map());
+  // How far below its top the pointer holds a panel being moved: the pointer,
+  // not the panel (which React Flow snaps to its grid), says where it goes,
+  // and the panel keeps its units until the pointer has moved half a unit.
+  const dragAnchor = useRef<{ id: string; y: number } | null>(null);
   const onNodeDragStart = useCallback(
-    (_: MouseEvent | TouchEvent, _node: ReactFlowNode, dragged: ReactFlowNode[]) => {
-      dragFrom.current = new Map(dragged.map(node => [node.id, { ...node.position }]));
+    (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
+      dragFrom.current = new Map(dragged.map(entry => [entry.id, { ...entry.position }]));
+      const store = useBuilderStore.getState();
+      const parent = node.parentId ? store.nodes.find(entry => entry.id === node.parentId) : undefined;
+      dragAnchor.current =
+        dragged.length === 1 && parent && !isClassicRack(store.hardwareNodes.find(entry => entry.id === parent.id)?.details)
+          ? { id: node.id, y: screenToFlowPosition(pointerOf(event)).y - (parent.position.y + node.position.y) }
+          : null;
     },
-    [],
+    [screenToFlowPosition],
   );
   const onNodeDrag = useCallback(
     (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
@@ -1668,8 +1696,15 @@ const Flow = React.memo(function Flow() {
         store.setRackDrop(classicDrop(hit, device, (parent?.position.y ?? 0) + node.position.y));
         return;
       }
+      const anchorY = dragAnchor.current?.id === device.id ? dragAnchor.current.y : undefined;
       store.setRackDrop(
-        dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: device.type, details: device.details, id: device.id }),
+        dropTarget(
+          hit.rack,
+          hit.devices,
+          hit.at,
+          { kind: 'device', type: device.type, details: device.details, id: device.id },
+          { anchorY },
+        ),
       );
     },
     [screenToFlowPosition],
@@ -1809,10 +1844,6 @@ const Flow = React.memo(function Flow() {
           </Suspense>
         )}
 
-        {/* The library adds to the build; a review only looks at it. */}
-        <div className={reviewingProposal ? 'hidden' : 'contents'}>
-          <HardwareToolbox buildId={id} onProposal={reviewImported} />
-        </div>
         <Suspense fallback={null}>
           {readinessOpen && (
             <ReadinessReportDialog
@@ -1834,7 +1865,13 @@ const Flow = React.memo(function Flow() {
           {pasteImportOpen && <PasteImportDialog onProposal={reviewImported} />}
         </Suspense>
 
-        <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
+        {/* `isolate`: what floats over the canvas (the library, the properties) stays under the
+            rack view, which covers the canvas below 1024 px. */}
+        <div className="builder-canvas isolate flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
+          {/* The library adds to the build; a review only looks at it. */}
+          <div className={reviewingProposal ? 'hidden' : 'contents'}>
+            <HardwareToolbox buildId={id} onProposal={reviewImported} />
+          </div>
           <ReactFlow
             nodes={flowNodes}
             edges={drawnEdges}
@@ -1856,6 +1893,8 @@ const Flow = React.memo(function Flow() {
             onMoveEnd={canvasMoving.onMoveEnd}
             // A proposal is looked at, not edited: the canvas pans and zooms only.
             nodesDraggable={!reviewingProposal}
+            // A pointer that wobbles while it clicks moves nothing.
+            nodeDragThreshold={4}
             nodesConnectable={!reviewingProposal}
             elementsSelectable={!reviewingProposal}
             connectionMode={ConnectionMode.Loose}

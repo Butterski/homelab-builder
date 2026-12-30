@@ -7,6 +7,7 @@ import {
   type RackDepth,
   type RackFace,
   type RackHalf,
+  type RackItemKind,
   type RackSide,
   type RackSpec,
 } from './geometry';
@@ -14,7 +15,8 @@ import {
 // Which units of a rack are taken, and where something still fits. Two things
 // clash when their unit rows overlap, they overlap sideways (a half-width
 // device takes one half), and they are on the same face or either one fills
-// the depth of the rack. Vertical strips only clash with strips in the same
+// the depth of the rack, except that a device may stand on a shelf (in the
+// shelf's units). Vertical strips only clash with strips in the same
 // side channel of the same face. The backend applies the same rules on save
 // (backend/internal/rack).
 
@@ -36,6 +38,8 @@ export interface Block {
   face: RackFace;
   half: RackHalf | null;
   depth: RackDepth;
+  /** A shelf: devices may stand in its units; other accessories may not. */
+  surface?: boolean;
 }
 
 /** A vertical strip in a side channel. */
@@ -48,12 +52,15 @@ export interface Strip {
   side: RackSide;
 }
 
-/** What a device needs to fit somewhere. */
+/** What a device or an accessory needs to fit somewhere. */
 export interface Want {
+  kind: 'device' | 'item';
   units: number;
   face: RackFace;
   half: RackHalf | null;
   depth: RackDepth;
+  /** A shelf being placed: it may go under devices. */
+  surface?: boolean;
 }
 
 export interface MountedDevice {
@@ -82,6 +89,7 @@ export function rackContents(spec: RackSpec, devices: readonly MountedDevice[]):
     face: item.face,
     half: item.half,
     depth: 'half',
+    ...(item.kind === 'shelf' ? { surface: true } : {}),
   }));
   const strips: Strip[] = [];
   const unplaced: MountedDevice[] = [];
@@ -121,13 +129,36 @@ export function mirroredHalf(half: RackHalf | null): RackHalf | null {
   return half === 'left' ? 'right' : half === 'right' ? 'left' : null;
 }
 
+/** The space a block or a want takes; `kind` absent counts as an accessory. */
+export type Space = Pick<Block, 'slot' | 'units' | 'face' | 'half' | 'depth'> & {
+  kind?: Block['kind'];
+  surface?: boolean;
+};
+
+/**
+ * Whether a device stands on a shelf: on the same face, within the shelf's
+ * width, with its bottom at or above the shelf's ledge (its lowest unit). It
+ * may reach above the shelf's units.
+ */
+function standsOn(thing: Space, shelf: Space): boolean {
+  return (
+    thing.kind === 'device' &&
+    shelf.surface === true &&
+    thing.face === shelf.face &&
+    (shelf.half === null || thing.half === shelf.half) &&
+    thing.slot + thing.units <= shelf.slot + shelf.units
+  );
+}
+
 /**
  * Whether two things in the units of a rack take the same space. On the same
  * face their halves overlap as drawn; across faces (through a full-depth
- * device) the front's left half is the rear's right half.
+ * device) the front's left half is the rear's right half. A device standing
+ * on a shelf (standsOn) shares its units; anything else clashes with it.
  */
-export function blocksClash(a: Omit<Block, 'id' | 'kind' | 'name'>, b: Omit<Block, 'id' | 'kind' | 'name'>): boolean {
+export function blocksClash(a: Space, b: Space): boolean {
   if (!rowsOverlap(a, b)) return false;
+  if (standsOn(a, b) || standsOn(b, a)) return false;
   if (a.face === b.face) return halvesOverlap(a.half, b.half);
   return (a.depth === 'full' || b.depth === 'full') && halvesOverlap(a.half, mirroredHalf(b.half));
 }
@@ -175,7 +206,11 @@ export function nearestFreeSlot(
   return null;
 }
 
-/** The first slot from the top (or from the bottom) where `want` fits; null when there is none. */
+/**
+ * The first slot from the top (or from the bottom) where `want` fits; null when
+ * there is none. Empty units come first: a shelf is only used when nothing
+ * else is free.
+ */
 export function firstFreeSlot(
   spec: Pick<RackSpec, 'size'>,
   blocks: readonly Block[],
@@ -184,11 +219,15 @@ export function firstFreeSlot(
   ignoreId?: string | null,
 ): number | null {
   const last = spec.size - want.units;
-  for (let step = 0; step <= last; step++) {
-    const slot = from === 'top' ? step : last - step;
-    if (fitsAt(spec, blocks, want, slot, ignoreId)) return slot;
-  }
-  return null;
+  const scan = (among: readonly Block[]) => {
+    for (let step = 0; step <= last; step++) {
+      const slot = from === 'top' ? step : last - step;
+      if (fitsAt(spec, among, want, slot, ignoreId)) return slot;
+    }
+    return null;
+  };
+  if (!blocks.some(block => block.surface)) return scan(blocks);
+  return scan(blocks.map(block => (block.surface ? { ...block, surface: false } : block))) ?? scan(blocks);
 }
 
 /** The slot nearest to `preferred` where a strip of `units` fits in its channel; null when there is none. */
@@ -212,7 +251,19 @@ export function nearestFreeStripSlot(
 
 /** What a device of `type` with these details needs to fit, at the face and width it asks for. */
 export function wantOf(mount: Mount): Want {
-  return { units: mount.units, face: mount.face, half: mount.half, depth: mount.depth };
+  return { kind: 'device', units: mount.units, face: mount.face, half: mount.half, depth: mount.depth };
+}
+
+/** What an accessory needs to fit: its units at its face and half; a shelf may go under devices. */
+export function itemWant(item: { kind: RackItemKind; units: number; face: RackFace; half: RackHalf | null }): Want {
+  return {
+    kind: 'item',
+    units: item.units,
+    face: item.face,
+    half: item.half,
+    depth: 'half',
+    ...(item.kind === 'shelf' ? { surface: true } : {}),
+  };
 }
 
 /**
@@ -236,7 +287,7 @@ export function placeUnplaced(spec: Pick<RackSpec, 'size'>, contents: RackConten
     const want = wantOf(mount);
     const slot = firstFreeSlot(spec, blocks, want, fillsFromBottom(device.type) ? 'bottom' : 'top');
     if (slot === null) continue;
-    blocks.push({ id: device.id, kind: 'device', name: device.name, slot, ...want });
+    blocks.push({ id: device.id, name: device.name, slot, ...want });
     placed.set(device.id, slot);
   }
   return placed;

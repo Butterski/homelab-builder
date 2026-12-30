@@ -44,6 +44,7 @@ import { useUserSelections } from '../../catalog/api/use-services';
 import { useHardwareFavorites } from '../../catalog/api/use-hardware';
 import { useHardwareBlueprints } from '../../catalog/api/use-hardware-blueprints';
 import { useBuilderStore } from '../store/builder-store';
+import { useLibraryPanel } from '../store/library-panel';
 import { useShallow } from 'zustand/react/shallow';
 import { Github } from '../../../components/icons/github';
 import { PowerUsagePanel } from './power-usage-panel';
@@ -735,7 +736,9 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   );
   const [collapsedServiceCats, setCollapsedServiceCats] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [isMinimized, setIsMinimized] = useState(false);
+  // Folded by its owner, or by the rack view while the canvas beside it is narrow.
+  const isMinimized = useLibraryPanel(state => state.minimized || state.makingRoom);
+  const setMinimized = useLibraryPanel(state => state.setMinimized);
   const [position, setPosition] = useState({ x: 16, y: 80 });
   const [isDragging, setIsDragging] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
@@ -993,7 +996,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
           </div>
           <button
             type="button"
-            onClick={() => setIsMinimized(!isMinimized)}
+            onClick={() => setMinimized(!isMinimized)}
             className="size-4 flex items-center justify-center rounded hover:bg-background/50 text-muted-foreground"
             title={isMinimized ? 'Expand' : 'Minimize'}
             aria-label={isMinimized ? 'Expand library panel' : 'Minimize library panel'}

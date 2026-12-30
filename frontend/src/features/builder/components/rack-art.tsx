@@ -31,8 +31,10 @@ import type { DepthShadow } from '../lib/rack/view';
 import { FALLBACK_CONFIG, POWER_COLOR, TYPE_CONFIG } from './device-look';
 import {
   FIGURE_SEPARATOR,
-  panelHandleTitle,
+  handleTitle,
   portColorsOf,
+  staggeredPorts,
+  type PanelDetail,
   type PanelGeometry,
   type PanelStatus,
   type RackFigure,
@@ -41,7 +43,8 @@ import {
 // The pictures of a rack, free of React Flow and of the store, so the rack card
 // on the canvas (RackNode, RackPanel) and the rack view beside it draw exactly
 // the same thing. What they show is worked out in rack-art-data.ts (header
-// figures, a face's size and handles, its light).
+// figures, a face's size and handles, its light, what is plugged into its
+// ports, how much it shows at a zoom).
 //
 // Coordinates are those of the rack card (lib/rack/geometry.ts): the origin is
 // its top-left corner, header included; RACK_BODY_TOP is the top of the first
@@ -66,23 +69,31 @@ export function RackIcon({ className = 'rack-card-icon' }: { className?: string 
   );
 }
 
-/** One face: side channels, both rails with holes and unit numbers, and the hairlines of its unit rows. */
+/**
+ * One face: side channels, both rails with holes and unit numbers, and the
+ * hairlines of its unit rows. Seen far (the canvas zoomed out) the rails carry
+ * U1 and every fifth number, drawn large.
+ */
 export const RackElevation = memo(function RackElevation({
   spec,
   faces,
   face,
+  far = false,
 }: {
   spec: RackSpec;
   faces: readonly RackFace[];
   face: RackFace;
+  far?: boolean;
 }) {
   const height = spec.size * RACK_UNIT_PX;
   const equipment = RACK_EQUIPMENT_PX[spec.width];
   const numbers = [];
   for (let slot = 0; slot < spec.size; slot++) {
+    const number = unitNumber(spec, slot);
+    if (far && number !== 1 && number % 5 !== 0) continue;
     numbers.push(
       <span key={slot} className="rack-card-unit" style={{ top: slot * RACK_UNIT_PX }}>
-        {unitNumber(spec, slot)}
+        {number}
       </span>,
     );
   }
@@ -123,16 +134,18 @@ export function DepthShadowArt({ spec, faces, shadow }: { spec: RackSpec; faces:
  * Everything of a rack that is only looked at: the face names in the tray
  * (when the rear is drawn), each face's elevation, and the depth shadows.
  * Accessories (RackItemPlate), panels (DeviceFace) and the drop preview
- * (RackDropArt) go over it.
+ * (RackDropArt) go over it. `far`: seen from far (see RackElevation).
  */
 export function RackBackdrop({
   spec,
   faces,
   shadows = [],
+  far = false,
 }: {
   spec: RackSpec;
   faces: readonly RackFace[];
   shadows?: readonly DepthShadow[];
+  far?: boolean;
 }) {
   return (
     <>
@@ -148,7 +161,7 @@ export function RackBackdrop({
           </span>
         ))}
       {faces.map(face => (
-        <RackElevation key={face} spec={spec} faces={faces} face={face} />
+        <RackElevation key={face} spec={spec} faces={faces} face={face} far={far} />
       ))}
       {shadows.map(shadow => (
         <DepthShadowArt key={`shadow-${shadow.id}`} spec={spec} faces={faces} shadow={shadow} />
@@ -322,24 +335,41 @@ export function RackDropArt({ spec, faces, drop }: { spec: RackSpec; faces: read
 
 // ─── A mounted device ───────────────────────────────────────────────────────
 
-/** A drive bay drawn on a 2U+ server or NAS, one per disk, as many as fit. */
+/** A drive bay drawn on a 2U+ server or NAS, one per disk, as many as fit beside the text. */
 const BAY_WIDTH_PX = 22;
 const BAY_GAP_PX = 4;
+/** "+18" after the bays when not every disk has one. */
+const MORE_BAYS_PX = 30;
 /** Below this width a panel gives all its room to the name: no icon, no address, the light on its inner ear. */
 const TIGHT_PANEL_PX = 120;
 /** About how much of a strip a letter of its name takes, written along it at 9 px. */
 const STRIP_LETTER_PX = 5.6;
-/** The text of a 1U panel keeps above its row of ports. */
+/** The text of a 1U panel keeps above its ports: one row of them, or two (staggered). */
 const ONE_UNIT_TEXT_PX = 21;
-/** The status light and what is right of it. */
-const LIGHT_ROOM_PX = 26;
-/** About how much of a name at 13 px one character takes (semibold). */
-const NAME_CHAR_PX = 7.4;
-/** What a panel's text leaves free at its sides (index.css, .rack-panel-text): to a tight panel's ears, else to the light. */
-const TIGHT_TEXT_INSETS_PX = 32;
-const TEXT_INSETS_PX = 18 + 32;
-/** The icon before the name and the gap after it. */
-const ICON_ROOM_PX = 22;
+const ONE_UNIT_TEXT_STAGGERED_PX = 16;
+/** Left of the text: the ear and some air; right of it: the light (on the ear of a tight panel). */
+const TEXT_LEFT_PX = 18;
+const TIGHT_TEXT_LEFT_PX = 16;
+const LIGHT_ROOM_PX = 32;
+const TIGHT_LIGHT_ROOM_PX = 16;
+/** Between the text and the bays. */
+const TEXT_BAYS_GAP_PX = 12;
+/** Average advance of a character, in em: the sans name and chips, and the monospaced address. */
+const SANS_EM = 0.56;
+const MONO_EM = 0.6;
+/** Type sizes at the normal detail, px; the large detail draws them LARGE_TEXT_SCALE as big in rack px. */
+const NAME_PX = 13;
+const WIDE_NAME_PX = 14;
+const META_PX = 11.5;
+const CHIP_PX = 10.5;
+const ICON_PX = 15;
+const TEXT_GAP_PX = 7;
+/** Padding and border of a chip, px at the normal detail. */
+const CHIP_FRAME_PX = 12;
+const LARGE_TEXT_SCALE = 0.62;
+/** A far face: its name as large as its height allows, up to this. */
+const FAR_NAME_MAX_PX = 40;
+const FAR_NAME_HEIGHT_SHARE = 0.78;
 
 export interface DeviceFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
   type: HardwareType;
@@ -348,12 +378,18 @@ export interface DeviceFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'c
   details?: HardwareSpec;
   vms?: VirtualMachine[];
   components?: HardwareComponent[];
+  /** Its own draw in watts (power_draw), shown at the large detail. */
+  watts?: number;
   geometry: PanelGeometry;
   status: PanelStatus;
   /** It takes the same units as something else. */
   clash?: boolean;
   /** Its handles with a cable: those ports and inlets are lit. */
   cabled?: ReadonlySet<string>;
+  /** What is plugged into each handle (portInfoOf(...).get(id)?.labels): the tooltips of its ports and inlets. */
+  portInfo?: Readonly<Record<string, string>>;
+  /** How much it shows (detailForZoom); normal by default. */
+  detail?: PanelDetail;
   selected?: boolean;
   /** Drawn last, over the face: the canvas puts its React Flow handles here. */
   children?: ReactNode;
@@ -369,7 +405,19 @@ const frameOf = (status: PanelStatus, clash: boolean | undefined, selected: bool
   );
 
 /** The inputs of a panel drawn on its ears: a jack for the network, an inlet for power. */
-function EarInputs({ handles, size, cabled }: { handles: PanelHandle[]; size: PanelGeometry['size']; cabled: ReadonlySet<string> }) {
+function EarInputs({
+  type,
+  handles,
+  size,
+  cabled,
+  portInfo,
+}: {
+  type: HardwareType;
+  handles: PanelHandle[];
+  size: PanelGeometry['size'];
+  cabled: ReadonlySet<string>;
+  portInfo: Readonly<Record<string, string>> | undefined;
+}) {
   const inputs = handles.filter(handle => handle.kind === 'network-in' || handle.kind === 'power-in');
   return inputs.map((input, i) => {
     const next = inputs[i + 1];
@@ -384,26 +432,34 @@ function EarInputs({ handles, size, cabled }: { handles: PanelHandle[]; size: Pa
           top: input.y - tall / 2,
           height: tall,
         }}
-        title={panelHandleTitle(input)}
+        title={handleTitle(type, input.id, portInfo)}
       />
     );
   });
 }
 
 /** A vertical strip (a 0U PDU) in its side channel: powered at the top, sockets facing the equipment. */
+/** What PanelFace reads and a strip does not: kept off the strip's element. */
+const FACE_DATA_KEYS = ['ip', 'details', 'vms', 'components', 'watts', 'detail'] as const;
+
 export function StripFace({
+  type,
   label,
   geometry,
   status,
   clash,
   cabled = NOTHING_CABLED,
+  portInfo,
   selected,
   className,
   style,
   children,
   ...rest
-}: Omit<DeviceFaceProps, 'type'> & { type?: HardwareType }) {
+}: DeviceFaceProps) {
+  const attributes: HTMLAttributes<HTMLDivElement> & Partial<Record<(typeof FACE_DATA_KEYS)[number], unknown>> = { ...rest };
+  for (const key of FACE_DATA_KEYS) delete attributes[key];
   const { mount, size, handles } = geometry;
+  const cfg = TYPE_CONFIG[type] ?? FALLBACK_CONFIG;
   const sockets = handles.filter(handle => handle.kind === 'power-out');
   // The name runs down from the top end when it fits above the first socket.
   const room = (sockets[0]?.y ?? size.height) - 10;
@@ -413,9 +469,9 @@ export function StripFace({
     <div
       title={label}
       aria-label={label}
-      {...rest}
+      {...attributes}
       className={cn('rack-strip', `is-${mount.side}`, frameOf(status, clash, selected), className)}
-      style={{ width: size.width, height: size.height, ...style }}
+      style={{ width: size.width, height: size.height, '--node-accent': cfg.color, ...style } as CSSProperties}
     >
       {named && <span className="rack-strip-name">{label}</span>}
       {sockets.map(socket => (
@@ -423,12 +479,24 @@ export function StripFace({
           key={socket.id}
           className={cn('rack-strip-socket', cabled.has(socket.id) && 'is-cabled')}
           style={{ top: socket.y - socketTall / 2, height: socketTall }}
-          title={panelHandleTitle(socket)}
+          title={handleTitle(type, socket.id, portInfo)}
         />
       ))}
       {children}
     </div>
   );
+}
+
+/** What fits of a line of text parts, in order: each part is kept while the line still fits in `room`. */
+function fitting<T>(parts: T[], widthOf: (part: T) => number, room: number, used: number, gap: number): T[] {
+  const kept: T[] = [];
+  for (const part of parts) {
+    const width = widthOf(part);
+    if (used + gap + width > room) break;
+    used += gap + width;
+    kept.push(part);
+  }
+  return kept;
 }
 
 /** The front panel of a device in a rack, exactly the size of its units, without anything of React Flow. */
@@ -439,10 +507,13 @@ export function PanelFace({
   details,
   vms = [],
   components = [],
+  watts,
   geometry,
   status,
   clash,
   cabled = NOTHING_CABLED,
+  portInfo,
+  detail = 'normal',
   selected,
   className,
   style,
@@ -452,97 +523,163 @@ export function PanelFace({
   const { mount, size, handles, rackWidth } = geometry;
   const cfg = TYPE_CONFIG[type] ?? FALLBACK_CONFIG;
   const Icon = type === 'device' ? deviceCategoryOf(details).icon : cfg.icon;
+  const far = detail === 'far';
+  const large = detail === 'large';
   const rows = mount.units;
+  const stacked = rows >= 2;
   const half = mount.half !== null;
   const narrow = half || rackWidth === 10;
   const tight = size.width < TIGHT_PANEL_PX;
-  const outputs = handles.filter(handle => handle.kind === 'network-out' || handle.kind === 'power-out');
+  const scale = large ? LARGE_TEXT_SCALE : 1;
+  const nameSize = far
+    ? Math.min(FAR_NAME_MAX_PX, Math.round(size.height * FAR_NAME_HEIGHT_SHARE))
+    : (narrow ? NAME_PX : WIDE_NAME_PX) * scale;
+  const metaSize = META_PX * scale;
+  const chipSize = CHIP_PX * scale;
+  const gap = TEXT_GAP_PX * scale;
+  const chipWidth = (chip: string) => chip.length * chipSize * SANS_EM + CHIP_FRAME_PX * scale;
+  const showIcon = !tight && !far;
+  const left = tight ? TIGHT_TEXT_LEFT_PX : TEXT_LEFT_PX;
+  const lightRoom = tight ? TIGHT_LIGHT_ROOM_PX : LIGHT_ROOM_PX;
+  const iconRoom = showIcon ? ICON_PX * scale + gap : 0;
+
+  const outputs = far ? [] : handles.filter(handle => handle.kind === 'network-out' || handle.kind === 'power-out');
+  const staggered = staggeredPorts(handles);
   const pitch = outputs.length > 1 ? outputs[1].x - outputs[0].x : size.width;
-  const portWidth = Math.max(3, Math.min(rows === 1 ? 10 : 12, Math.floor(pitch) - 3));
-  const portHeight = Math.min(rows === 1 ? 8 : 9, portWidth);
+  const portWidth = staggered
+    ? Math.max(4, Math.min(10, Math.floor(2 * pitch) - 3))
+    : Math.max(3, Math.min(rows === 1 ? 10 : 12, Math.floor(pitch) - 3));
+  const portHeight = staggered ? 6 : Math.min(rows === 1 ? 8 : 9, portWidth);
   const colorOf = portColorsOf(type, details);
+
   const powerLoad = details?.power_load;
   const runtime = type === 'ups' ? powerLoad?.runtime_min : null;
   const poeBudget = Number(details?.poe_budget_w) || 0;
   const poeLoad = poeBudget > 0 ? details?.poe_load : undefined;
+  const loadShare = type === 'ups' && powerLoad?.capacity_w ? Math.min(1, powerLoad.load_w / powerLoad.capacity_w) : null;
+
+  // The text: the name first, then the address (and at the large detail the model
+  // and the draw), then the chips, each kept only while it fits.
+  const address = ip && !far && !(tight && !large) && !(half && !stacked && !large) ? ip : '';
+  const model = large && typeof details?.model === 'string' ? details.model : '';
+  const meta = [address, model, large && watts ? `${Math.round(watts)} W` : ''].filter(Boolean);
+  const nameWant = label.length * nameSize * SANS_EM;
+  const metaWidth = (part: string) => part.length * metaSize * (part === address ? MONO_EM : SANS_EM);
+
+  // Drive bays take what the text leaves, at most half the panel; "+N" for the disks left over.
   const disks = components
     .filter(component => component.type === 'disk')
     .reduce((sum, component) => sum + componentQuantity(component.details), 0);
-  const showBays = rows >= 2 && !half && (type === 'nas' || type === 'server' || type === 'server_v2');
-  const bayRoom = size.width / 2 - LIGHT_ROOM_PX;
-  const bays = showBays ? Math.min(disks, Math.floor((bayRoom + BAY_GAP_PX) / (BAY_WIDTH_PX + BAY_GAP_PX))) : 0;
-  const loadShare = type === 'ups' && powerLoad?.capacity_w ? Math.min(1, powerLoad.load_w / powerLoad.capacity_w) : null;
-  // A narrow panel takes the name at 13 px when it fits on one line, else smaller on two.
-  const nameRoom = tight ? size.width - TIGHT_TEXT_INSETS_PX : size.width - TEXT_INSETS_PX - ICON_ROOM_PX;
-  const longName = narrow && label.length * NAME_CHAR_PX > nameRoom;
-  // The light of a tight panel sits on the ear without inputs: the inner one of a half, else the right one.
-  const lightOnLeft = tight && mount.half === 'right';
+  const showsBays = !far && stacked && !half && disks > 0 && (type === 'nas' || type === 'server' || type === 'server_v2');
+  const textRoom = size.width - left - lightRoom - iconRoom;
+  const textWant = Math.max(nameWant, meta.length > 0 ? metaWidth(meta[0]) : 0);
+  const bayRoom = Math.min(size.width / 2 - lightRoom, textRoom - textWant - TEXT_BAYS_GAP_PX);
+  const baysIn = (room: number) => Math.max(0, Math.floor((room + BAY_GAP_PX) / (BAY_WIDTH_PX + BAY_GAP_PX)));
+  let bays = showsBays ? Math.min(disks, baysIn(bayRoom)) : 0;
+  if (bays > 0 && bays < disks) bays = Math.min(disks, baysIn(bayRoom - MORE_BAYS_PX));
+  const moreBays = bays > 0 ? disks - bays : 0;
+  const baysWidth = bays > 0 ? bays * (BAY_WIDTH_PX + BAY_GAP_PX) - BAY_GAP_PX + (moreBays > 0 ? MORE_BAYS_PX : 0) : 0;
+  const textRight = lightRoom + (baysWidth > 0 ? baysWidth + TEXT_BAYS_GAP_PX : 0);
+  const room = size.width - left - textRight - iconRoom;
 
   const chips: string[] = [];
-  if (!narrow || rows >= 2) {
+  if (!far && (!narrow || stacked || large)) {
     if (vms.length > 0) chips.push(plural(vms.length, 'guest'));
     if (runtime != null) chips.push(`~${runtime} min`);
     if (poeBudget > 0) chips.push(`PoE ${poeLoad ? poeLoad.load_w : '—'}/${poeBudget} W`);
+    if (showsBays && bays === 0) chips.push(plural(disks, 'disk'));
   }
-  const address = !half && !tight && ip ? ip : '';
+  // One line (a 1U panel at the normal detail, or above two rows of ports):
+  // name, address, chips. Otherwise the name on its own line and the rest on the next.
+  const oneLine = !stacked && (!large || staggered);
+  const shownMeta = oneLine
+    ? fitting(meta, metaWidth, room, nameWant, gap)
+    : fitting(meta, metaWidth, room, -gap, gap);
+  const metaUsed = shownMeta.reduce((sum, part) => sum + gap + metaWidth(part), oneLine ? nameWant : -gap);
+  const shownChips = fitting(chips, chipWidth, room, metaUsed, gap);
+  // A narrow panel takes a name that does not fit on one line smaller, on two.
+  const longName = !far && narrow && nameWant > room;
+  const twoLineName = longName || (large && stacked && nameWant > room);
+  const textHeight = far ? size.height : stacked ? undefined : staggered ? ONE_UNIT_TEXT_STAGGERED_PX : ONE_UNIT_TEXT_PX;
+  // The light of a tight panel sits on the ear without inputs: the inner one of a half, else the right one.
+  const lightOnLeft = tight && mount.half === 'right';
+
+  const metaSpans = shownMeta.map(part => (
+    <span key={part} className={part === address ? 'rack-panel-address' : 'rack-panel-detail'}>
+      {part}
+    </span>
+  ));
+  const chipSpans = shownChips.map(chip => (
+    <span key={chip} className="rack-panel-chip">
+      {chip}
+    </span>
+  ));
 
   return (
     <div
-      title={[label, address].filter(Boolean).join(' · ')}
+      title={[label, ip].filter(Boolean).join(' · ')}
       {...rest}
       className={cn(
         'rack-panel',
         narrow && 'is-narrow',
         tight && 'is-tight',
         !narrow && 'is-wide',
+        far && 'is-far',
+        large && 'is-large',
         frameOf(status, clash, selected),
         className,
       )}
-      style={{ width: size.width, height: size.height, '--node-accent': cfg.color, ...style } as CSSProperties}
+      style={
+        {
+          width: size.width,
+          height: size.height,
+          '--node-accent': cfg.color,
+          '--panel-name-size': `${nameSize}px`,
+          '--panel-meta-size': `${metaSize}px`,
+          '--panel-chip-size': `${chipSize}px`,
+          '--panel-gap': `${gap}px`,
+          ...style,
+        } as CSSProperties
+      }
     >
       <span className="rack-panel-ear rack-panel-ear-left" style={{ width: PANEL_EAR_PX }} />
       <span className="rack-panel-ear rack-panel-ear-right" style={{ width: PANEL_EAR_PX }} />
       <div
-        className={cn('rack-panel-text', rows >= 2 && 'is-stacked', longName && 'is-long-name')}
-        style={{ height: rows >= 2 ? undefined : ONE_UNIT_TEXT_PX }}
+        className={cn('rack-panel-text', stacked && !far && 'is-stacked', longName && 'is-long-name', twoLineName && 'is-two-lines')}
+        style={{ left, right: textRight, height: textHeight }}
       >
-        {!tight && (
+        {showIcon && (
           <BrandIcon
             icon={details?.icon}
             className="rack-panel-icon"
             fallback={<Icon className="rack-panel-icon" style={{ color: cfg.color }} />}
           />
         )}
-        {rows >= 2 ? (
+        {oneLine || far ? (
+          <>
+            <span className="rack-panel-name">{label}</span>
+            {metaSpans}
+            {chipSpans}
+          </>
+        ) : (
           <span className="rack-panel-lines">
             <span className="rack-panel-name">{label}</span>
-            {(address || chips.length > 0) && !half && (
+            {(metaSpans.length > 0 || chipSpans.length > 0) && (
               <span className="rack-panel-meta">
-                {address && <span className="rack-panel-address">{address}</span>}
-                {chips.map(chip => (
-                  <span key={chip} className="rack-panel-chip">
-                    {chip}
-                  </span>
-                ))}
+                {metaSpans}
+                {chipSpans}
               </span>
             )}
           </span>
-        ) : (
-          <>
-            <span className="rack-panel-name">{label}</span>
-            {!narrow && address && <span className="rack-panel-address">{address}</span>}
-            {chips.map(chip => (
-              <span key={chip} className="rack-panel-chip">
-                {chip}
-              </span>
-            ))}
-          </>
         )}
       </div>
       {bays > 0 && (
-        <span className="rack-panel-bays" style={{ right: LIGHT_ROOM_PX, width: bays * (BAY_WIDTH_PX + BAY_GAP_PX) - BAY_GAP_PX }} />
+        <span className="rack-panel-bays" style={{ right: lightRoom, width: baysWidth }}>
+          <span className="rack-panel-bay-slots" style={{ width: bays * (BAY_WIDTH_PX + BAY_GAP_PX) - BAY_GAP_PX }} />
+          {moreBays > 0 && <span className="rack-panel-bays-more">+{moreBays}</span>}
+        </span>
       )}
-      {loadShare !== null && (
+      {loadShare !== null && !far && (
         <span className="rack-panel-load" title={`${powerLoad?.load_w} of ${powerLoad?.capacity_w} W`}>
           <span style={{ width: `${Math.round(loadShare * 100)}%` }} />
         </span>
@@ -557,8 +694,8 @@ export function PanelFace({
             : { right: PANEL_EAR_PX + 8 }
         }
       />
-      <EarInputs handles={handles} size={size} cabled={cabled} />
-      {outputs.map(output => {
+      {!far && <EarInputs type={type} handles={handles} size={size} cabled={cabled} portInfo={portInfo} />}
+      {outputs.map((output, i) => {
         const on = cabled.has(output.id);
         const socket = output.kind === 'power-out';
         const color = socket ? POWER_COLOR : colorOf(output.id);
@@ -566,9 +703,11 @@ export function PanelFace({
           <span
             key={output.id}
             className={cn('rack-panel-port', socket && 'is-socket', on && 'is-cabled')}
-            title={panelHandleTitle(output)}
+            title={handleTitle(type, output.id, portInfo)}
             style={{
               left: output.x - portWidth / 2,
+              // Staggered like a 48-port switch: port 1 in the upper row, port 2 in the lower one.
+              bottom: staggered && i % 2 === 0 ? 2 + portHeight + 2 : 2,
               width: portWidth,
               height: socket ? portHeight + 1 : portHeight,
               ...(on && color ? ({ '--port-color': color } as CSSProperties) : {}),

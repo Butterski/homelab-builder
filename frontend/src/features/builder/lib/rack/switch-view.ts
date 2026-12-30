@@ -1,10 +1,10 @@
 import { toast } from 'sonner';
 import { useBuilderStore, type RackSwitch } from '../../store/builder-store';
 
-// Switching classic racks to the new rack view, from wherever it is offered:
-// the classic rack card, its properties panel, the rack view, the command
-// palette and the What's new notice. The switch is one undo step; the toast
-// says what moved and offers Undo, the only way back.
+// Redrawing classic racks to scale, from wherever it is offered: the classic
+// rack card, its properties panel, the rack view, the command palette and the
+// What's new notice. A redraw is one undo step; the toast says what moved and
+// offers Undo.
 
 function announce(result: RackSwitch) {
   if ('error' in result) {
@@ -16,12 +16,12 @@ function announce(result: RackSwitch) {
   });
 }
 
-/** Switches one classic rack to the new view. */
-export function switchToNewView(rackId: string): void {
+/** Redraws one classic rack to scale. */
+export function redrawToScale(rackId: string): void {
   announce(useBuilderStore.getState().migrateRack(rackId));
 }
 
-/** Switches every classic rack of the open build to the new view. */
-export function switchAllToNewView(): void {
+/** Redraws every classic rack of the open build to scale. */
+export function redrawAllToScale(): void {
   announce(useBuilderStore.getState().migrateAllRacks());
 }
