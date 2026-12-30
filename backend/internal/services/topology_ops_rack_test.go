@@ -1,6 +1,7 @@
 package services
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -363,5 +364,67 @@ func TestGalleryFork_KeepsTheEntrysRackClashes(t *testing.T) {
 	}
 	if len(fork.Nodes) != 5 {
 		t.Fatalf("fork has %d nodes", len(fork.Nodes))
+	}
+}
+
+// The critic's case: a proposal puts a PDU at the rear of rack A, which then
+// grows a rear face over rack B standing beside it. B moves clear; a card
+// below A is untouched.
+func TestApplyOps_GrownRackPushesItsNeighbours(t *testing.T) {
+	rackA, rackB, card, pdu := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	spec := rack.SpecOf(map[string]any{})
+	frontW, height := rack.Box(spec, []string{rack.Front})
+	base := SyncGraphInput{Name: "Two racks", Settings: map[string]any{}, Nodes: []NodeDTO{
+		{ID: rackA, Type: "rack", Name: "Rack A", X: 80, Y: 80, Details: map[string]any{}},
+		{ID: rackB, Type: "rack", Name: "Rack B", X: 80 + frontW + 40, Y: 80, Details: map[string]any{}},
+		{ID: card, Type: "nas", Name: "NAS", X: 80, Y: 80 + height + 100, Details: map[string]any{}},
+		{ID: pdu, Type: "pdu", Name: "PDU A", X: 80, Y: 80 + height + 400, Details: map[string]any{}},
+	}}
+	result := mustApply(t, base, TopologyOp{Op: "update_node", Node: pdu, Parent: strPtr(rackA), RackFace: strPtr("rear")})
+	nodes := result.Input.Nodes
+	a, b := findNode(t, result.Input, rackA), findNode(t, result.Input, rackB)
+	grown := nodeBox(a, nodes)
+	if grown.w <= frontW {
+		t.Fatalf("rack A should show its rear: %v", grown.w)
+	}
+	if b.X != grown.x+grown.w+rackPushGap || b.Y != 80 {
+		t.Fatalf("rack B should move just clear of A: %v,%v (A ends at %v)", b.X, b.Y, grown.x+grown.w)
+	}
+	if got := findNode(t, result.Input, card); got.X != 80 || got.Y != 80+height+100 {
+		t.Fatalf("the card below A must stay: %v,%v", got.X, got.Y)
+	}
+	for i := range nodes {
+		for j := i + 1; j < len(nodes); j++ {
+			if nodes[i].ParentID == nil && nodes[j].ParentID == nil && nodeBox(nodes[i], nodes).overlaps(nodeBox(nodes[j], nodes)) {
+				t.Fatalf("%s overlaps %s", nodes[i].Name, nodes[j].Name)
+			}
+		}
+	}
+}
+
+func TestRackWidthMismatch(t *testing.T) {
+	f := newOpsFixture()
+	result := mustApply(t, f.base, TopologyOp{Op: "add_node", Ref: "r", Type: "rack", Name: strPtr("Cabin rack"), Details: map[string]any{"rack_size": 9.0, "rack_width": 10.0}})
+	big := TopologyOp{Op: "add_node", Type: "switch", Name: strPtr("Core switch"), Parent: strPtr(result.Refs["r"]), Details: map[string]any{"form_factor": "1U rack"}}
+	if opErr := applyError(t, result.Input, ApplyOptions{}, big); !strings.Contains(opErr.Message, "Core switch is 19-inch; Cabin rack is 10-inch") {
+		t.Fatalf("a 19-inch device must not go in a 10-inch rack: %+v", opErr)
+	}
+	mustApply(t, result.Input, TopologyOp{Op: "add_node", Type: "switch", Parent: strPtr(result.Refs["r"]), Details: map[string]any{"form_factor": "1U rack, 10-inch"}})
+
+	wide := mustApply(t, f.base,
+		TopologyOp{Op: "add_node", Ref: "r", Type: "rack", Name: strPtr("Main rack")},
+		TopologyOp{Op: "add_node", Type: "switch", Name: strPtr("Core switch"), Parent: strPtr("r"), Details: map[string]any{"form_factor": "1U rack"}},
+	)
+	if opErr := applyError(t, wide.Input, ApplyOptions{}, TopologyOp{Op: "update_node", Node: wide.Refs["r"], Details: map[string]any{"rack_width": 10.0}}); !strings.Contains(opErr.Message, "Core switch is 19-inch; Main rack is 10-inch") {
+		t.Fatalf("a rack holding a 19-inch device must not become 10-inch: %+v", opErr)
+	}
+
+	rackID, sw := uuid.New(), uuid.New()
+	warnings := rackWidthWarnings([]models.Node{
+		{ID: rackID, Type: "rack", Name: "Cabin rack", Details: json.RawMessage(`{"rack_width": 10}`)},
+		{ID: sw, Type: "switch", Name: "Core switch", ParentID: &rackID, Details: json.RawMessage(`{"form_factor": "1U rack"}`)},
+	})
+	if len(warnings) != 1 || warnings[0].Code != "rack_width_mismatch" || warnings[0].NodeID != sw.String() || warnings[0].Message != "Core switch is 19-inch; Cabin rack is 10-inch" {
+		t.Fatalf("warnings: %+v", warnings)
 	}
 }

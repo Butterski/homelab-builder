@@ -360,3 +360,40 @@ func mountIssues(node, parent NodeDTO, size int) []string {
 	}
 	return issues
 }
+
+// rackWidthMessage says a device made for a 19-inch rack sits in a 10-inch one.
+func rackWidthMessage(device, rackName string) string {
+	return fmt.Sprintf("%s is 19-inch; %s is 10-inch", device, rackName)
+}
+
+// rackWidthWarnings lists the 19-inch devices mounted in 10-inch racks.
+func rackWidthWarnings(nodes []models.Node) []validationIssue {
+	narrow := map[uuid.UUID]string{}
+	for _, node := range nodes {
+		if node.Type != "rack" {
+			continue
+		}
+		details, _ := detailsMap(node.Details)
+		if spec := rack.SpecOf(details); spec.Width == 10 {
+			narrow[node.ID] = node.Name
+		}
+	}
+	var issues []validationIssue
+	if len(narrow) == 0 {
+		return issues
+	}
+	for _, node := range nodes {
+		if node.ParentID == nil {
+			continue
+		}
+		rackName, inNarrow := narrow[*node.ParentID]
+		if !inNarrow {
+			continue
+		}
+		details, _ := detailsMap(node.Details)
+		if rack.DeviceWidthOf(details) == 19 {
+			issues = append(issues, validationIssue{NodeID: node.ID.String(), Message: rackWidthMessage(node.Name, rackName), Code: "rack_width_mismatch"})
+		}
+	}
+	return issues
+}

@@ -96,6 +96,7 @@ function drag(element: Element, from: { clientX: number; clientY: number }, to: 
 
 beforeEach(() => {
   localStorage.clear();
+  useRackView.setState({ choices: {} });
   useLibraryPanel.setState({ minimized: false, makingRoom: false });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const box = (left: number, top: number, width: number, height: number) =>
@@ -320,6 +321,7 @@ describe('The rack view on the builder store', () => {
     const added = useBuilderStore.getState().hardwareNodes.find(node => node.type === 'switch' && node.id !== SWITCH);
     expect(added).toMatchObject({ parent_id: RACK });
     expect(mountOf('switch', added!.details).slot).toBe(6);
+    expect(useBuilderStore.getState().selectedNodeId).toBe(added!.id);
   });
 
   it('offers "+" on a free half beside a half-width device and adds there', async () => {
@@ -357,6 +359,82 @@ describe('The rack view on the builder store', () => {
     expect(device(SERVER).parent_id).toBe(RACK);
     expect(mountOf('server_v2', device(SERVER).details).slot).toBe(5);
     expect(useBuilderStore.getState().historyPast).toHaveLength(1);
+  });
+
+  it('scrolls on a finger swipe over a device and picks it up only after a hold', () => {
+    vi.useFakeTimers();
+    try {
+      setUp();
+      actualSize();
+      const panel = screen.getByRole('button', { name: 'Core switch, U12, front' });
+      const x = middleOf('front', ['front']);
+      const from = clientAt({ x, y: unitTop(0) + 18 }, 1);
+      const to = clientAt({ x, y: unitTop(5) + 18 }, 1);
+      // A swipe: the finger moves at once; the browser scrolls and cancels the pointer.
+      fireEvent.pointerDown(panel, { button: 0, pointerId: 7, pointerType: 'touch', ...from });
+      fireEvent.pointerMove(window, { pointerId: 7, pointerType: 'touch', clientX: from.clientX, clientY: from.clientY + 150 });
+      fireEvent.pointerCancel(window, { pointerId: 7, pointerType: 'touch' });
+      act(() => vi.advanceTimersByTime(1000));
+      expect(slotOf(SWITCH)).toBe(0);
+      expect(useBuilderStore.getState().historyPast).toHaveLength(0);
+
+      // A hold, then a move: it is picked up and dropped where the finger lifts.
+      fireEvent.pointerDown(panel, { button: 0, pointerId: 8, pointerType: 'touch', ...from });
+      act(() => vi.advanceTimersByTime(450));
+      fireEvent.pointerMove(window, { pointerId: 8, pointerType: 'touch', ...to });
+      fireEvent.pointerUp(window, { pointerId: 8, pointerType: 'touch', ...to });
+      expect(slotOf(SWITCH)).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a half-width device in its half when grabbed at its inner edge and slipped a little', () => {
+    setUp({}, [mounted(MINI, 'minipc', 'Mini 1', { rack_position: 3, rack_half: 'left' })]);
+    actualSize();
+    const panel = screen.getByRole('button', { name: 'Mini 1, U9, front, left half' });
+    const inner = middleOf('front', ['front']) - 3;
+    const at = clientAt({ x: inner, y: unitTop(3) + 10 }, 1);
+    fireEvent.pointerDown(panel, { button: 0, pointerId: 1, ...at });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: at.clientX + 6, clientY: at.clientY });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: at.clientX + 6, clientY: at.clientY });
+    expect(device(MINI).details?.rack_half).toBe('left');
+    expect(useBuilderStore.getState().historyPast).toHaveLength(0);
+  });
+
+  it('lists the selected device cables and groups those that leave the rack into one label per side', () => {
+    setUp();
+    act(() =>
+      useBuilderStore.setState({
+        edges: [1, 2, 3].map(n => ({
+          id: `e${n}`,
+          source: SWITCH,
+          sourceHandle: `eth${n}`,
+          target: SERVER,
+          targetHandle: 'target-0',
+          data: { connection_type: 'ethernet' },
+        })),
+      }),
+    );
+    act(() => useBuilderStore.getState().selectNode(SWITCH));
+    const list = screen.getByRole('region', { name: 'Cables (3)' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map(row => row.textContent)).toEqual([
+      expect.stringMatching(/^eth1 → Spare server/),
+      expect.stringMatching(/^eth2 → Spare server/),
+      expect.stringMatching(/^eth3 → Spare server/),
+    ]);
+    // The server stands right of the rack: one label on that side for all three.
+    expect(screen.getAllByText('3 cables → Spare server')).toHaveLength(1);
+  });
+
+  it('opens a rack again at the zoom chosen for it before', () => {
+    setUp();
+    actualSize();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close the rack view' }));
+    act(() => useRackView.getState().open(RACK));
+    expect(screen.getByRole('button', { name: /Zoom 125%/ })).toBeInTheDocument();
   });
 
   it('offers the redraw on a classic rack instead of the elevation', () => {

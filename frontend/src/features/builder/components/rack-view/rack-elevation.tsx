@@ -10,7 +10,7 @@ import type { HardwareNode } from '../../../../types';
 import { cn } from '../../../../lib/utils';
 import { useBuilderStore } from '../../store/builder-store';
 import { DeviceFace, RackBackdrop, RackDropArt, RackItemPlate } from '../rack-art';
-import { detailForZoom, panelGeometry, panelStatus } from '../rack-art-data';
+import { detailForZoom, panelGeometry, panelStatus, type OnShelf } from '../rack-art-data';
 import {
   RACK_EQUIPMENT_PX,
   RACK_UNIT_PX,
@@ -46,7 +46,7 @@ import {
 import { addAtCursor, removeThing, sideways, stepThing } from './rack-view-actions';
 import { RackAddMenu } from './rack-add-menu';
 import { SelectedCableLabels, SelectedCables } from './selected-cables';
-import type { CableEnd } from './selected-cables-data';
+import type { CableDrawing } from './selected-cables-data';
 
 // The rack drawn large: the same pictures as the rack card (rack-art.tsx), in
 // rack-card coordinates, scaled by the zoom and cropped to the faces shown;
@@ -71,8 +71,12 @@ interface ElevationProps {
   cabled: ReadonlyMap<string, ReadonlySet<string>>;
   issues: ReadonlyMap<string, 'error' | 'warning'>;
   portInfo: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  /** The cables of the selected device. */
-  cables: readonly CableEnd[];
+  /** Devices standing on a shelf (shelvedDevices). */
+  shelved: ReadonlyMap<string, OnShelf> | null;
+  /** The cables of the selected device, routed; null when no device is selected. */
+  drawing: CableDrawing | null;
+  /** The cable whose row in the cable list is hovered. */
+  hotHandle: string | null;
   areaRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** What is being dragged over the rack would go here (a drag in the pane, or from the library). */
@@ -88,7 +92,7 @@ interface ElevationProps {
 
 export function RackElevation(props: ElevationProps) {
   const {
-    rack, devices, tray, spec, faces, layout, view, things, selected, locked, clashing, cabled, issues, portInfo, cables,
+    rack, devices, tray, spec, faces, layout, view, things, selected, locked, clashing, cabled, issues, portInfo, shelved, drawing, hotHandle,
     areaRef, scrollRef, drop, carriedId, carrying, armedName, onBegin, onSelect, onPlaceArmed,
   } = props;
   const { shown, crop, zoom } = layout;
@@ -103,21 +107,25 @@ export function RackElevation(props: ElevationProps) {
   const liveCursor = cursor && shown.includes(cursor.face) && cursor.slot < spec.size ? cursor : null;
   const free = liveCursor ? freeAtCursor(spec, contents, liveCursor) : null;
 
-  // What the keys moved, or what was picked on the canvas, comes into sight: the scrolled box moves, never the area.
+  // A rect of the rack card comes into sight: the scrolled box moves, never the area.
+  const scrollToRect = (rect: { x: number; y: number; width: number; height: number }) => {
+    const scroller = scrollRef.current;
+    const area = areaRef.current;
+    if (!scroller || !area) return;
+    const top = area.offsetTop + (rect.y - crop.y) * zoom;
+    const bottom = top + rect.height * zoom;
+    if (top < scroller.scrollTop) scroller.scrollTop = Math.max(0, top - 8);
+    else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight + 8;
+    const left = area.offsetLeft + (rect.x - crop.x) * zoom;
+    const right = left + rect.width * zoom;
+    if (left < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left - 8);
+    else if (right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = right - scroller.clientWidth + 8;
+  };
+  // What the keys moved, or what was picked on the canvas, comes into sight.
   const selectedPlace = selected ? placeOf(selected) : null;
   const selectedKey = selected ? `${selected.id}:${selectedPlace!.slot}:${selectedPlace!.face}` : null;
   useLayoutEffect(() => {
-    const scroller = scrollRef.current;
-    const area = areaRef.current;
-    if (!selected || !scroller || !area) return;
-    const top = area.offsetTop + (selected.rect.y - crop.y) * zoom;
-    const bottom = top + selected.rect.height * zoom;
-    if (top < scroller.scrollTop) scroller.scrollTop = Math.max(0, top - 8);
-    else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight + 8;
-    const left = area.offsetLeft + (selected.rect.x - crop.x) * zoom;
-    const right = left + selected.rect.width * zoom;
-    if (left < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left - 8);
-    else if (right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = right - scroller.clientWidth + 8;
+    if (selected) scrollToRect(selected.rect);
     // Only when the selection or where it stands changes; the zoom and crop are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
@@ -125,9 +133,11 @@ export function RackElevation(props: ElevationProps) {
   const moveCursor = (next: UnitCursor | null) => {
     if (!menuOpen && !sameCursor(cursor, next)) setCursor(next);
   };
+  // The keyboard's cursor stays in sight as it walks.
   const moveCursorByKey = (next: UnitCursor) => {
     setCursor(next);
     setAnnounce(cursorText(spec, things, contents, next));
+    scrollToRect(unitsRect(spec, faces, { slot: next.slot, units: 1, face: next.face, half: null }));
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -246,13 +256,16 @@ export function RackElevation(props: ElevationProps) {
             onPointerDown: (event: ReactPointerEvent) => {
               if (locked) return;
               areaRef.current?.focus({ preventScroll: true });
-              // Held where it was grabbed: the thing keeps its units until the pointer has moved half a unit.
+              // Held where it was grabbed: the thing keeps its units until the pointer has moved half a
+              // unit, and its half or channel until its own middle crosses the rack's.
               const area = areaRef.current?.getBoundingClientRect();
-              const anchorY = area
-                ? rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop).y - unitTop(placeOf(thing).slot)
-                : undefined;
+              const grab = area ? rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop) : null;
+              const anchorY = grab ? grab.y - unitTop(placeOf(thing).slot) : undefined;
+              const anchorX = grab ? grab.x - thing.rect.x : undefined;
               onBegin(
-                thing.kind === 'device' ? { kind: 'device', node: thing.node, anchorY } : { kind: 'item', item: thing.item, anchorY },
+                thing.kind === 'device'
+                  ? { kind: 'device', node: thing.node, anchorY, anchorX }
+                  : { kind: 'item', item: thing.item, anchorY, anchorX },
                 event,
                 () => onSelect(thing),
               );
@@ -289,6 +302,7 @@ export function RackElevation(props: ElevationProps) {
               clash={clashing.has(node.id)}
               cabled={cabled.get(node.id)}
               portInfo={portInfo[node.id]}
+              shelf={shelved?.get(node.id)}
               detail={detail}
               selected={isSelected}
               className={cn('rack-view-thing', carriedId === thing.id && 'is-carried')}
@@ -297,13 +311,11 @@ export function RackElevation(props: ElevationProps) {
             />
           );
         })}
-        {selected?.kind === 'device' && !carrying && (
-          <SelectedCables spec={spec} faces={faces} zoom={zoom} things={things} device={selected} cables={cables} />
-        )}
+        {drawing && !carrying && <SelectedCables drawing={drawing} zoom={zoom} hot={hotHandle} />}
         {drop && <RackDropArt spec={spec} faces={faces} drop={drop} />}
       </div>
-      {selected?.kind === 'device' && !carrying && (
-        <SelectedCableLabels spec={spec} faces={faces} zoom={zoom} crop={crop} things={things} device={selected} cables={cables} />
+      {drawing && !carrying && (
+        <SelectedCableLabels drawing={drawing} spec={spec} faces={faces} zoom={zoom} crop={crop} hot={hotHandle} />
       )}
       {liveCursor && free && !carrying && !locked && !armedName && plusAt && (
         <RackAddMenu

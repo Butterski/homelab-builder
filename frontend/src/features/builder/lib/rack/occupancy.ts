@@ -191,7 +191,12 @@ export function fitsAt(
   return blocks.every(block => block.id === ignoreId || !blocksClash(place, block));
 }
 
-/** The slot nearest to `preferred` where `want` fits (upwards first on a tie); null when the rack has no room for it. */
+/**
+ * The slot nearest to `preferred` where `want` fits (upwards first on a tie);
+ * null when the rack has no room for it. A device goes on a shelf only when
+ * it is put there (`preferred` lies within the shelf's units, on its face and
+ * within its width) or no empty units are left.
+ */
 export function nearestFreeSlot(
   spec: Pick<RackSpec, 'size'>,
   blocks: readonly Block[],
@@ -199,11 +204,30 @@ export function nearestFreeSlot(
   preferred: number,
   ignoreId?: string | null,
 ): number | null {
-  for (let distance = 0; distance < spec.size; distance++) {
-    if (fitsAt(spec, blocks, want, preferred - distance, ignoreId)) return preferred - distance;
-    if (fitsAt(spec, blocks, want, preferred + distance, ignoreId)) return preferred + distance;
-  }
-  return null;
+  const search = (among: readonly Block[]) => {
+    for (let distance = 0; distance < spec.size; distance++) {
+      if (fitsAt(spec, among, want, preferred - distance, ignoreId)) return preferred - distance;
+      if (fitsAt(spec, among, want, preferred + distance, ignoreId)) return preferred + distance;
+    }
+    return null;
+  };
+  if (want.kind !== 'device' || !blocks.some(block => block.surface && block.id !== ignoreId)) return search(blocks);
+  const putOnShelf = blocks.some(
+    block =>
+      block.surface &&
+      block.id !== ignoreId &&
+      block.face === want.face &&
+      (block.half === null || block.half === want.half) &&
+      preferred >= block.slot &&
+      preferred + want.units <= block.slot + block.units,
+  );
+  if (putOnShelf) return search(blocks);
+  return search(solidShelves(blocks)) ?? search(blocks);
+}
+
+/** The blocks with every shelf as solid as any other accessory: devices do not stand on them. */
+function solidShelves(blocks: readonly Block[]): Block[] {
+  return blocks.map(block => (block.surface ? { ...block, surface: false } : block));
 }
 
 /**
@@ -227,7 +251,7 @@ export function firstFreeSlot(
     return null;
   };
   if (!blocks.some(block => block.surface)) return scan(blocks);
-  return scan(blocks.map(block => (block.surface ? { ...block, surface: false } : block))) ?? scan(blocks);
+  return scan(solidShelves(blocks)) ?? scan(blocks);
 }
 
 /** The slot nearest to `preferred` where a strip of `units` fits in its channel; null when there is none. */

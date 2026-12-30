@@ -6,10 +6,12 @@ import { classicRackBox } from '../lib/rack/geometry';
 import { RackCardNode } from './classic-rack-node';
 
 const editable = vi.hoisted(() => ({ value: true }));
+const zoom = vi.hoisted(() => ({ value: 1 }));
 const switched = vi.hoisted(() => vi.fn());
 
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) => selector({ nodesDraggable: editable.value }),
+  useStore: (selector: (state: unknown) => unknown) =>
+    selector({ nodesDraggable: editable.value, transform: [0, 0, zoom.value] }),
   // React Flow draws a toolbar in its own layer above nodes and cables; here it is drawn in place.
   NodeToolbar: ({ children, isVisible }: { children: React.ReactNode; isVisible?: boolean }) =>
     isVisible ? <div data-testid="node-toolbar">{children}</div> : null,
@@ -69,6 +71,25 @@ describe('a classic rack card', () => {
     expect(container.querySelector('.rack-node-header button')).toBeNull();
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Redraw to scale' }));
     expect(switched).toHaveBeenCalledWith('rack');
+  });
+
+  it('shortens its pill as the rack narrows on the screen, so pills of racks side by side never overlap', () => {
+    switched.mockClear();
+    const width = classicRackBox(12).width;
+    for (const [scale, text] of [
+      [240 / width, /^Classic rack\s*·\s*Redraw to scale$/],
+      [200 / width, /^Redraw to scale$/],
+      [100 / width, /^$/],
+    ] as const) {
+      zoom.value = scale;
+      const card = rack({ rack_size: 12, rack_style: 'classic' });
+      const toolbar = screen.getByTestId('node-toolbar');
+      expect(toolbar).toHaveTextContent(text);
+      fireEvent.click(within(toolbar).getByRole('button', { name: 'Redraw to scale' }));
+      card.unmount();
+    }
+    expect(switched).toHaveBeenCalledTimes(3);
+    zoom.value = 1;
   });
 
   it('offers no switch where nothing is edited: a shared canvas, or during a review', () => {

@@ -28,8 +28,9 @@ import {
 import { useBuilderStore } from '../store/builder-store';
 import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
-import { labelTransform, outsideEnds, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
+import { labelTransform, outsideEnds, rackCableLook, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
+import { useHoveredNode } from '../lib/hovered-node';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
 import { getSmartEdge, svgDrawSmoothLinePath } from '@tisoap/react-flow-smart-edge';
@@ -281,10 +282,23 @@ export function CustomEdge({
   // The buttons of a cable exist while they can be used. Mounted for every
   // cable all the time, they were most of what the canvas had to lay out.
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
+  const inRack = !!rackRoute?.inside;
+  // Whether the pointer is on either device: one boolean, and only for cables
+  // inside a rack, so pointing at a card renders its own such cables and no other.
+  const endPointedAt = useHoveredNode(state => inRack && (state.id === source || state.id === target));
+  const look = rackCableLook({
+    inRack,
+    power: isPower,
+    highlighted: isHighlighted,
+    pointedAt: endPointedAt,
+    sourceHandle: sourceHandleId,
+    targetHandle: targetHandleId,
+  });
   const showBadge =
     isPower || bondPartner
       ? showControls
-      : showControls || !!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
+      : showControls ||
+        (look.badge ?? (!!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel));
   const edgeColor = isPower
     ? POWER_COLOR
     : isVpn
@@ -355,7 +369,8 @@ export function CustomEdge({
         interactionWidth={0}
         style={{
           stroke: '#3F3F46',
-          strokeWidth: 2,
+          strokeWidth: look.muted ? 1 : 2,
+          ...(look.muted ? { strokeOpacity: 0.5 } : {}),
         }}
       />
       {/* The coloured dashes. They stand still: moving dashes cannot be handed
@@ -371,11 +386,12 @@ export function CustomEdge({
           ...customStyle,
           stroke: edgeColor,
           strokeWidth: isPower
-            ? isHighlighted ? 3.5 : 2.5
+            ? isHighlighted ? 3.5 : look.muted ? 1.25 : 2.5
             : isHighlighted
               ? Math.max(Number(customStyle?.strokeWidth || 2), isWireless || isVpn ? 4.5 : 3.5)
               : isVpn ? 4 : isWireless ? 3.25 : customStyle?.strokeWidth || 2,
-          strokeDasharray: isPower ? undefined : isVpn ? '16 8 2 8' : isWireless ? '0.1 12' : '4 8',
+          ...(look.muted ? { strokeOpacity: 0.4 } : {}),
+          strokeDasharray: isPower ? (look.dashed ? '7 4' : undefined) : isVpn ? '16 8 2 8' : isWireless ? '0.1 12' : '4 8',
           strokeLinecap: isWireless || isVpn ? 'round' : undefined,
         }}
       />

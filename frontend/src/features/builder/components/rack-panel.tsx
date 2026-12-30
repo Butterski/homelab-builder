@@ -5,7 +5,8 @@ import { cn } from '../../../lib/utils';
 import { useBatchedNodeInternals } from '../lib/node-internals';
 import type { HandleSide, PanelHandle, RackWidth } from '../lib/rack/geometry';
 import { DeviceFace } from './rack-art';
-import { detailForZoom, handleTitle, panelGeometry, panelStatus, staggeredPorts, type PortInfo } from './rack-art-data';
+import { useRackHover } from '../store/rack-hover';
+import { detailForZoom, handleTitle, panelGeometry, panelStatus, staggeredPorts, type OnShelf, type PortInfo } from './rack-art-data';
 
 // A device mounted in a rack, drawn as its front panel: exactly the size of its
 // units (mountRect), with rack ears in its type's colour, its inputs on the
@@ -33,6 +34,8 @@ export type RackPanelData = {
   issue?: 'error' | 'warning';
   /** Set by the canvas (portInfoOf): what is plugged into each of its handles. */
   portInfo?: PortInfo;
+  /** Set by the canvas (shelvedDevices): it stands on a shelf. */
+  shelf?: OnShelf;
 };
 
 const SIDES: Record<HandleSide, Position> = {
@@ -97,7 +100,7 @@ function PanelHandles({
 }
 
 const RackPanel = memo(
-  function RackPanel({ id, data, selected }: NodeProps) {
+  function RackPanel({ id, parentId, data, selected }: NodeProps) {
     const panel = data as unknown as RackPanelData;
     const geometry = panelGeometry(panel.type, panel.details, panel.rackWidth ?? 19, panel.simpleMode);
     const handleKey = geometry.handles.map(handle => `${handle.id}@${handle.x},${handle.y}`).join();
@@ -125,13 +128,21 @@ const RackPanel = memo(
         cabled={lit}
         portInfo={portInfo}
         detail={detail}
+        shelf={panel.shelf}
         selected={selected}
+        // Pointing at a device points at its rack: the rack shows its "Rack view" button.
+        onPointerEnter={parentId ? () => useRackHover.getState().enter(parentId) : undefined}
+        onPointerLeave={parentId ? () => useRackHover.getState().leave(parentId) : undefined}
       >
         <PanelHandles type={panel.type} handles={geometry.handles} lit={lit} portInfo={portInfo} />
       </DeviceFace>
     );
   },
-  (previous, next) => previous.id === next.id && previous.data === next.data && previous.selected === next.selected,
+  (previous, next) =>
+    previous.id === next.id &&
+    previous.parentId === next.parentId &&
+    previous.data === next.data &&
+    previous.selected === next.selected,
 );
 
 export { RackPanel };

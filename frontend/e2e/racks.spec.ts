@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
-import { createBuild, getBuild, prime, saveTopology, type NodeInput, type SavedNode } from './helpers';
+import {
+  createBuild,
+  createToken,
+  getBuild,
+  prime,
+  proposeOverMcp,
+  saveTopology,
+  type EdgeInput,
+  type NodeInput,
+  type SavedNode,
+} from './helpers';
 
 // Racks on the real stack: what jsdom cannot see (pointer slop, scrolling,
 // measured boxes). The rack view's elevation is the region "Elevation of
@@ -13,6 +23,17 @@ test.beforeEach(async ({ request }) => {
 });
 
 type Box = { x: number; y: number; width: number; height: number };
+
+/** The canvas box of a 24U, 19-inch rack (lib/rack/geometry.ts): 472 px wide with only a front, 984 with its rear. */
+const RACK24_FRONT = { width: 472, height: 966 };
+const RACK24_BOTH = { width: 984, height: 966 };
+
+/** Two boxes share more than a hairline. */
+function intersects(a: Box, b: Box): boolean {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 1 && height > 1;
+}
 
 /** A 24U, 19-inch rack numbered from the bottom: the label of `units` units whose top is row `slot`. */
 function units24(slot: number, units = 1): string {
@@ -106,11 +127,7 @@ async function overlaps(page: Page, request: APIRequestContext, buildId: string)
   const found: string[] = [];
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i].box;
-      const b = boxes[j].box;
-      const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-      const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-      if (width > 1 && height > 1) {
+      if (intersects(boxes[i].box, boxes[j].box)) {
         found.push(`${boxes[i].name} ${JSON.stringify(boxes[i].box)} overlaps ${boxes[j].name} ${JSON.stringify(boxes[j].box)}`);
       }
     }
@@ -358,4 +375,169 @@ test('a device taken out of the rack is set down clear of every card and rack', 
   expect(await overlaps(page, request, build.id), 'after taking out Core switch').toEqual([]);
   // Taken out, not deleted.
   expect((await getBuild(request, build.id)).nodes.map(node => node.name)).toEqual(expect.arrayContaining(['NAS 1', 'Core switch']));
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  test('a finger swipe over a device in the rack view scrolls and moves nothing', async ({ page, request }) => {
+    const { build, rack, server } = await wobbleBuild(request, 'E2E rack swipe');
+    const name = `App server, ${units24(4, 2)}, front`;
+    await openBuild(page, build.id, rack);
+    const area = await openRackView(page, 'Main rack');
+    const scroll = page.locator('.rack-view-scroll');
+
+    // Zoomed in far enough that the pane has 150 px to scroll.
+    const room = () => scroll.evaluate(element => element.scrollHeight - element.clientHeight);
+    for (let i = 0; i < 6 && (await room()) < 200; i++) {
+      await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    }
+    expect(await room(), 'the rack view has nothing to scroll').toBeGreaterThanOrEqual(200);
+    await scroll.evaluate(element => element.scrollTo({ top: 0 }));
+    const thing = area.getByRole('button', { name, exact: true });
+    const box = await stableBox(thing);
+    const startTop = await scroll.evaluate(element => element.scrollTop);
+
+    // Finger down on the device and straight up 150 px, without holding first.
+    const cdp = await page.context().newCDPSession(page);
+    const x = box.x + box.width / 2;
+    const y = Math.min(box.y + box.height / 2, 860);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 10; step++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - step * 15 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await expect
+      .poll(() => scroll.evaluate(element => element.scrollTop), { message: 'the swipe did not scroll the rack view' })
+      .toBeGreaterThan(startTop + 50);
+    await expect(area.getByRole('button', { name, exact: true })).toHaveCount(1);
+    await settled(page);
+    const stored = await saved(request, build.id, server);
+    expect(stored.parent_id).toBe(rack);
+    expect(stored.details?.rack_position).toBe(4);
+    expect(stored.details?.rack_face ?? 'front').toBe('front');
+  });
+});
+
+test('a proposal that puts a PDU at the rear of a rack leaves the rack beside it and every card clear', async ({ page, request }) => {
+  const build = await createBuild(request, 'E2E rack proposal push');
+  const rackA = randomUUID();
+  const rackB = randomUUID();
+  const pdu = randomUUID();
+  const router = randomUUID();
+  const desk = randomUUID();
+  // Rack B stands 60 px right of rack A, the router 60 px right of rack B, the desk PC 60 px below rack A.
+  const bX = RACK24_FRONT.width + 60;
+  const routerAt = { x: bX + RACK24_FRONT.width + 60, y: 0 };
+  const deskAt = { x: 0, y: RACK24_FRONT.height + 60 };
+  await saveTopology(
+    request,
+    build.id,
+    build.revision,
+    [
+      { id: rackA, type: 'rack', name: 'Rack A', x: 0, y: 0, details: { rack_size: 24 } },
+      { id: rackB, type: 'rack', name: 'Rack B', x: bX, y: 0, details: { rack_size: 24 } },
+      mounted(rackA, randomUUID(), 'switch', 'Switch A', { rack_position: 0 }),
+      mounted(rackA, pdu, 'pdu', 'PDU A', { rack_position: 23 }),
+      mounted(rackB, randomUUID(), 'switch', 'Switch B', { rack_position: 0 }),
+      { id: router, type: 'router', name: 'Router', ...routerAt },
+      { id: desk, type: 'pc', name: 'Desk PC', ...deskAt },
+    ],
+    [],
+  );
+
+  const token = await createToken(request);
+  const proposalId = await proposeOverMcp(request, token, build.id, [{ op: 'update_node', node: 'PDU A', rack_face: 'rear' }]);
+  const applied = await request.post(`/api/builds/${build.id}/proposals/${proposalId}/apply`, { data: {} });
+  expect(applied.ok(), await applied.text()).toBeTruthy();
+
+  // What the server saved, before any canvas opens the build.
+  const nodes = (await getBuild(request, build.id)).nodes;
+  const at = (id: string) => {
+    const node = nodes.find(candidate => candidate.id === id);
+    if (!node) throw new Error(`node ${id} is gone`);
+    return node;
+  };
+  expect(at(pdu).details?.rack_face).toBe('rear');
+  const a: Box = { x: at(rackA).x, y: at(rackA).y, ...RACK24_BOTH };
+  const b: Box = { x: at(rackB).x, y: at(rackB).y, ...RACK24_FRONT };
+  expect(intersects(a, b), `Rack B ${JSON.stringify(b)} is under Rack A ${JSON.stringify(a)}`).toBe(false);
+  // A card's own size is the canvas's business; its top-left corner must lie outside both racks.
+  const routerBox: Box = { x: at(router).x, y: at(router).y, width: 2, height: 2 };
+  for (const rackBox of [a, b]) {
+    expect(intersects(routerBox, rackBox), `Router ${JSON.stringify(routerBox)} is under ${JSON.stringify(rackBox)}`).toBe(false);
+  }
+  // Rack A grew sideways only: the card below it stays where it was.
+  expect({ x: at(desk).x, y: at(desk).y }).toEqual(deskAt);
+
+  // And as drawn on the canvas.
+  await openBuild(page, build.id, rackA);
+  expect(await overlaps(page, request, build.id)).toEqual([]);
+});
+
+test('the rack view lists every cable of the selected switch and its grouped labels do not overlap', async ({ page, request }) => {
+  const build = await createBuild(request, 'E2E rack cable list');
+  const rack = randomUUID();
+  const sw = randomUUID();
+  const pcs: NodeInput[] = [];
+  const edges: EdgeInput[] = [];
+  // Ten PCs outside the rack: five on its left, five on its right.
+  for (let i = 0; i < 10; i++) {
+    const id = randomUUID();
+    const left = i < 5;
+    pcs.push({ id, type: 'pc', name: `PC ${i + 1}`, x: left ? -420 : RACK24_FRONT.width + 200, y: (i % 5) * 180 });
+    edges.push({ source: sw, source_handle: `eth${i}`, target: id, target_handle: 'target-0', type: 'ethernet' });
+  }
+  await saveTopology(
+    request,
+    build.id,
+    build.revision,
+    [
+      { id: rack, type: 'rack', name: 'Main rack', x: 0, y: 0, details: { rack_size: 24 } },
+      mounted(rack, sw, 'switch', 'Core switch', { rack_position: 2, ports: 24 }),
+      ...pcs,
+    ],
+    edges,
+  );
+
+  await openBuild(page, build.id, rack);
+  const area = await openRackView(page, 'Main rack');
+  const thing = area.getByRole('button', { name: `Core switch, ${units24(2)}, front`, exact: true });
+  await thing.click();
+  await expect(page.getByRole('group', { name: 'Selected: Core switch' })).toBeVisible();
+
+  // One row per cabled port: "eth3 → PC 4 NIC 1 · 1 GbE".
+  const pane = page.locator('.rack-view');
+  const rows = pane.getByText(/^\s*eth\d+\s*→/);
+  await expect(rows.first()).toBeAttached();
+  const listed = new Map<string, string>();
+  for (const text of await rows.allTextContents()) {
+    // A container of several rows matches too; only single rows count.
+    if (text.split('→').length !== 2) continue;
+    const match = /^\s*(eth\d+)\s*→\s*(.+?)\s*$/.exec(text);
+    if (match) listed.set(match[1], match[2]);
+  }
+  const wanted = new Map(Array.from({ length: 10 }, (_, i) => [`eth${i}`, `PC ${i + 1} NIC 1 · 1 GbE`]));
+  expect(Object.fromEntries(listed)).toEqual(Object.fromEntries(wanted));
+
+  // The cables that leave the rack are grouped, one label per side: "5 cables → PC 1, PC 2, +3".
+  const labels = pane.getByText(/^\s*\d+ cables\b/);
+  await expect(labels.first()).toBeVisible();
+  const boxes: { text: string; box: Box }[] = [];
+  for (const label of await labels.all()) {
+    const box = await label.boundingBox();
+    if (box) boxes.push({ text: (await label.textContent()) ?? '', box });
+  }
+  expect(boxes.length, 'grouped labels').toBeGreaterThanOrEqual(2);
+  const nameBox = await stableBox(thing.getByText(/^Core switch$/i).first());
+  const clashes: string[] = [];
+  for (let i = 0; i < boxes.length; i++) {
+    if (intersects(boxes[i].box, nameBox)) clashes.push(`"${boxes[i].text}" covers the switch's name`);
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (intersects(boxes[i].box, boxes[j].box)) clashes.push(`"${boxes[i].text}" overlaps "${boxes[j].text}"`);
+    }
+  }
+  expect(clashes).toEqual([]);
 });

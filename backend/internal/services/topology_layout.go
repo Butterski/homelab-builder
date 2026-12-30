@@ -2,6 +2,7 @@ package services
 
 import (
 	"math"
+	"sort"
 
 	"github.com/Butterski/homelab-builder/backend/internal/rack"
 )
@@ -227,5 +228,67 @@ func placeNodes(nodes []NodeDTO, edges []EdgeDTO, pending []string) {
 			node.X, node.Y = snapToGrid(maxX+60), snapToGrid(maxY+50)
 		}
 		delete(waiting, id)
+	}
+}
+
+// rackPushGap is how far clear of a grown rack a pushed box lands, as on the canvas.
+const rackPushGap = 24.0
+
+// rackBoxes are the boxes of the racks on the canvas.
+func rackBoxes(nodes []NodeDTO) map[string]layoutBox {
+	boxes := map[string]layoutBox{}
+	for _, node := range nodes {
+		if node.Type == "rack" && node.ParentID == nil {
+			boxes[node.ID] = nodeBox(node, nodes)
+		}
+	}
+	return boxes
+}
+
+// pushFromGrownRacks moves what a rack's grown box now covers just clear of
+// it: right when the rack grew wider, down when it grew taller (for a box
+// below the old rack). From the left, each moved box pushes what it then
+// covers in the same direction. Cards use the server's size estimate, racks
+// their exact box. Nodes waiting for placement are left to placeNodes.
+func pushFromGrownRacks(nodes []NodeDTO, before map[string]layoutBox, pending []string) {
+	skip := make(map[string]bool, len(pending))
+	for _, id := range pending {
+		skip[id] = true
+	}
+	for i := range nodes {
+		old, existed := before[nodes[i].ID]
+		if !existed || nodes[i].ParentID != nil {
+			continue
+		}
+		grown := nodeBox(nodes[i], nodes)
+		if grown.w <= old.w && grown.h <= old.h {
+			continue
+		}
+		pushers := []int{i}
+		// Boxes only move right or down, so this ends; the cap is a guard.
+		for steps := 0; len(pushers) > 0 && steps < len(nodes)*len(nodes); steps++ {
+			pusher := pushers[0]
+			pushers = pushers[1:]
+			box := nodeBox(nodes[pusher], nodes)
+			var hit []int
+			for j := range nodes {
+				if j == pusher || j == i || nodes[j].ParentID != nil || skip[nodes[j].ID] {
+					continue
+				}
+				if box.overlaps(nodeBox(nodes[j], nodes)) {
+					hit = append(hit, j)
+				}
+			}
+			sort.SliceStable(hit, func(a, b int) bool { return nodes[hit[a]].X < nodes[hit[b]].X })
+			for _, j := range hit {
+				down := grown.h > old.h && (grown.w <= old.w || nodes[j].Y >= old.y+old.h)
+				if down {
+					nodes[j].Y = box.y + box.h + rackPushGap
+				} else {
+					nodes[j].X = box.x + box.w + rackPushGap
+				}
+				pushers = append(pushers, j)
+			}
+		}
 	}
 }

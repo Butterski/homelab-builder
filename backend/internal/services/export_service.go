@@ -242,12 +242,12 @@ func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte 
 		}
 		details, _ := detailsMap(rackNode.Details)
 		spec := rack.SpecOf(details)
-		add := func(face string, slot int, position, name, kind string, units int) {
+		add := func(face string, slot int, position, half, name, kind string, units int) {
 			lines = append(lines, line{rack: rackNode.Name, rackID: rackNode.ID.String(), face: face, slot: slot, order: len(lines),
-				row: []string{rackNode.Name, face, position, name, kind, strconv.Itoa(units)}})
+				row: []string{rackNode.Name, face, position, half, name, kind, strconv.Itoa(units)}})
 		}
 		for _, item := range spec.Items {
-			add(item.Face, item.Slot, rack.UnitLabel(spec, item.Slot, item.Units), item.Label, item.Kind, item.Units)
+			add(item.Face, item.Slot, rack.UnitLabel(spec, item.Slot, item.Units), item.Half, item.Label, item.Kind, item.Units)
 		}
 		for _, d := range devices[rackNode.ID] {
 			m := rack.MountOf(d.Type, d.Details, spec.Style)
@@ -263,7 +263,7 @@ func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte 
 			if m.Side != "" {
 				position = "side " + m.Side
 			}
-			add(m.Face, slot, position, d.Name, d.Type, m.Units)
+			add(m.Face, slot, position, m.Half, d.Name, d.Type, m.Units)
 		}
 	}
 	sort.SliceStable(lines, func(i, j int) bool {
@@ -282,7 +282,7 @@ func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte 
 		}
 		return a.order < b.order
 	})
-	rows := [][]string{{"rack", "face", "position", "device", "type", "units"}}
+	rows := [][]string{{"rack", "face", "position", "half", "device", "type", "units"}}
 	for _, l := range lines {
 		rows = append(rows, l.row)
 	}

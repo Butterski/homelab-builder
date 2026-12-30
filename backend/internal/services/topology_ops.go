@@ -269,11 +269,15 @@ func ApplyTopologyOps(base SyncGraphInput, ops []TopologyOp, opts ApplyOptions) 
 	resolved := make([]TopologyOp, len(ops))
 	for i, op := range ops {
 		op.Op = strings.ToLower(strings.TrimSpace(op.Op))
+		racks := rackBoxes(editor.graph.Nodes)
 		result, err := editor.apply(op)
 		if err != nil {
 			return nil, &OpError{Index: i, Op: op.Op, Message: err.Error()}
 		}
 		resolved[i] = result
+		// A rack that grew (a rear face, more units, a wider rack) pushes
+		// what it now covers, as the canvas does.
+		pushFromGrownRacks(editor.graph.Nodes, racks, editor.pending)
 	}
 
 	// A position chosen here is not written into the resolved operations: when

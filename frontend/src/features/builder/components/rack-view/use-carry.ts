@@ -17,9 +17,17 @@ import type { Carried } from './rack-view-model';
 // keeps the zoom and faces it had when the drag began, and Escape lets go
 // without changing anything. Near the top or bottom of the scrolled area the
 // view scrolls, also while the pointer rests there; that stops with the drag.
+//
+// A finger scrolls: on touch a thing is picked up only after it is held for
+// HOLD_MS without moving more than HOLD_SLOP_PX; a swipe before that is the
+// browser's scroll (it cancels the pointer, which drops nothing).
 
 /** A press moves this far, in screen px, before it is a drag. */
 const DRAG_START_PX = 4;
+/** On touch, a thing is picked up after this long a hold... */
+const HOLD_MS = 400;
+/** ...without the finger moving farther than this. */
+const HOLD_SLOP_PX = 8;
 /** Near the top or bottom of the scrolled area the view scrolls by this much a frame. */
 const EDGE_PX = 40;
 const EDGE_STEP_PX = 12;
@@ -63,12 +71,14 @@ export function useCarry<View>(options: CarryOptions<View>) {
   const begin = useCallback((carried: Carried, event: ReactPointerEvent, view: View, onClick?: () => void) => {
     if (event.button !== 0) return;
     event.stopPropagation();
-    // No text is selected, and nothing scrolls to follow a selection, while it is carried.
-    event.preventDefault();
+    const touch = event.pointerType === 'touch';
+    // No text is selected while it is carried. A touch keeps its default: it may become a scroll.
+    if (!touch) event.preventDefault();
     const start = { x: event.clientX, y: event.clientY };
     let pointer = start;
     let carrying = false;
     let frame = 0;
+    let hold = 0;
     let current: CarryState<View> = { carried, drop: null, overTray: false, view };
 
     const place = () => {
@@ -100,17 +110,36 @@ export function useCarry<View>(options: CarryOptions<View>) {
       place();
       frame = requestAnimationFrame(edgeScroll);
     };
+    const pickUp = () => {
+      hold = 0;
+      carrying = true;
+      setState(current);
+      place();
+    };
     const onMove = (move: PointerEvent) => {
       pointer = { x: move.clientX, y: move.clientY };
       if (!carrying) {
-        if (Math.hypot(pointer.x - start.x, pointer.y - start.y) < DRAG_START_PX) return;
+        const moved = Math.hypot(pointer.x - start.x, pointer.y - start.y);
+        if (touch) {
+          // A finger that moves before the hold is up is scrolling: let go.
+          if (moved > HOLD_SLOP_PX) end();
+          return;
+        }
+        if (moved < DRAG_START_PX) return;
         carrying = true;
         setState(current);
       }
       place();
       if (!frame && typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(edgeScroll);
     };
+    // Once a finger has picked something up, its moves drag it instead of scrolling the pane.
+    const holdScroll = (touchMove: TouchEvent) => {
+      if (carrying && touchMove.cancelable) touchMove.preventDefault();
+    };
     const end = () => {
+      if (hold) clearTimeout(hold);
+      hold = 0;
+      window.removeEventListener('touchmove', holdScroll);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', end);
@@ -144,6 +173,10 @@ export function useCarry<View>(options: CarryOptions<View>) {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', end);
     window.addEventListener('keydown', onKey, true);
+    if (touch) {
+      window.addEventListener('touchmove', holdScroll, { passive: false });
+      hold = window.setTimeout(pickUp, HOLD_MS);
+    }
   }, []);
 
   return { carry: state, begin };

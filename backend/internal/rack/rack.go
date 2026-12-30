@@ -16,6 +16,7 @@ package rack
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 )
 
@@ -244,6 +245,27 @@ func DeviceUnits(nodeType string, details map[string]any, style string) int {
 		return u
 	}
 	return 1
+}
+
+var (
+	tenInchForm  = regexp.MustCompile(`(?i)\b10\s*(?:"|''|-?\s*inch|in\b)`)
+	rackUnitForm = regexp.MustCompile(`(?i)\d+\s*u\s*rack`)
+)
+
+// DeviceWidthOf is the rack width a device is made for, from its form factor:
+// 19 for "1U rack" or "2U rack", 10 when it names 10 inches, 0 when nothing
+// says. A 19-inch device does not go into a 10-inch rack.
+func DeviceWidthOf(details map[string]any) int {
+	form, _ := details["form_factor"].(string)
+	switch {
+	case form == "":
+		return 0
+	case tenInchForm.MatchString(form):
+		return 10
+	case rackUnitForm.MatchString(form):
+		return 19
+	}
+	return 0
 }
 
 // MountOf reads where a device sits from its details; in a classic rack it is

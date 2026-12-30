@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { NodeToolbar, Position, useReactFlow, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
 import { Maximize2 } from 'lucide-react';
 import type { HardwareSpec } from '../../../types';
 import { cn } from '../../../lib/utils';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { useBuilderStore } from '../store/builder-store';
+import { useRackHover } from '../store/rack-hover';
 import { useRackView } from '../store/rack-view';
 import {
   RACK_HEADER_PX,
@@ -43,8 +44,6 @@ type RackNodeData = {
 
 const selectDraggable = (state: ReactFlowState) => state.nodesDraggable;
 const selectFar = (state: ReactFlowState) => state.transform[2] < FAR_FACE_ZOOM;
-/** How long the open button stays after the pointer leaves the rack, so it can be reached. */
-const HOVER_GRACE_MS = 250;
 
 /** The header's padding and border: the figures have the rest of the card's width. */
 const HEADER_INSET_PX = 26;
@@ -66,7 +65,7 @@ const RackNode = memo(
     );
     const flow = useReactFlow();
     const far = useStore(selectFar);
-    // The open button shows while the rack or one of its devices is selected, or the rack is pointed at.
+    // The open button shows while the rack or one of its devices is selected or pointed at.
     const selectedNodeId = useBuilderStore(state => state.selectedNodeId ?? null);
     const deviceSelected = useStore(
       useCallback(
@@ -74,17 +73,9 @@ const RackNode = memo(
         [selectedNodeId, id],
       ),
     );
-    const [hovered, setHovered] = useState(false);
-    const leaveTimer = useRef<number | undefined>(undefined);
-    useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
-    const onPointerEnter = () => {
-      window.clearTimeout(leaveTimer.current);
-      setHovered(true);
-    };
-    const onPointerLeave = () => {
-      window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = window.setTimeout(() => setHovered(false), HOVER_GRACE_MS);
-    };
+    const hovered = useRackHover(state => state.rackId === id);
+    const onPointerEnter = () => useRackHover.getState().enter(id);
+    const onPointerLeave = () => useRackHover.getState().leave(id);
 
     // An accessory is dragged within its face, snapped to units, to the nearest
     // free ones; a press without a move picks it.

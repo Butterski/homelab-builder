@@ -1278,6 +1278,34 @@
       "placed": {},
       "used_front": 5,
       "used_rear": 2
+    },
+    {
+      "name": "nearshelf",
+      "rack": {
+        "rack_size": 10,
+        "rack_items": [
+          {
+            "id": "sh",
+            "kind": "shelf",
+            "position": 4,
+            "units": 2
+          }
+        ]
+      },
+      "devices": [
+        {
+          "id": "sw",
+          "name": "Switch",
+          "type": "switch",
+          "details": {
+            "rack_position": 3
+          }
+        }
+      ],
+      "clashes": [],
+      "placed": {},
+      "used_front": 3,
+      "used_rear": 0
     }
   ],
   "free": [
@@ -1304,6 +1332,32 @@
       "nearest": 1,
       "first_top": 1,
       "first_bottom": 5
+    },
+    {
+      "rack": "nearshelf",
+      "want": {
+        "type": "nas",
+        "details": {
+          "rack_depth": "half"
+        }
+      },
+      "preferred": 3,
+      "nearest": 1,
+      "first_top": 0,
+      "first_bottom": 8
+    },
+    {
+      "rack": "nearshelf",
+      "want": {
+        "type": "nas",
+        "details": {
+          "rack_depth": "half"
+        }
+      },
+      "preferred": 4,
+      "nearest": 4,
+      "first_top": 0,
+      "first_bottom": 8
     },
     {
       "rack": "ledges",
@@ -1757,6 +1811,48 @@
       },
       "preferred": 1,
       "nearest": 5
+    }
+  ],
+  "widths": [
+    {
+      "details": {
+        "form_factor": "2U rack"
+      },
+      "width": 19
+    },
+    {
+      "details": {
+        "form_factor": "1U Rack"
+      },
+      "width": 19
+    },
+    {
+      "details": {
+        "form_factor": "1U rack, 10-inch"
+      },
+      "width": 10
+    },
+    {
+      "details": {
+        "form_factor": "10\" rack"
+      },
+      "width": 10
+    },
+    {
+      "details": {
+        "form_factor": "desktop"
+      },
+      "width": null
+    },
+    {
+      "details": {
+        "form_factor": "mini-pc"
+      },
+      "width": null
+    },
+    {
+      "details": {},
+      "width": null
     }
   ]
 }

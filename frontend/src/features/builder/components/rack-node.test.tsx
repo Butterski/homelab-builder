@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { HardwareSpec } from '../../../types';
 import type { RackDrop } from '../lib/rack/drop';
 import type { RackView } from '../lib/rack/view';
 import { rackBox, rackSpecOf, unitsRect, type RackFace } from '../lib/rack/geometry';
+import { useRackHover } from '../store/rack-hover';
 import { useRackView } from '../store/rack-view';
 import { RackNode } from './rack-node';
 
@@ -26,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   flow.zoom = 1;
   useRackView.getState().close();
+  useRackHover.setState({ rackId: null });
 });
 
 // The toolbar is shown only while React Flow is told to show it.
@@ -126,6 +128,16 @@ describe('a rack card', () => {
     rack({ rack_size: 6 }, ['front'], view(['front']), {}, true);
     fireEvent.click(screen.getByRole('button', { name: 'Open Main rack in the rack view' }));
     expect(useRackView.getState().rackId).toBe('rack');
+  });
+
+  it('offers the rack view while a device mounted in it is pointed at', () => {
+    rack({ rack_size: 6 });
+    expect(screen.queryByRole('button', { name: /rack view/ })).toBeNull();
+    // What a panel of this rack does on pointer enter.
+    act(() => useRackHover.getState().enter('rack'));
+    expect(screen.getByRole('button', { name: 'Open Main rack in the rack view' })).toBeInTheDocument();
+    act(() => useRackHover.getState().enter('other rack'));
+    expect(screen.queryByRole('button', { name: /rack view/ })).toBeNull();
   });
 
   it('cannot open the rack view on a shared canvas', () => {

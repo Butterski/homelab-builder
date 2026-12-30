@@ -79,6 +79,8 @@ func (ed *topologyEditor) rackNode(nodeIdx int, parentToken string, op TopologyO
 		}
 	} else if !rack.IsRackable(node.Type) {
 		return "", fmt.Errorf("%q is a %s and cannot be mounted in a rack", node.Name, node.Type)
+	} else if spec.Width == 10 && rack.DeviceWidthOf(node.Details) == 19 {
+		return "", errors.New(rackWidthMessage(node.Name, rackNode.Name))
 	}
 	if op.RackFace != nil {
 		switch *op.RackFace {
@@ -233,6 +235,13 @@ func (ed *topologyEditor) checkMountFits(nodeIdx int) error {
 func (ed *topologyEditor) reshapeRack(rackIdx int, before map[string]any) error {
 	rackNode := &ed.graph.Nodes[rackIdx]
 	old := rack.SpecOf(before)
+	if spec := rack.SpecOf(rackNode.Details); spec.Width == 10 && old.Width != 10 {
+		for _, d := range rackDevices(ed.graph.Nodes, rackNode.ID) {
+			if rack.DeviceWidthOf(d.Details) == 19 {
+				return errors.New(rackWidthMessage(d.Name, rackNode.Name))
+			}
+		}
+	}
 	size := rack.SizeOf(rackNode.Details)
 	if size != old.Size {
 		contents := rack.ContentsOf(old, rackDevices(ed.graph.Nodes, rackNode.ID))

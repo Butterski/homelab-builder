@@ -15,10 +15,10 @@ import type { Edge } from '@xyflow/react';
 import { toast } from 'sonner';
 import type { HardwareNode, HardwareNodeValidationIssue } from '../../../../types';
 import { useBuilderStore } from '../../store/builder-store';
-import { useRackView } from '../../store/rack-view';
+import { DEFAULT_RACK_VIEW_CHOICE, useRackView } from '../../store/rack-view';
 import { LIBRARY_AND_PROPERTIES_PX, useLibraryPanel } from '../../store/library-panel';
 import { ResizableAside } from '../side-panel-shell';
-import { portInfoOf } from '../rack-art-data';
+import { portInfoOf, shelvedDevices } from '../rack-art-data';
 import { rackCanvas } from '../../lib/rack/view';
 import { dropTarget, sameDrop, type RackDrop } from '../../lib/rack/drop';
 import { libraryDrag, noteLibraryDrag } from '../../lib/rack/library-drag';
@@ -58,7 +58,8 @@ import { RackViewHeader } from './rack-view-header';
 import { RackElevation } from './rack-elevation';
 import { RackSelectionStrip } from './rack-selection-strip';
 import { RackViewTray } from './rack-view-tray';
-import { cablesOfSelector } from './selected-cables-data';
+import { cableDrawing, cablesOfSelector } from './selected-cables-data';
+import { RackCableList } from './rack-cable-list';
 
 // The rack view: the builder split in two, the canvas on the left and one rack
 // drawn large on the right, where it is edited lightly. It reads the store
@@ -69,7 +70,6 @@ import { cablesOfSelector } from './selected-cables-data';
 const CANVAS_MIN_PX = 360;
 const PANE_MIN_PX = 420;
 const FRONT_ONLY: RackFace[] = ['front'];
-const NO_CABLES: never[] = [];
 
 /** Mounted by the builder for as long as it is open: the shortcut, and the pane while a rack is shown. */
 export const RackViewHost = memo(function RackViewHost() {
@@ -185,8 +185,19 @@ function RackViewPane({ rackId }: { rackId: string }) {
   const trayRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 });
-  const [faceMode, setFaceMode] = useState<FaceMode>('auto');
-  const [zoomSetting, setZoomSetting] = useState<ZoomSetting>({ fit: 'overview' });
+  // The zoom and faces chosen for this rack before, this session; the overview the first time.
+  const [faceMode, setFaceMode] = useState<FaceMode>(() => (useRackView.getState().choices[rackId] ?? DEFAULT_RACK_VIEW_CHOICE).faces);
+  const [zoomSetting, setZoomSetting] = useState<ZoomSetting>(() => (useRackView.getState().choices[rackId] ?? DEFAULT_RACK_VIEW_CHOICE).zoom);
+  const remember = useRackView(state => state.remember);
+  const chooseZoom = (zoom: ZoomSetting) => {
+    setZoomSetting(zoom);
+    remember(rackId, { zoom });
+  };
+  const chooseFaces = (faces: FaceMode) => {
+    setFaceMode(faces);
+    remember(rackId, { faces });
+  };
+  const [hotHandle, setHotHandle] = useState<string | null>(null);
   const [armed, setArmed] = useState<Armed | null>(null);
   const [libraryDrop, setLibraryDrop] = useState<RackDrop | null>(null);
 
@@ -211,6 +222,8 @@ function RackViewPane({ rackId }: { rackId: string }) {
   }, [rack?.id, classic]);
 
   const drawn = useMemo(() => (rack ? rackCanvas([rack, ...devices]) : null), [rack, devices]);
+  // Devices standing on a shelf of this rack: no ears, the ledge under them (as on the canvas).
+  const shelved = useMemo(() => (rack ? shelvedDevices([rack, ...devices]) : null), [rack, devices]);
   const view = rack ? drawn?.racks.get(rack.id) : undefined;
   const faces = useMemo(() => view?.faces ?? FRONT_ONLY, [view]);
   const liveLayout = viewLayout(faceMode, zoomSetting, spec, faces, paneSize);
@@ -257,6 +270,13 @@ function RackViewPane({ rackId }: { rackId: string }) {
     [allThings, layout.shown],
   );
   const selected = selectedAll && layout.shown.includes(placeOf(selectedAll).face) ? selectedAll : null;
+  const drawing = useMemo(
+    () =>
+      rack && selected?.kind === 'device' && selectedCables.length > 0
+        ? cableDrawing(spec, faces, rack, devices, selected, selectedCables)
+        : null,
+    [rack, selected, selectedCables, spec, faces, devices],
+  );
   const clashing = useMemo(() => {
     const ids = new Set(view?.clashIds ?? []);
     for (const [id, panel] of drawn?.panels ?? []) if (panel.clash) ids.add(id);
@@ -292,10 +312,11 @@ function RackViewPane({ rackId }: { rackId: string }) {
         top: ((element.scrollTop + y) * after) / before - y,
       };
       setZoomSetting({ value: after });
+      useRackView.getState().remember(rackId, { zoom: { value: after } });
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [classic, rack?.id]);
+  }, [classic, rack?.id, rackId]);
 
   if (!rack) return null;
 
@@ -354,7 +375,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
   const showRear = () => {
     const error = useBuilderStore.getState().updateRack(rack.id, { showRear: true });
     if (error) toast.error(error);
-    else setFaceMode('auto');
+    else chooseFaces('auto');
   };
   const placeArmed = (cursor: UnitCursor, half: RackHalf | null) => {
     if (!armed) return;
@@ -403,10 +424,10 @@ function RackViewPane({ rackId }: { rackId: string }) {
           locked={locked}
           classic={classic}
           onPickRack={open}
-          onFaceMode={setFaceMode}
+          onFaceMode={chooseFaces}
           onShowRear={showRear}
-          onZoom={setZoomSetting}
-          onZoomStep={direction => setZoomSetting({ value: zoomStep(layout.zoom, direction) })}
+          onZoom={chooseZoom}
+          onZoomStep={direction => chooseZoom({ value: zoomStep(layout.zoom, direction) })}
           onShowOnCanvas={() => useBuilderStore.getState().requestCanvasFocus([rack.id])}
           onClose={close}
         />
@@ -438,6 +459,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
               onDrop={onDrop}
             >
               {view && (
+                <div className="rack-view-center">
                 <RackElevation
                   rack={rack}
                   devices={devices}
@@ -453,7 +475,9 @@ function RackViewPane({ rackId }: { rackId: string }) {
                   cabled={cabled}
                   issues={issues}
                   portInfo={portInfo}
-                  cables={selected?.kind === 'device' ? selectedCables : NO_CABLES}
+                  shelved={shelved}
+                  drawing={drawing}
+                  hotHandle={hotHandle}
                   areaRef={areaRef}
                   scrollRef={scrollRef}
                   drop={carry?.drop ?? libraryDrop}
@@ -464,6 +488,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
                   onSelect={select}
                   onPlaceArmed={placeArmed}
                 />
+                </div>
               )}
             </div>
             <p id="rack-view-keys" className="sr-only">
@@ -491,6 +516,9 @@ function RackViewPane({ rackId }: { rackId: string }) {
               onRename={name => selected && rename(rack, selected, name)}
               onDisarm={() => setArmed(null)}
             />
+            {selected?.kind === 'device' && portInfo[selected.id] && (
+              <RackCableList labels={portInfo[selected.id]} onHot={setHotHandle} />
+            )}
             <RackViewTray
               ref={trayRef}
               tray={tray}

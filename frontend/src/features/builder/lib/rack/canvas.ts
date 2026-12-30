@@ -351,14 +351,20 @@ export function repairClashes(hardware: HardwareNode[]): HardwareNode[] {
   return changes.size > 0 ? withMountedPositions(hardware.map(node => changes.get(node.id) ?? node)) : hardware;
 }
 
+/** The ways a grown rack pushes: right when it grew wider, down when it grew taller. */
+interface Ways {
+  right: boolean;
+  down: boolean;
+}
+
 /**
  * Where the cards that grown racks now reach move, by id: each card under a
- * grown rack moves just clear of it (24 px), right or down, whichever is the
- * shorter way; a card it then lands on moves on the same way, and so on.
- * Nothing else moves, so showing and hiding the rear moves a neighbour once,
- * not a little further each time.
+ * grown rack moves just clear of it (24 px), right when the rack grew wider,
+ * down when it grew taller (the shorter way when it grew both); a card it then
+ * lands on moves on the same way, and so on. Nothing else moves, so showing
+ * and hiding the rear moves a neighbour once, not a little further each time.
  */
-function pushAside(nodes: readonly Node[], hardware: readonly HardwareNode[], grown: ReadonlySet<string>) {
+function pushAside(nodes: readonly Node[], hardware: readonly HardwareNode[], grown: ReadonlyMap<string, Ways>) {
   const byId = new Map(hardware.map(node => [node.id, node]));
   const cards: PlacedBox[] = [];
   for (const node of nodes) {
@@ -378,18 +384,23 @@ function pushAside(nodes: readonly Node[], hardware: readonly HardwareNode[], gr
   const moves = new Map<string, { x: number; y: number }>();
   // The grown racks push first, from the left: one a rack on its left pushed
   // pushes from where it then stands.
-  const pushers = cards.filter(card => grown.has(card.id)).sort((a, b) => a.x - b.x || a.y - b.y);
+  const pushers: { box: PlacedBox; ways: Ways }[] = [];
+  for (const card of cards) {
+    const ways = grown.get(card.id);
+    if (ways) pushers.push({ box: card, ways });
+  }
+  pushers.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y);
   // Pushes go right and down only, so the walk ends; the bound keeps it short.
   for (let index = 0; index < pushers.length && index < cards.length * 4; index++) {
-    const pusher = pushers[index];
+    const { box: pusher, ways } = pushers[index];
     for (const card of cards) {
       if (card === pusher || !overlaps(card, pusher)) continue;
       const right = pusher.x + pusher.width + ROOM_GAP_PX - card.x;
       const down = pusher.y + pusher.height + ROOM_GAP_PX - card.y;
-      if (right <= down) card.x += right;
+      if (ways.right && (!ways.down || right <= down)) card.x += right;
       else card.y += down;
       moves.set(card.id, { x: card.x, y: card.y });
-      pushers.push(card);
+      pushers.push({ box: card, ways });
     }
   }
   return moves;
@@ -426,7 +437,7 @@ export function relayoutRacks(
 
   let parentBeforeChild = true;
   const seen = new Set<string>();
-  const grown = new Set<string>();
+  const grown = new Map<string, Ways>();
   let next = nodes.map(node => {
     seen.add(node.id);
     const layout = layouts.get(node.id);
@@ -443,7 +454,7 @@ export function relayoutRacks(
       }
       const { width, height } = node.style ?? {};
       if (typeof width === 'number' && typeof height === 'number' && (box.width > width || box.height > height)) {
-        grown.add(node.id);
+        grown.set(node.id, { right: box.width > width, down: box.height > height });
       }
       return { ...node, style: { ...node.style, ...box }, data: { ...node.data, rackFaces: layout.faces } };
     }

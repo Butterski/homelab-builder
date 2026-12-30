@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   classicSlotOf,
+  deviceWidthOf,
   isClassicMountable,
   isRackable,
   mountOf,
@@ -65,6 +66,17 @@ const RACKS: Details[] = [
     rack_items: [{ id: 'pp', kind: 'patch_panel', position: 0 }],
   },
   { rack_style: 'retro', rack_size: 12 },
+];
+
+/** The width a device is built for, from its form factor. */
+const FORM_FACTORS: Details[] = [
+  { form_factor: '2U rack' },
+  { form_factor: '1U Rack' },
+  { form_factor: '1U rack, 10-inch' },
+  { form_factor: '10" rack' },
+  { form_factor: 'desktop' },
+  { form_factor: 'mini-pc' },
+  {},
 ];
 
 /** Classic cards: their row from rack_position, else from their y (relative to the rack). */
@@ -188,6 +200,13 @@ PLACEMENTS.push({
   ],
 });
 
+// A device dropped next to a shelf goes to empty units unless it is put on the shelf.
+PLACEMENTS.push({
+  name: 'nearshelf',
+  rack: { rack_size: 10, rack_items: [{ id: 'sh', kind: 'shelf', position: 4, units: 2 }] },
+  devices: [{ id: 'sw', name: 'Switch', type: 'switch', details: { rack_position: 3 } }],
+});
+
 /** Free units for accessories: a shelf goes under devices, nothing else does. */
 const ITEM_FREE: Array<{ rack: string; item: { kind: 'patch_panel' | 'shelf' | 'blank'; units: number; face: 'front' | 'rear'; half: null | 'left' | 'right' }; preferred: number; ignore?: string }> = [
   { rack: 'shelf', item: { kind: 'patch_panel', units: 1, face: 'front', half: null }, preferred: 2 },
@@ -199,6 +218,8 @@ const ITEM_FREE: Array<{ rack: string; item: { kind: 'patch_panel' | 'shelf' | '
 const FREE: Array<{ rack: string; want: { type: string; details: Details }; preferred: number; ignore?: string }> = [
   { rack: 'shelf', want: { type: 'minipc', details: { rack_half: 'right' } }, preferred: 3 },
   { rack: 'shelf', want: { type: 'switch', details: {} }, preferred: 0 },
+  { rack: 'nearshelf', want: { type: 'nas', details: { rack_depth: 'half' } }, preferred: 3 },
+  { rack: 'nearshelf', want: { type: 'nas', details: { rack_depth: 'half' } }, preferred: 4 },
   { rack: 'ledges', want: { type: 'switch', details: {} }, preferred: 5 },
   { rack: 'ledges', want: { type: 'minipc', details: { rack_half: 'left' } }, preferred: 5, ignore: 'wide' },
   { rack: 'lab', want: { type: 'server', details: {} }, preferred: 0 },
@@ -298,7 +319,8 @@ function compute() {
     return { ...entry, nearest: nearestFreeSlot(spec, blocks, itemWant(entry.item), entry.preferred, entry.ignore) };
   });
   const rackable = RACKABLE.map(type => ({ type, rackable: isRackable(type), classic: isClassicMountable(type) }));
-  return { racks, mounts, labels, placements, free, resizes, rackable, classic_slots: classicSlots, item_free: itemFree };
+  const widths = FORM_FACTORS.map(details => ({ details, width: deviceWidthOf(details) }));
+  return { racks, mounts, labels, placements, free, resizes, rackable, classic_slots: classicSlots, item_free: itemFree, widths };
 }
 
 describe('rack vectors shared with the backend', () => {

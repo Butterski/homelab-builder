@@ -1176,6 +1176,8 @@
   --rack-panel-bg: color-mix(in oklab, var(--card) 88%, var(--foreground) 12%);
   /* Quiet text on the rack (unit numbers, addresses): at least 4.5:1 on the rails and panels in light and dark. */
   --rack-quiet: color-mix(in oklab, var(--foreground) 68%, var(--card));
+  /* The outline of a full-depth device seen from the other face: at least 4.5:1 on the rack's frame. */
+  --rack-outline: color-mix(in oklab, var(--foreground) 60%, var(--card));
   /* A drive bay: darker than its panel in every theme. */
   --rack-bay: color-mix(in oklab, var(--rack-panel-bg) 55%, #000);
   --rack-unit: 36px;
@@ -1342,7 +1344,7 @@
   font-weight: 500;
   line-height: 11px;
   letter-spacing: 0.02em;
-  color: var(--muted-foreground);
+  color: var(--rack-quiet);
   pointer-events: none;
 }
 
@@ -1428,7 +1430,7 @@
   border: 1px solid var(--rack-edge);
   border-radius: 3px;
   background: color-mix(in oklab, var(--rack-frame) 60%, var(--rack-rail));
-  color: var(--muted-foreground);
+  color: var(--rack-quiet);
   font-size: 12px;
   cursor: grab;
 }
@@ -1491,12 +1493,26 @@
   background: transparent;
 }
 
-.rack-item-ledge {
+.rack-item-ledge,
+.rack-panel-ledge {
   position: absolute;
-  inset: auto 0 0;
   height: 5px;
   border-top: 1px solid var(--rack-edge);
   background: var(--rack-rail);
+}
+
+.rack-item-ledge {
+  inset: auto 0 0;
+}
+
+/* A device standing on a shelf draws the shelf's ledge under it (it covers the shelf's own). */
+.rack-panel-ledge {
+  bottom: 0;
+  pointer-events: none;
+}
+
+.rack-panel.is-shelved {
+  border-radius: 4px;
 }
 
 /* D-rings of a cable manager. */
@@ -1524,12 +1540,11 @@
   display: flex;
   align-items: center;
   padding: 0 14px;
-  border: 1px dashed var(--rack-edge);
+  border: 1px dashed var(--rack-outline);
   border-radius: 3px;
   background: repeating-linear-gradient(45deg, var(--rack-line) 0 4px, transparent 4px 9px);
-  color: var(--muted-foreground);
+  color: var(--rack-quiet);
   font-size: 12px;
-  opacity: 0.75;
   pointer-events: none;
 }
 
@@ -1754,6 +1769,15 @@
 .rack-panel-text.is-long-name .rack-panel-name {
   font-size: calc(var(--panel-name-size, 13px) * 0.85);
   line-height: 0.95;
+}
+
+/* A 1U panel seen large: two lines clear of its top edge and its ports. */
+.rack-panel-text.is-compact .rack-panel-name {
+  line-height: 1.1;
+}
+
+.rack-panel-text.is-compact .rack-panel-lines {
+  gap: 1px;
 }
 
 .rack-panel.is-far .rack-panel-name {
@@ -2090,6 +2114,21 @@
   cursor: pointer;
 }
 
+.rack-node-switch-bar:not([data-size='full']) {
+  padding: 3px;
+}
+
+.rack-node-switch-bar[data-size='icon'] .rack-node-switch {
+  display: grid;
+  place-items: center;
+  padding: 3px;
+}
+
+.rack-node-switch-bar[data-size='icon'] .rack-node-switch svg {
+  width: 14px;
+  height: 14px;
+}
+
 .rack-node-switch:hover {
   background: color-mix(in oklab, var(--primary) 85%, var(--foreground));
 }
@@ -2370,7 +2409,15 @@
 
 .rack-view-thing {
   cursor: grab;
-  touch-action: none;
+  /* A finger scrolls; a thing is picked up after a hold (use-carry.ts). */
+  touch-action: pan-x pan-y;
+}
+
+/* The rack stands in the middle of the pane; wider than the pane, it scrolls from its left edge. */
+.rack-view-center {
+  display: flex;
+  min-width: fit-content;
+  justify-content: safe center;
 }
 
 .rack-view-area.is-carrying,
@@ -2421,6 +2468,19 @@
 
 .rack-view-cables circle {
   fill: currentColor;
+}
+
+.rack-view-cables.has-hot g:not(.is-hot) {
+  opacity: 0.3;
+}
+
+.rack-view-cable-peer {
+  fill: none;
+  stroke: currentColor;
+}
+
+.rack-view-cable-label.is-hot {
+  border-color: var(--primary);
 }
 
 .rack-view-cable-label {
@@ -2538,6 +2598,36 @@
 
 .rack-view-chip {
   white-space: nowrap;
+  touch-action: pan-x pan-y;
+}
+
+/* What is in each port of the selected device. */
+.rack-view-cable-list {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  padding: 0.375rem 0.75rem 0.5rem;
+}
+
+.rack-view-cable-list ul {
+  max-height: 6.5rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.rack-view-cable-list li {
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  outline: none;
+}
+
+.rack-view-cable-list li:hover,
+.rack-view-cable-list li:focus-visible {
+  background: var(--muted);
 }
 
 .rack-view-tray-list {

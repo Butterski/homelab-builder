@@ -66,6 +66,10 @@ type vectors struct {
 		Rackable bool   `json:"rackable"`
 		Classic  bool   `json:"classic"`
 	} `json:"rackable"`
+	Widths []struct {
+		Details map[string]any `json:"details"`
+		Width   *int           `json:"width"`
+	} `json:"widths"`
 	ItemFree []struct {
 		Rack string `json:"rack"`
 		Item struct {
@@ -256,6 +260,18 @@ func TestVectors(t *testing.T) {
 		}
 		if got := IsClassicMountable(r.Type); got != r.Classic {
 			t.Errorf("IsClassicMountable(%q) = %v, want %v", r.Type, got, r.Classic)
+		}
+	}
+	if len(v.Widths) == 0 {
+		t.Fatal("the vectors file has no widths section")
+	}
+	for _, w := range v.Widths {
+		want := 0
+		if w.Width != nil {
+			want = *w.Width
+		}
+		if got := DeviceWidthOf(w.Details); got != want {
+			t.Errorf("DeviceWidthOf(%v) = %d, want %d", w.Details, got, want)
 		}
 	}
 	if len(v.ItemFree) == 0 {

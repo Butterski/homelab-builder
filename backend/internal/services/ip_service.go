@@ -1145,6 +1145,7 @@ func (s *IPService) ValidateNetwork(buildID uuid.UUID) (json.RawMessage, error) 
 	}
 	result.Warnings = append(result.Warnings, hostInterfaceWarnings(nodes, edges)...)
 	result.Warnings = append(result.Warnings, storageWarnings(poolHosts(nodes))...)
+	result.Warnings = append(result.Warnings, rackWidthWarnings(nodes)...)
 	trafficIssues, err := s.trafficValidation(build, nodes, edges, plan)
 	if err != nil {
 		return nil, err

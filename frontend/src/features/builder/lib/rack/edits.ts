@@ -10,6 +10,7 @@ import {
   canMountAtSide,
   classicSlotOf,
   deviceUnitsOf,
+  deviceWidthOf,
   fillsFromBottom,
   isClassicMountable,
   isClassicRack,
@@ -115,6 +116,9 @@ export function mountIn(hardware: HardwareNode[], deviceId: string, rackId: stri
   if (!device || !found) return { error: 'There is no such device or rack' };
   if (!canMountIn(device.type, found.spec)) return { error: `${device.name} cannot be mounted in a rack` };
   const { spec, contents } = found;
+  if (!place.side && spec.width === 10 && deviceWidthOf(device.details) === 19) {
+    return { error: `${device.name} is 19-inch; ${found.rack.name} is 10-inch` };
+  }
   const mount = mountOf(device.type, device.details);
   // A strip is as long as it is placed; a device is as tall as it is, whatever the place says.
   const error = place.side

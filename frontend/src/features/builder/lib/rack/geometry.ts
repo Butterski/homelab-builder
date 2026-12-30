@@ -219,6 +219,19 @@ export function deviceUnitsOf(type: HardwareType | string, details: unknown, sty
   return (style === 'classic' ? CLASSIC_DEVICE_U[type] : DEFAULT_DEVICE_U[type]) ?? 1;
 }
 
+/**
+ * The rack width a device is built for, from its form factor ("1U rack",
+ * "2U rack" are 19-inch; a form factor naming 10 inches is 10-inch); null when
+ * nothing says. A 19-inch device does not go into a 10-inch rack.
+ */
+export function deviceWidthOf(details: unknown): RackWidth | null {
+  const form = record(details).form_factor;
+  if (typeof form !== 'string') return null;
+  if (/\b10\s*(?:"|''|-?\s*inch|in\b)/i.test(form)) return 10;
+  if (/\d+\s*u\s*rack/i.test(form)) return 19;
+  return null;
+}
+
 /** Where and how a device sits, read from its details; in a classic rack always at the front, full width. */
 export function mountOf(type: HardwareType | string, details: unknown, style: RackStyle = 'elevation'): Mount {
   const raw = record(details);
@@ -398,7 +411,8 @@ export function mountRect(
  * pointer holds a thing that is being moved (rack-card px), so a thing grabbed
  * by its name stays where it is until the pointer has moved half a unit.
  * Without it (something new from the library or a tray) the thing's middle
- * goes where the pointer is.
+ * goes where the pointer is. `anchorX` is the same across: a half-width thing
+ * changes half when its own middle crosses the rack's, not the pointer.
  */
 export function mountTargetAt(
   spec: Pick<RackSpec, 'size' | 'width'>,
@@ -407,6 +421,7 @@ export function mountTargetAt(
   units: number,
   halfWidth: boolean,
   anchorY?: number,
+  anchorX?: number,
 ): { face: RackFace; slot: number; half: RackHalf | null } | null {
   const elevation = elevationWidth(spec.width);
   const face = faces.find(candidate => {
@@ -421,7 +436,8 @@ export function mountTargetAt(
   const wanted = Math.round((top - RACK_BODY_TOP) / RACK_UNIT_PX);
   const slot = Math.min(spec.size - span, Math.max(0, wanted));
   const middle = equipmentLeft(spec, faces, face) + RACK_EQUIPMENT_PX[spec.width] / 2;
-  return { face, slot, half: halfWidth ? (point.x < middle ? 'left' : 'right') : null };
+  const centre = anchorX === undefined ? point.x : point.x - anchorX + RACK_EQUIPMENT_PX[spec.width] / 4;
+  return { face, slot, half: halfWidth ? (centre < middle ? 'left' : 'right') : null };
 }
 
 // ─── Classic racks ──────────────────────────────────────────────────────────

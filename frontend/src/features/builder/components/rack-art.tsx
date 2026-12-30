@@ -34,6 +34,7 @@ import {
   handleTitle,
   portColorsOf,
   staggeredPorts,
+  type OnShelf,
   type PanelDetail,
   type PanelGeometry,
   type PanelStatus,
@@ -369,7 +370,25 @@ const CHIP_FRAME_PX = 12;
 const LARGE_TEXT_SCALE = 0.62;
 /** A far face: its name as large as its height allows, up to this. */
 const FAR_NAME_MAX_PX = 40;
+const FAR_NAME_MIN_PX = 12;
 const FAR_NAME_HEIGHT_SHARE = 0.78;
+/** A 1U panel seen large: its two lines drawn this big in rack px, from 2 px below its top to 2 px above its ports. */
+const COMPACT_TEXT_SCALE = 0.54;
+const COMPACT_TEXT_TOP_PX = 2;
+
+/**
+ * The name of a face seen far: as large as its height allows and its width
+ * takes, on one line, or on two when the panel is tall enough and two lines
+ * read larger; never below FAR_NAME_MIN_PX (then it is cut, whole on hover).
+ */
+function farName(label: string, room: number, height: number, stacked: boolean): { size: number; twoLines: boolean } {
+  const one = Math.min(FAR_NAME_MAX_PX, Math.round(height * FAR_NAME_HEIGHT_SHARE), Math.floor(room / (label.length * SANS_EM)));
+  // Two lines of about half the name each (words wrap unevenly, hence the slack).
+  const two = stacked
+    ? Math.min(FAR_NAME_MAX_PX, Math.floor((height - 6) / 2.2), Math.floor(room / ((label.length / 2 + 2) * SANS_EM)))
+    : 0;
+  return two > one ? { size: Math.max(FAR_NAME_MIN_PX, two), twoLines: true } : { size: Math.max(FAR_NAME_MIN_PX, one), twoLines: false };
+}
 
 export interface DeviceFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
   type: HardwareType;
@@ -390,6 +409,8 @@ export interface DeviceFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'c
   portInfo?: Readonly<Record<string, string>>;
   /** How much it shows (detailForZoom); normal by default. */
   detail?: PanelDetail;
+  /** It stands on a shelf (shelvedDevices): no rack ears; resting on the shelf's ledge it draws the ledge. */
+  shelf?: OnShelf;
   selected?: boolean;
   /** Drawn last, over the face: the canvas puts its React Flow handles here. */
   children?: ReactNode;
@@ -440,7 +461,7 @@ function EarInputs({
 
 /** A vertical strip (a 0U PDU) in its side channel: powered at the top, sockets facing the equipment. */
 /** What PanelFace reads and a strip does not: kept off the strip's element. */
-const FACE_DATA_KEYS = ['ip', 'details', 'vms', 'components', 'watts', 'detail'] as const;
+const FACE_DATA_KEYS = ['ip', 'details', 'vms', 'components', 'watts', 'detail', 'shelf'] as const;
 
 export function StripFace({
   type,
@@ -514,6 +535,7 @@ export function PanelFace({
   cabled = NOTHING_CABLED,
   portInfo,
   detail = 'normal',
+  shelf,
   selected,
   className,
   style,
@@ -530,21 +552,25 @@ export function PanelFace({
   const half = mount.half !== null;
   const narrow = half || rackWidth === 10;
   const tight = size.width < TIGHT_PANEL_PX;
-  const scale = large ? LARGE_TEXT_SCALE : 1;
-  const nameSize = far
-    ? Math.min(FAR_NAME_MAX_PX, Math.round(size.height * FAR_NAME_HEIGHT_SHARE))
-    : (narrow ? NAME_PX : WIDE_NAME_PX) * scale;
+  const staggered = staggeredPorts(handles);
+  // One line (a 1U panel at the normal detail, or above two rows of ports):
+  // name, address, chips. Otherwise the name on its own line and the rest on the next;
+  // on a 1U panel seen large, two smaller lines clear of its top edge and its ports.
+  const oneLine = !stacked && (!large || staggered);
+  const compact = large && !stacked && !oneLine;
+  const scale = compact ? COMPACT_TEXT_SCALE : large ? LARGE_TEXT_SCALE : 1;
+  const left = tight ? TIGHT_TEXT_LEFT_PX : TEXT_LEFT_PX;
+  const lightRoom = tight ? TIGHT_LIGHT_ROOM_PX : LIGHT_ROOM_PX;
+  const farText = far ? farName(label, size.width - left - lightRoom, size.height, stacked) : null;
+  const nameSize = farText ? farText.size : (narrow ? NAME_PX : WIDE_NAME_PX) * scale;
   const metaSize = META_PX * scale;
   const chipSize = CHIP_PX * scale;
   const gap = TEXT_GAP_PX * scale;
   const chipWidth = (chip: string) => chip.length * chipSize * SANS_EM + CHIP_FRAME_PX * scale;
   const showIcon = !tight && !far;
-  const left = tight ? TIGHT_TEXT_LEFT_PX : TEXT_LEFT_PX;
-  const lightRoom = tight ? TIGHT_LIGHT_ROOM_PX : LIGHT_ROOM_PX;
   const iconRoom = showIcon ? ICON_PX * scale + gap : 0;
 
   const outputs = far ? [] : handles.filter(handle => handle.kind === 'network-out' || handle.kind === 'power-out');
-  const staggered = staggeredPorts(handles);
   const pitch = outputs.length > 1 ? outputs[1].x - outputs[0].x : size.width;
   const portWidth = staggered
     ? Math.max(4, Math.min(10, Math.floor(2 * pitch) - 3))
@@ -589,9 +615,6 @@ export function PanelFace({
     if (poeBudget > 0) chips.push(`PoE ${poeLoad ? poeLoad.load_w : '—'}/${poeBudget} W`);
     if (showsBays && bays === 0) chips.push(plural(disks, 'disk'));
   }
-  // One line (a 1U panel at the normal detail, or above two rows of ports):
-  // name, address, chips. Otherwise the name on its own line and the rest on the next.
-  const oneLine = !stacked && (!large || staggered);
   const shownMeta = oneLine
     ? fitting(meta, metaWidth, room, nameWant, gap)
     : fitting(meta, metaWidth, room, -gap, gap);
@@ -599,8 +622,16 @@ export function PanelFace({
   const shownChips = fitting(chips, chipWidth, room, metaUsed, gap);
   // A narrow panel takes a name that does not fit on one line smaller, on two.
   const longName = !far && narrow && nameWant > room;
-  const twoLineName = longName || (large && stacked && nameWant > room);
-  const textHeight = far ? size.height : stacked ? undefined : staggered ? ONE_UNIT_TEXT_STAGGERED_PX : ONE_UNIT_TEXT_PX;
+  const twoLineName = longName || (large && stacked && nameWant > room) || (farText?.twoLines ?? false);
+  const textHeight = far
+    ? size.height
+    : stacked
+      ? undefined
+      : compact
+        ? ONE_UNIT_TEXT_PX - COMPACT_TEXT_TOP_PX - 1
+        : staggered
+          ? ONE_UNIT_TEXT_STAGGERED_PX
+          : ONE_UNIT_TEXT_PX;
   // The light of a tight panel sits on the ear without inputs: the inner one of a half, else the right one.
   const lightOnLeft = tight && mount.half === 'right';
 
@@ -626,6 +657,7 @@ export function PanelFace({
         !narrow && 'is-wide',
         far && 'is-far',
         large && 'is-large',
+        shelf && 'is-shelved',
         frameOf(status, clash, selected),
         className,
       )}
@@ -642,11 +674,22 @@ export function PanelFace({
         } as CSSProperties
       }
     >
-      <span className="rack-panel-ear rack-panel-ear-left" style={{ width: PANEL_EAR_PX }} />
-      <span className="rack-panel-ear rack-panel-ear-right" style={{ width: PANEL_EAR_PX }} />
+      {/* Standing on a shelf it is not screwed to the rails: no ears. */}
+      {!shelf && <span className="rack-panel-ear rack-panel-ear-left" style={{ width: PANEL_EAR_PX }} />}
+      {!shelf && <span className="rack-panel-ear rack-panel-ear-right" style={{ width: PANEL_EAR_PX }} />}
+      {shelf === 'ledge' && (
+        // The shelf's ledge under it, reaching across the seam to a neighbour in the other half.
+        <span className="rack-panel-ledge" style={{ left: mount.half === 'right' ? -3 : 0, right: mount.half === 'left' ? -3 : 0 }} />
+      )}
       <div
-        className={cn('rack-panel-text', stacked && !far && 'is-stacked', longName && 'is-long-name', twoLineName && 'is-two-lines')}
-        style={{ left, right: textRight, height: textHeight }}
+        className={cn(
+          'rack-panel-text',
+          stacked && !far && 'is-stacked',
+          compact && 'is-compact',
+          longName && 'is-long-name',
+          twoLineName && 'is-two-lines',
+        )}
+        style={{ left, right: textRight, height: textHeight, ...(compact ? { top: COMPACT_TEXT_TOP_PX } : {}) }}
       >
         {showIcon && (
           <BrandIcon

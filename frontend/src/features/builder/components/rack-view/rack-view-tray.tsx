@@ -28,7 +28,7 @@ interface TrayProps {
 }
 
 const chip =
-  'rack-view-chip inline-flex h-8 shrink-0 cursor-grab touch-none select-none items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-muted';
+  'rack-view-chip inline-flex h-8 shrink-0 cursor-grab select-none items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-muted';
 
 export const RackViewTray = forwardRef<HTMLDivElement, TrayProps>(function RackViewTray(
   { tray, locked, armed, takesOut, carryingFromRack, onBegin, onArmDevice, onArmItem },

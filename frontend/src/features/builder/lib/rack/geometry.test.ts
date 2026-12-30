@@ -6,6 +6,7 @@ import {
   classicRackBox,
   classicSlotOf,
   deviceUnitsOf,
+  deviceWidthOf,
   isClassicMountable,
   isRackable,
   mountRect,
@@ -15,6 +16,7 @@ import {
   rackFaces,
   rackSpecOf,
   PANEL_INSET_PX,
+  equipmentLeft,
   RACK_BODY_TOP,
   RACK_EQUIPMENT_PX,
   RACK_UNIT_PX,
@@ -94,6 +96,12 @@ describe('rack geometry', () => {
     const held = (dy: number) => mountTargetAt(rack, faces, { x: 100, y: rowY(4) + 8 + dy }, 2, false, 8)?.slot;
     expect([held(0), held(3), held(-5), held(RACK_UNIT_PX / 2 - 1)]).toEqual([4, 4, 4, 4]);
     expect(held(RACK_UNIT_PX / 2 + 1)).toBe(5);
+    // A half-width thing grabbed 10 px from its inner edge keeps its half through a slip across the middle.
+    const equipment = equipmentLeft(rack, faces, 'front');
+    const middle = equipment + RACK_EQUIPMENT_PX[19] / 2;
+    const leftHalf = (x: number) => mountTargetAt(rack, faces, { x, y: rowY(2) + 5 }, 1, true, 5, RACK_EQUIPMENT_PX[19] / 2 - 10)?.half;
+    expect([leftHalf(middle - 10), leftHalf(middle - 4), leftHalf(middle + 5)]).toEqual(['left', 'left', 'left']);
+    expect(leftHalf(middle + 120)).toBe('right');
     expect(mountTargetAt(rack, faces, { x: 60, y: rowY(0) }, 1, true)?.half).toBe('left');
     expect(mountTargetAt(rack, faces, { x: -5, y: rowY(0) }, 1, false)).toBeNull();
   });
@@ -123,6 +131,16 @@ describe('rack geometry', () => {
       'right',
     ]);
     expect(panelHandles('server', { psu_count: 2 }, mountOf('server', {}), size, { simpleMode: true }).some(h => h.id.startsWith('pwr'))).toBe(false);
+  });
+});
+
+describe('device widths', () => {
+  it('reads 19-inch gear from a rack form factor and 10-inch gear when it says so', () => {
+    expect(deviceWidthOf({ form_factor: '2U rack' })).toBe(19);
+    expect(deviceWidthOf({ form_factor: '1U rack, 10-inch' })).toBe(10);
+    expect(deviceWidthOf({ form_factor: '10" rack' })).toBe(10);
+    expect(deviceWidthOf({ form_factor: 'desktop' })).toBeNull();
+    expect(deviceWidthOf({})).toBeNull();
   });
 });
 
@@ -206,6 +224,16 @@ describe('rack occupancy', () => {
     // Hanging through the ledge (bottom below the shelf's lowest unit) clashes; reaching above it does not.
     expect(fits('nas', { rack_half: 'left', rack_depth: 'half' }, 6)).toBe(false);
     expect(fits('nas', { rack_half: 'left', rack_depth: 'half' }, 4)).toBe(true);
+  });
+
+  it('drops a device near a shelf into empty units, unless it is pointed at the shelf', () => {
+    const rack = rackSpecOf({ rack_size: 10, rack_items: [{ id: 'sh', kind: 'shelf', position: 4, units: 2 }] });
+    const blocks = rackContents(rack, [{ id: 'sw', name: 'Switch', type: 'switch', details: { rack_position: 3 } }]).blocks;
+    const nas = wantOf(mountOf('nas', { rack_depth: 'half' }));
+    // Pointed at U-row 3 (taken), a 2U NAS goes to the empty rows 1–2, not onto the shelf below.
+    expect(nearestFreeSlot(rack, blocks, nas, 3)).toBe(1);
+    // Pointed at the shelf itself, it stands on it.
+    expect(nearestFreeSlot(rack, blocks, nas, 4)).toBe(4);
   });
 
   it('places a device without a unit in empty units before it puts it on a shelf', () => {

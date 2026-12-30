@@ -5,7 +5,7 @@ import type { HardwareNode as Device, HardwareSpec, HardwareType } from '../../.
 import { HardwareNode } from './hardware-node';
 import { mountOf, panelHandles, stripRect, unitsRect } from '../lib/rack/geometry';
 import { DeviceFace } from './rack-art';
-import { panelGeometry, portInfoOf } from './rack-art-data';
+import { panelGeometry, portInfoOf, shelvedDevices } from './rack-art-data';
 
 const flow = vi.hoisted(() => ({ zoom: 1 }));
 
@@ -263,5 +263,68 @@ describe('a mounted device', () => {
     unmount();
     const half = mounted('minipc', { rack_position: 0, rack_half: 'left' }, { ip: '192.168.1.41' });
     expect((half.container.querySelector('.rack-panel') as HTMLElement).title).toBe('Core switch · 192.168.1.41');
+  });
+
+  it('knows what stands on a shelf, and draws it without ears, on the shelf\'s ledge', () => {
+    const devices = [
+      { id: 'rack', name: 'Rack', type: 'rack', details: { rack_size: 12, rack_items: [{ id: 's', kind: 'shelf', position: 4, units: 2 }] } },
+      { id: 'modem', name: 'ISP modem', type: 'modem', parent_id: 'rack', details: { rack_position: 5, rack_half: 'left' } },
+      { id: 'ap', name: 'U7 Pro', type: 'access_point', parent_id: 'rack', details: { rack_position: 4, rack_half: 'right' } },
+      { id: 'sw', name: 'Switch', type: 'switch', parent_id: 'rack', details: { rack_position: 0 } },
+      { id: 'rear', name: 'Rear box', type: 'minipc', parent_id: 'rack', details: { rack_position: 5, rack_face: 'rear' } },
+    ] as unknown as Device[];
+    const shelved = shelvedDevices(devices);
+    expect(Object.fromEntries(shelved)).toEqual({ modem: 'ledge', ap: 'within' });
+
+    const details = { rack_position: 5, rack_half: 'left' } as const;
+    const { container } = render(
+      <DeviceFace type="modem" label="ISP modem" details={details} geometry={panelGeometry('modem', details, 19)} status="ok" shelf="ledge" />,
+    );
+    expect(container.querySelector('.rack-panel-ear')).toBeNull();
+    // Across the seam to the right half, flush on the outer side.
+    const ledge = container.querySelector('.rack-panel-ledge') as HTMLElement;
+    expect(ledge.style.right).toBe('-3px');
+    expect(ledge.style.left).toBe('0px');
+  });
+
+  it('shrinks a far name to fit its panel instead of cutting it', () => {
+    flow.zoom = 0.3;
+    const { container } = mounted('nas', { rack_position: 0, rack_units: 4 }, { label: 'TrueNAS Supermicro 846 storage' });
+    const panel = container.querySelector('.rack-panel') as HTMLElement;
+    const text = container.querySelector('.rack-panel-text') as HTMLElement;
+    const size = parseFloat(panel.style.getPropertyValue('--panel-name-size'));
+    const room = parseFloat(panel.style.width) - parseFloat(text.style.left) - parseFloat(text.style.right);
+    // On two lines of about half the name each, the larger way for a 4U panel; each line fits.
+    expect(text).toHaveClass('is-two-lines');
+    expect(size).toBeGreaterThanOrEqual(20);
+    expect(('TrueNAS Supermicro 846 storage'.length / 2 + 2) * size * 0.56).toBeLessThanOrEqual(room);
+  });
+
+  it('keeps the two lines of a 1U panel seen large clear of its top edge and its ports', () => {
+    const details = { rack_position: 0, ports: 8 };
+    const { container } = render(
+      <DeviceFace
+        type="switch"
+        label="USW-Aggregation"
+        ip="192.168.1.11"
+        details={details}
+        watts={25}
+        geometry={panelGeometry('switch', details, 19)}
+        status="ok"
+        detail="large"
+      />,
+    );
+    const text = container.querySelector('.rack-panel-text') as HTMLElement;
+    const port = container.querySelector('.rack-panel-port') as HTMLElement;
+    const panel = container.querySelector('.rack-panel') as HTMLElement;
+    const portTop = parseFloat(panel.style.height) - parseFloat(port.style.bottom) - parseFloat(port.style.height);
+    expect(text).toHaveClass('is-compact');
+    expect(parseFloat(text.style.top)).toBeGreaterThanOrEqual(2);
+    expect(parseFloat(text.style.top) + parseFloat(text.style.height)).toBeLessThanOrEqual(portTop - 2);
+    // Two lines: the name, then the address and the draw.
+    const nameSize = parseFloat(panel.style.getPropertyValue('--panel-name-size'));
+    const metaSize = parseFloat(panel.style.getPropertyValue('--panel-meta-size'));
+    expect(nameSize * 1.1 + 1 + metaSize * 1.25).toBeLessThanOrEqual(parseFloat(text.style.height));
+    expect(screen.getByText('192.168.1.11')).toBeInTheDocument();
   });
 });

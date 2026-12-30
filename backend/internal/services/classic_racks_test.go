@@ -142,7 +142,7 @@ func TestClassicRackFiles(t *testing.T) {
 		byID[n.ID] = n
 	}
 	got := strings.ReplaceAll(strings.TrimSpace(string(exportRackPlan(build, byID))), "\r\n", "\n")
-	if got != "rack,face,position,device,type,units\nOld rack,front,U1–U2,Router,router,2\nOld rack,front,U4,VPS,vps,1" {
+	if got != "rack,face,position,half,device,type,units\nOld rack,front,U1–U2,,Router,router,2\nOld rack,front,U4,,VPS,vps,1" {
 		t.Fatalf("classic rack plan:\n%s", got)
 	}
 }

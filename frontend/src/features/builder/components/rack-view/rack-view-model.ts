@@ -36,8 +36,12 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 3;
 /** Both faces stand side by side when they fit the pane's width at least this large (fit width). */
 export const BOTH_FACES_ZOOM = 1.25;
-/** The view opens fitting the rack's height when the whole rack is readable at this zoom, else fitting its width up to 100%. */
-export const OVERVIEW_MIN_ZOOM = 0.45;
+/**
+ * The view opens fitting the rack's height when that is at least this zoom,
+ * so it never opens smaller than the canvas draws the rack; else it fits the
+ * width, up to 100%.
+ */
+export const OVERVIEW_MIN_ZOOM = 0.9;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 /** Room around the rack inside the scrolled area. */
 export const STAGE_PAD_PX = 16;
@@ -178,10 +182,13 @@ export function accessibleName(spec: RackSpec, thing: ElevationThing): string {
   return parts.join(', ');
 }
 
-/** What the pointer carries in the rack view. `anchorY`: how far below its top a thing of the rack is held. */
+/**
+ * What the pointer carries in the rack view. `anchorY` / `anchorX`: how far
+ * below its top and right of its left edge a thing of the rack is held.
+ */
 export type Carried =
-  | { kind: 'device'; node: HardwareNode; anchorY?: number }
-  | { kind: 'item'; item: RackItem; anchorY?: number }
+  | { kind: 'device'; node: HardwareNode; anchorY?: number; anchorX?: number }
+  | { kind: 'item'; item: RackItem; anchorY?: number; anchorX?: number }
   | { kind: 'new-item'; itemKind: RackItemKind };
 
 /**
@@ -203,12 +210,12 @@ export function dropOf(
     return dropTarget(rack, devices, point, { kind: 'item', item: carried.itemKind, units: RACK_ITEM_KINDS[carried.itemKind].units });
   }
   if (carried.kind === 'device') {
-    const { node, anchorY } = carried;
-    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id }, { anchorY });
+    const { node, anchorY, anchorX } = carried;
+    return dropTarget(rack, devices, point, { kind: 'device', type: node.type, details: node.details, id: node.id }, { anchorY, anchorX });
   }
-  const { item, anchorY } = carried;
-  if (!item.half) return dropTarget(rack, devices, point, { kind: 'item', item: item.kind, units: item.units, id: item.id }, { anchorY });
-  const hit = mountTargetAt(spec, faces, point, item.units, true, anchorY);
+  const { item, anchorY, anchorX } = carried;
+  if (!item.half) return dropTarget(rack, devices, point, { kind: 'item', item: item.kind, units: item.units, id: item.id }, { anchorY, anchorX });
+  const hit = mountTargetAt(spec, faces, point, item.units, true, anchorY, anchorX);
   if (!hit) return null;
   const want = itemWant({ kind: item.kind, units: item.units, face: hit.face, half: hit.half });
   const slot = nearestFreeSlot(spec, rackContents(spec, devices).blocks, want, hit.slot, item.id);

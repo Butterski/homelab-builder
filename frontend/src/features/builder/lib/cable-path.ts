@@ -1,6 +1,7 @@
 import { Position } from '@xyflow/react';
 import { simplifyRoute, stepBusY } from './layout/route';
 import type { Point, Side } from './layout/types';
+import { POWER_IN_PREFIX, powerHandleIndex } from './power-ports';
 import { mountedEndOf, rackCableRoute, type Leg, type RackCable, type RackCableRoute } from './rack/cables';
 
 const SIDES: Record<Position, Side> = {
@@ -160,4 +161,33 @@ export function rackCablePath(route: RackCableRoute | null, outside: DrawnPath |
   if (route.target) path += roundedPath(route.target.points.toReversed(), RACK_CORNER, 'L');
   const leg = route.source ?? route.target;
   return { path, ...(leg ? besideExit(leg) : { labelX: outside?.labelX ?? 0, labelY: outside?.labelY ?? 0 }) };
+}
+
+/**
+ * What a cable shows beyond its route, by where it runs and what is pointed
+ * at. A rack holds dozens of cables, so one that stays inside it shows its
+ * badge only while the cable or one of its devices is pointed at or selected
+ * (`badge`: null leaves the badge to the usual rules), and a power cable there
+ * is faint until it or one of its devices is selected. A device's second and
+ * further power feeds (`pwr-in-1` and up) are dashed, so feed A and feed B
+ * tell apart wherever they run.
+ */
+export function rackCableLook(cable: {
+  inRack: boolean;
+  power: boolean;
+  /** The cable or one of its devices is selected. */
+  highlighted: boolean;
+  /** The pointer is on one of its devices. */
+  pointedAt: boolean;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}): { badge: boolean | null; muted: boolean; dashed: boolean } {
+  return {
+    badge: cable.inRack ? cable.highlighted || cable.pointedAt : null,
+    muted: cable.power && cable.inRack && !cable.highlighted,
+    dashed:
+      cable.power &&
+      (powerHandleIndex(cable.sourceHandle, POWER_IN_PREFIX) >= 1 ||
+        powerHandleIndex(cable.targetHandle, POWER_IN_PREFIX) >= 1),
+  };
 }

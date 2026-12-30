@@ -8,10 +8,12 @@ import { POWER_IN_PREFIX, POWER_OUT_PREFIX } from '../lib/power-ports';
 import {
   mountOf,
   panelHandles,
+  rackSpecOf,
   stripRect,
   unitsRect,
   type Mount,
   type PanelHandle,
+  type RackItem,
   type RackSpec,
   type RackWidth,
 } from '../lib/rack/geometry';
@@ -250,4 +252,44 @@ export const LARGE_FACE_ZOOM = 1.6;
 /** The detail of a face drawn at `zoom` screen px per rack px. */
 export function detailForZoom(zoom: number): PanelDetail {
   return zoom < FAR_FACE_ZOOM ? 'far' : zoom >= LARGE_FACE_ZOOM ? 'large' : 'normal';
+}
+
+// ─── Shelves ────────────────────────────────────────────────────────────────
+
+/** How a device stands on a shelf: resting on its ledge (its lowest unit is the shelf's), or higher in the shelf's units. */
+export type OnShelf = 'ledge' | 'within';
+
+/**
+ * Every mounted device that stands in the units of a shelf of its rack, on the
+ * same face and the same part of the width, worked out once per graph. A
+ * device on a shelf is not screwed to the rails, so its face has no ears.
+ */
+export function shelvedDevices(nodes: readonly HardwareNode[]): Map<string, OnShelf> {
+  const shelves = new Map<string, RackItem[]>();
+  for (const node of nodes) {
+    if (node.type !== 'rack') continue;
+    const spec = rackSpecOf(node.details);
+    const own = spec.items.filter(item => item.kind === 'shelf');
+    if (own.length > 0) shelves.set(node.id, own);
+  }
+  const shelved = new Map<string, OnShelf>();
+  if (shelves.size === 0) return shelved;
+  for (const node of nodes) {
+    const own = node.parent_id ? shelves.get(node.parent_id) : undefined;
+    if (!own) continue;
+    const mount = mountOf(node.type, node.details);
+    if (mount.side || mount.slot === null) continue;
+    const bottom = mount.slot + mount.units;
+    for (const shelf of own) {
+      const overlaps =
+        shelf.face === mount.face &&
+        mount.slot < shelf.slot + shelf.units &&
+        shelf.slot < bottom &&
+        (shelf.half === null || mount.half === null || shelf.half === mount.half);
+      if (!overlaps) continue;
+      shelved.set(node.id, bottom === shelf.slot + shelf.units ? 'ledge' : 'within');
+      break;
+    }
+  }
+  return shelved;
 }

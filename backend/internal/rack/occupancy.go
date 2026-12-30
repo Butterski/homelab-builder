@@ -152,17 +152,49 @@ func FitsAt(spec Spec, blocks []Block, want Want, slot int, ignoreID string) boo
 	return true
 }
 
-// NearestFreeSlot is the slot nearest to preferred where want fits (upwards first on a tie).
+// NearestFreeSlot is the slot nearest to preferred where want fits (upwards
+// first on a tie). A device goes on a shelf only when it is put there
+// (preferred lies within the shelf's units, on its face and within its
+// width) or no empty units are left.
 func NearestFreeSlot(spec Spec, blocks []Block, want Want, preferred int, ignoreID string) (int, bool) {
-	for d := range spec.Size {
-		if FitsAt(spec, blocks, want, preferred-d, ignoreID) {
-			return preferred - d, true
+	search := func(among []Block) (int, bool) {
+		for d := range spec.Size {
+			if FitsAt(spec, among, want, preferred-d, ignoreID) {
+				return preferred - d, true
+			}
+			if FitsAt(spec, among, want, preferred+d, ignoreID) {
+				return preferred + d, true
+			}
 		}
-		if FitsAt(spec, blocks, want, preferred+d, ignoreID) {
-			return preferred + d, true
+		return 0, false
+	}
+	shelves, putOnShelf := false, false
+	for _, b := range blocks {
+		if !b.Surface || (ignoreID != "" && b.ID == ignoreID) {
+			continue
+		}
+		shelves = true
+		if b.Face == want.Face && (b.Half == "" || b.Half == want.Half) && preferred >= b.Slot && preferred+want.Units <= b.Slot+b.Units {
+			putOnShelf = true
 		}
 	}
-	return 0, false
+	if want.Kind != "device" || !shelves || putOnShelf {
+		return search(blocks)
+	}
+	if slot, ok := search(solidShelves(blocks)); ok {
+		return slot, true
+	}
+	return search(blocks)
+}
+
+// solidShelves is blocks with every shelf counted as solid.
+func solidShelves(blocks []Block) []Block {
+	solid := make([]Block, len(blocks))
+	for i, b := range blocks {
+		b.Surface = false
+		solid[i] = b
+	}
+	return solid
 }
 
 // FirstFreeSlot is the first slot from the top (or from the bottom) where want
@@ -182,17 +214,14 @@ func FirstFreeSlot(spec Spec, blocks []Block, want Want, fromBottom bool, ignore
 		return 0, false
 	}
 	// Empty units first: every shelf counts as solid, then devices may stand on shelves.
-	solid := make([]Block, len(blocks))
 	shelves := false
-	for i, b := range blocks {
+	for _, b := range blocks {
 		shelves = shelves || b.Surface
-		b.Surface = false
-		solid[i] = b
 	}
 	if !shelves {
 		return scan(blocks)
 	}
-	if slot, ok := scan(solid); ok {
+	if slot, ok := scan(solidShelves(blocks)); ok {
 		return slot, true
 	}
 	return scan(blocks)

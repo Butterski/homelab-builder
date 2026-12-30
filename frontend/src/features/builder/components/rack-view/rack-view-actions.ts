@@ -20,7 +20,7 @@ import {
 import { facesOf, rackContents } from '../../lib/rack/occupancy';
 import { RACK_ITEM_DRAG, type LibraryDrag } from '../../lib/rack/library-drag';
 import { newToolNode } from '../../lib/toolbox-nodes';
-import { placeDevice } from '../../../inventory/lib/place';
+import { nodeOfItem, placeDevice } from '../../../inventory/lib/place';
 import type { InventoryDragData } from '../../../inventory/lib/inventory';
 import {
   cursorPoint,
@@ -211,6 +211,12 @@ function sayWhere(name: string, cursor: UnitCursor, drop: RackDrop, rack: Hardwa
   );
 }
 
+/** Selects the device just placed from the inventory: the node that stands for the item. */
+function selectItemNode(itemId: string) {
+  const node = nodeOfItem(itemId);
+  if (node) useBuilderStore.getState().selectNode(node.id);
+}
+
 export type AddChoice =
   | { kind: 'item'; itemKind: RackItemKind }
   | { kind: 'tray'; device: HardwareNode }
@@ -254,6 +260,7 @@ export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[]
       toast.info(result.message);
       return;
     }
+    selectItemNode(choice.data.inventory.id);
   } else {
     const node = newToolNode(choice.type, { name: choice.name }, { x: rack.x, y: rack.y });
     store.addHardware({ ...node, parent_id: rack.id, details: placedDetails(node.details, drop) });
@@ -323,7 +330,8 @@ export function dropFromLibrary(rack: HardwareNode, data: DataTransfer, drop: Ra
   const mounted = { parent_id: rack.id, details: placedDetails(dropped.details, drop) };
   if (dropped.inventory) {
     const result = placeDevice(dropped as InventoryDragData, { x: rack.x, y: rack.y }, mounted);
-    if (!result.ok) toast.info(result.message);
+    if (result.ok) selectItemNode(dropped.inventory.id);
+    else toast.info(result.message);
     return;
   }
   const node = withFreshChildIds({

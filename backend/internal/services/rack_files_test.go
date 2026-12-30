@@ -16,6 +16,7 @@ func TestExportRackPlan(t *testing.T) {
 	}
 	build := models.Build{Nodes: []models.Node{
 		node(uuid.New(), &rackB, "switch", "Lower switch", `{"rack_position": 10}`),
+		node(uuid.New(), &rackB, "minipc", "Mini", `{"rack_position": 8, "rack_half": "left"}`),
 		node(uuid.New(), &rackB, "server", "Proxmox", `{"rack_position": 2}`),
 		node(uuid.New(), &rackB, "switch", "Rear switch", `{"rack_position": 0, "rack_face": "rear"}`),
 		node(uuid.New(), &rackB, "pdu", "Strip", `{"rack_position": 0, "rack_mount": "side", "rack_side": "left", "rack_units": 12}`),
@@ -29,13 +30,14 @@ func TestExportRackPlan(t *testing.T) {
 	}
 	got := strings.TrimSpace(string(exportRackPlan(build, byID)))
 	want := strings.Join([]string{
-		"rack,face,position,device,type,units",
-		"A rack,front,U5–U6,NAS,nas,2",
-		"B rack,front,side left,Strip,pdu,12",
-		"B rack,front,U11,Patch A,patch_panel,1",
-		"B rack,front,U9–U10,Proxmox,server,2",
-		"B rack,front,U2,Lower switch,switch,1",
-		"B rack,rear,U12,Rear switch,switch,1",
+		"rack,face,position,half,device,type,units",
+		"A rack,front,U5–U6,,NAS,nas,2",
+		"B rack,front,side left,,Strip,pdu,12",
+		"B rack,front,U11,,Patch A,patch_panel,1",
+		"B rack,front,U9–U10,,Proxmox,server,2",
+		"B rack,front,U4,left,Mini,minipc,1",
+		"B rack,front,U2,,Lower switch,switch,1",
+		"B rack,rear,U12,,Rear switch,switch,1",
 	}, "\n")
 	if strings.ReplaceAll(got, "\r\n", "\n") != want {
 		t.Fatalf("rack plan:\n%s\nwant:\n%s", got, want)

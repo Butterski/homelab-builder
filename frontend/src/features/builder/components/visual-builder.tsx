@@ -10,11 +10,13 @@ import {
   ReactFlowProvider,
   Panel,
   ConnectionMode,
+  ControlButton,
   useStore,
   useStoreApi,
   type ReactFlowState,
 } from '@xyflow/react';
 import { toast } from 'sonner';
+import { Maximize } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import type { EventData, Step } from 'react-joyride';
 import { useBuilderStore } from '../store/builder-store';
@@ -102,10 +104,11 @@ import {
 import { dropTarget, type RackDrop } from '../lib/rack/drop';
 import { classicFreeSlot, classicPlacedDetails, placedDetails } from '../lib/rack/edits';
 import { cabledHandles, issueLevels, rackCanvas, type RackView } from '../lib/rack/view';
-import { portInfoOf, type PortInfo } from './rack-art-data';
+import { portInfoOf, shelvedDevices, type OnShelf, type PortInfo } from './rack-art-data';
 import { RACK_ITEM_DRAG, libraryDrag, noteLibraryDrag } from '../lib/rack/library-drag';
 import { cableBadges, withCableBadges } from '../lib/cable-badges';
 import { rackedEnds, withRackCables } from '../lib/rack/cables';
+import { onNodePointerIn, onNodePointerOut } from '../lib/hovered-node';
 import { wanDevices } from '../lib/wan';
 import { PathBar } from './path-bar';
 import { BlastRadiusBar } from './blast-radius-bar';
@@ -292,7 +295,7 @@ function classicDrop(
 }
 
 /** What a toast says when a rack has no room: "No free 2U at the front in Main rack." */
-const noRoom = (drop: RackDrop, rackName: string) => `${drop.label} in ${rackName}.`;
+const noRoom = (drop: RackDrop, rackName: string) => drop.reason ?? `${drop.label} in ${rackName}.`;
 
 /** Cards snap to this grid; one array, so React Flow is not handed a new one on every render. */
 const SNAP_GRID: [number, number] = [20, 20];
@@ -325,6 +328,8 @@ type CardContext = {
   issue?: 'error' | 'warning';
   /** For a mounted device: what is plugged into its handles (its port tooltips). */
   portInfo?: PortInfo;
+  /** For a mounted device: it stands on a shelf. */
+  shelf?: OnShelf;
   /** A card in a classic rack: the units it is capped to. */
   classicUnits?: number;
 };
@@ -340,6 +345,7 @@ const sameContext = (a: CardContext, b: CardContext) =>
   a.cabled === b.cabled &&
   a.issue === b.issue &&
   a.portInfo?.key === b.portInfo?.key &&
+  a.shelf === b.shelf &&
   a.classicUnits === b.classicUnits;
 
 /** Whether the canvas is zoomed out so far that cards are drawn far (FAR_ZOOM). */
@@ -709,6 +715,7 @@ const Flow = React.memo(function Flow() {
   }, [canvasHardware, previewNodes]);
   const cabled = useMemo(() => cabledHandles(canvasEdges), [canvasEdges]);
   const portInfo = useMemo(() => portInfoOf(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
+  const shelved = useMemo(() => shelvedDevices(canvasHardware), [canvasHardware]);
   const previewIssues = useBuilderStore(state => state.proposalPreview?.validationIssues);
   const issues = useMemo(() => issueLevels(previewIssues ?? validationIssues), [previewIssues, validationIssues]);
   const lineIds = useMemo(() => {
@@ -1083,10 +1090,11 @@ const Flow = React.memo(function Flow() {
         clash: panel.clash,
         cabled: cabled.get(nodeId) ?? '',
         portInfo: portInfo.get(nodeId),
+        shelf: shelved.get(nodeId),
         ...(issue ? { issue } : {}),
       };
     }
-  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks, cabled, portInfo, issues, farOut]);
+  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks, cabled, portInfo, shelved, issues, farOut]);
 
   // Always reload on open: the store may still hold an older revision of this
   // build (renamed or edited elsewhere), and saves from a stale revision are rejected.
@@ -1556,7 +1564,7 @@ const Flow = React.memo(function Flow() {
           };
         }
         if (!isRackable(deviceType)) return null;
-        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: deviceType, details });
+        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: deviceType, details, name: data.name });
         if (!drop) return null;
         if (!drop.fits) return { refused: noRoom(drop, hit.rack.name) };
         return { parent_id: hit.rack.id, details: placedDetails(details, drop) };
@@ -1665,19 +1673,25 @@ const Flow = React.memo(function Flow() {
   // A card dragged over a rack shows where it would be mounted. Several cards
   // dragged together are never mounted nor taken out.
   const dragFrom = useRef<Map<string, { x: number; y: number }>>(new Map());
-  // How far below its top the pointer holds a panel being moved: the pointer,
-  // not the panel (which React Flow snaps to its grid), says where it goes,
-  // and the panel keeps its units until the pointer has moved half a unit.
-  const dragAnchor = useRef<{ id: string; y: number } | null>(null);
+  // Where the pointer holds a panel being moved, from its top-left corner: the
+  // pointer, not the panel (which React Flow snaps to its grid), says where it
+  // goes. The panel keeps its units until the pointer has moved half a unit,
+  // and a half-width panel or a strip changes side when its own middle crosses.
+  const dragAnchor = useRef<{ id: string; x: number; y: number } | null>(null);
   const onNodeDragStart = useCallback(
     (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
       dragFrom.current = new Map(dragged.map(entry => [entry.id, { ...entry.position }]));
       const store = useBuilderStore.getState();
       const parent = node.parentId ? store.nodes.find(entry => entry.id === node.parentId) : undefined;
-      dragAnchor.current =
-        dragged.length === 1 && parent && !isClassicRack(store.hardwareNodes.find(entry => entry.id === parent.id)?.details)
-          ? { id: node.id, y: screenToFlowPosition(pointerOf(event)).y - (parent.position.y + node.position.y) }
-          : null;
+      dragAnchor.current = null;
+      if (dragged.length !== 1 || !parent) return;
+      if (isClassicRack(store.hardwareNodes.find(entry => entry.id === parent.id)?.details)) return;
+      const pointer = screenToFlowPosition(pointerOf(event));
+      dragAnchor.current = {
+        id: node.id,
+        x: pointer.x - (parent.position.x + node.position.x),
+        y: pointer.y - (parent.position.y + node.position.y),
+      };
     },
     [screenToFlowPosition],
   );
@@ -1696,14 +1710,14 @@ const Flow = React.memo(function Flow() {
         store.setRackDrop(classicDrop(hit, device, (parent?.position.y ?? 0) + node.position.y));
         return;
       }
-      const anchorY = dragAnchor.current?.id === device.id ? dragAnchor.current.y : undefined;
+      const anchor = dragAnchor.current?.id === device.id ? { anchorX: dragAnchor.current.x, anchorY: dragAnchor.current.y } : {};
       store.setRackDrop(
         dropTarget(
           hit.rack,
           hit.devices,
           hit.at,
-          { kind: 'device', type: device.type, details: device.details, id: device.id },
-          { anchorY },
+          { kind: 'device', type: device.type, details: device.details, id: device.id, name: device.name },
+          anchor,
         ),
       );
     },
@@ -1888,6 +1902,8 @@ const Flow = React.memo(function Flow() {
             onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
             onNodeClick={handleNodeClick}
+            onNodeMouseEnter={onNodePointerIn}
+            onNodeMouseLeave={onNodePointerOut}
             onPaneClick={handlePaneClick}
             onMoveStart={canvasMoving.onMoveStart}
             onMoveEnd={canvasMoving.onMoveEnd}
@@ -1931,7 +1947,17 @@ const Flow = React.memo(function Flow() {
                 ))}
               </div>
             </ViewportPortal>
-            <Controls showInteractive={!reviewingProposal} />
+            {/* Fit view leaves room for the header and the panels, as every other move of the camera does. */}
+            <Controls showInteractive={!reviewingProposal} showFitView={false}>
+              <ControlButton
+                className="react-flow__controls-fitview"
+                title="Fit view"
+                aria-label="Fit view"
+                onClick={() => useBuilderStore.getState().requestCanvasFocus(null)}
+              >
+                <Maximize />
+              </ControlButton>
+            </Controls>
 
             <Panel
               position="top-left"

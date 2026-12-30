@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { labelTransform, rackCablePath } from './cable-path';
+import { labelTransform, rackCableLook, rackCablePath } from './cable-path';
 import { rackCableRoute, type MountedEnd } from './rack/cables';
 import { mountOf, mountRect, panelHandles, rackBox, rackSpecOf } from './rack/geometry';
 
@@ -43,5 +43,36 @@ describe('rackCablePath', () => {
   it('leaves the badge of a cable between two cards where React Flow put it', () => {
     const plain = { path: 'M0 0L1 1', labelX: 50, labelY: 60 };
     expect(labelTransform(rackCablePath(null, plain))).toBe('translate(-50%, -50%) translate(50px,60px)');
+  });
+});
+
+describe('rackCableLook', () => {
+  const quiet = { inRack: true, power: false, highlighted: false, pointedAt: false };
+
+  it('shows the badge of a cable inside a rack only while it or one of its devices is pointed at or selected', () => {
+    expect(rackCableLook(quiet).badge).toBe(false);
+    expect(rackCableLook({ ...quiet, pointedAt: true }).badge).toBe(true);
+    expect(rackCableLook({ ...quiet, highlighted: true }).badge).toBe(true);
+    // Outside a rack the usual rules decide.
+    expect(rackCableLook({ ...quiet, inRack: false }).badge).toBeNull();
+  });
+
+  it('draws a power cable inside a rack faint until it or one of its devices is selected', () => {
+    expect(rackCableLook({ ...quiet, power: true }).muted).toBe(true);
+    expect(rackCableLook({ ...quiet, power: true, pointedAt: true }).muted).toBe(true);
+    expect(rackCableLook({ ...quiet, power: true, highlighted: true }).muted).toBe(false);
+    expect(rackCableLook({ ...quiet, power: true, inRack: false }).muted).toBe(false);
+    expect(rackCableLook(quiet).muted).toBe(false);
+  });
+
+  it('dashes the second and further power feeds of a device, wherever they run', () => {
+    const feed = (targetHandle: string) =>
+      rackCableLook({ ...quiet, inRack: false, power: true, sourceHandle: 'pwr-out-3', targetHandle }).dashed;
+    expect(feed('pwr-in-0')).toBe(false);
+    expect(feed('pwr-in-1')).toBe(true);
+    expect(feed('pwr-in-2')).toBe(true);
+    // A cable drawn from the inlet to the socket counts the same.
+    expect(rackCableLook({ ...quiet, power: true, sourceHandle: 'pwr-in-1', targetHandle: 'pwr-out-0' }).dashed).toBe(true);
+    expect(rackCableLook({ ...quiet, sourceHandle: 'eth1', targetHandle: 'target-0' }).dashed).toBe(false);
   });
 });

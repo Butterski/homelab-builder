@@ -408,6 +408,20 @@ describe('room on the canvas', () => {
     expect(device('rack-2')).toMatchObject({ x: 100 + frontWidth + 40, y: 100 });
   });
 
+  it('pushes right what a rack that grew wider reaches, even where down would be shorter', () => {
+    const height = rackBox(rackSpecOf({ rack_size: 12 }), ['front']).height;
+    const build = twoRacks();
+    // Rack B stands lower, overlapping rack A's band by its last 30 px only.
+    open({
+      ...build,
+      nodes: build.nodes?.map(node => (node.id === 'rack-2' ? { ...node, y: 100 + height - 30 } : node)),
+    });
+    expect(useBuilderStore.getState().updateMount('pdu-1', { face: 'rear' })).toBeNull();
+    const wide = rackBox(rackSpecOf({ rack_size: 12 }), ['front', 'rear']).width;
+    expect(device('rack-2')).toMatchObject({ x: 100 + wide + 24, y: 100 + height - 30 });
+    expect(overlapping()).toEqual([]);
+  });
+
   it('sets three devices taken out side by side, clear of everything', () => {
     const build = rackBuild([
       { id: 'mini-1', type: 'minipc', name: 'Mini 1', x: 0, y: 0, parent_id: RACK, details: { rack_position: 4 } },
@@ -425,6 +439,28 @@ describe('room on the canvas', () => {
   });
 });
 
+describe('a 19-inch device and a 10-inch rack', () => {
+  it('are refused together, in the preview and on mount', () => {
+    open(
+      rackBuild([
+        { id: 'rack-10', type: 'rack', name: 'Cabin rack', x: 1400, y: 100, details: { rack_size: 9, rack_width: 10 } },
+        { id: 'nas-1', type: 'nas', name: 'NAS', x: 1000, y: 900, details: { form_factor: '2U rack' } },
+      ]),
+    );
+    const drop = dropTarget(device('rack-10'), [], { x: 120, y: 200 }, {
+      kind: 'device',
+      type: 'nas',
+      details: device('nas-1').details,
+      name: 'NAS',
+    });
+    expect(drop).toMatchObject({ fits: false, reason: 'NAS is 19-inch; Cabin rack is 10-inch.' });
+    expect(useBuilderStore.getState().mountDevice('nas-1', 'rack-10', { face: 'front', slot: 0, half: null, side: null, units: 2 })).toBe(
+      'NAS is 19-inch; Cabin rack is 10-inch',
+    );
+    expect(device('nas-1').parent_id).toBeUndefined();
+  });
+});
+
 describe('a panel dragged on the canvas', () => {
   it('keeps its units while the pointer that holds it by its name wobbles', () => {
     const rack = device(RACK);
@@ -439,6 +475,24 @@ describe('a panel dragged on the canvas', () => {
         const drop = dropTarget(rack, devices, { x: grab.x + dx, y: grab.y + dy }, thing, { anchorY });
         expect(drop).toMatchObject({ slot: 0, face: 'front', fits: true });
       }
+    }
+  });
+
+  it("keeps its half when a half-width panel is held left of the rack's middle and wobbles", () => {
+    useBuilderStore.getState().addHardware({
+      id: 'mini-1', type: 'minipc', name: 'Mini', x: 0, y: 0, parent_id: RACK,
+      details: { rack_position: 5, rack_half: 'right' },
+    });
+    const rack = device(RACK);
+    const devices = useBuilderStore.getState().hardwareNodes.filter(node => node.parent_id === RACK);
+    const panel = flowNode('mini-1');
+    // Held 4 px inside its left edge: the pointer is left of the rack's middle, the panel is not.
+    const grab = { x: panel.position.x + 4, y: panel.position.y + 10 };
+    const anchor = { anchorX: grab.x - panel.position.x, anchorY: grab.y - panel.position.y };
+    const thing = { kind: 'device' as const, type: 'minipc', details: device('mini-1').details, id: 'mini-1' };
+    for (const dx of [-5, 0, 5]) {
+      const drop = dropTarget(rack, devices, { x: grab.x + dx, y: grab.y }, thing, anchor);
+      expect(drop).toMatchObject({ slot: 5, half: 'right', fits: true });
     }
   });
 });

@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { Ruler } from 'lucide-react';
 import { NodeToolbar, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
 import type { HardwareSpec } from '../../../types';
 import { BrandIcon } from '../../icons/components/brand-icon';
@@ -24,6 +25,16 @@ type ClassicRackData = {
 
 const selectEditable = (state: ReactFlowState) => state.nodesDraggable;
 
+/**
+ * How much of the redraw pill fits above a rack `width` px wide on the
+ * screen, so the pills of racks side by side never overlap: the whole pill,
+ * only its button, or only the button's icon.
+ */
+function pillSize(width: number): 'full' | 'short' | 'icon' {
+  if (width >= 240) return 'full';
+  return width >= 140 ? 'short' : 'icon';
+}
+
 const ClassicRackNode = memo(
   function ClassicRackNode({ id, data, selected }: NodeProps) {
     const rack = data as unknown as ClassicRackData;
@@ -34,26 +45,34 @@ const ClassicRackNode = memo(
     const capacityPct = rackSize > 0 ? Math.round((usedU / rackSize) * 100) : 0;
     const isNearFull = capacityPct > 80;
     const rows = Array.from({ length: rackSize }, (_, index) => index + 1);
+    const box = classicRackBox(rackSize);
+    // Only a change of size renders the card, not every step of a zoom.
+    const pill = useStore(state => pillSize(box.width * state.transform[2]));
 
     return (
-      <div className="rack-node-container" style={{ ...classicRackBox(rackSize), borderColor: selected ? '#8b5cf6' : undefined }}>
+      <div className="rack-node-container" style={{ ...box, borderColor: selected ? '#8b5cf6' : undefined }}>
         {/* The redraw floats above the card, over the cables that cross its header and
             at the same size at any zoom, while the canvas can be edited. */}
         {editable && (
           <NodeToolbar isVisible position={Position.Top} align="start" offset={6}>
-            <div className="rack-node-switch-bar nodrag nopan">
-              <span>Classic rack</span>
-              <span aria-hidden="true">·</span>
+            <div className="rack-node-switch-bar nodrag nopan" data-size={pill}>
+              {pill === 'full' && (
+                <>
+                  <span>Classic rack</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
               <button
                 type="button"
                 className="rack-node-switch"
                 title="Draw this rack to scale, with its front and rear; every device keeps its units"
+                aria-label="Redraw to scale"
                 onClick={event => {
                   event.stopPropagation();
                   redrawToScale(id);
                 }}
               >
-                Redraw to scale
+                {pill === 'icon' ? <Ruler aria-hidden="true" /> : 'Redraw to scale'}
               </button>
             </div>
           </NodeToolbar>
