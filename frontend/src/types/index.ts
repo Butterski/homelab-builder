@@ -176,9 +176,33 @@ export interface HardwareSpec {
   address_mode?: AddressMode;
   /** Gateways only: the owner's plan per network, keyed by "lan" or a port handle. */
   address_plan?: Record<string, NetworkPlan>;
-  rack_size?: number; // Total U capacity of a rack (e.g. 24, 42)
-  rack_units?: number; // How many U this device occupies (e.g. 1, 2, 4)
-  rack_position?: number; // U-slot position within the rack (0-indexed from top)
+  // A rack's own settings (features/builder/lib/rack/geometry.ts reads them).
+  /** Units of a rack, 1..60; 24 when absent. */
+  rack_size?: number;
+  /** 19 or 10 inches; 19 when absent. */
+  rack_width?: 19 | 10;
+  /** 'top' puts U1 at the top; absent or 'bottom' puts it at the bottom. */
+  rack_numbering?: 'top' | 'bottom';
+  /** Show the rear elevation even when nothing is mounted there. */
+  rack_show_rear?: boolean;
+  /** The accessories of a rack: they take units but are not devices. */
+  rack_items?: RackItemSpec[];
+  /** A rack that existed before the elevation and keeps its old look until switched (geometry.ts, "Classic racks"). */
+  rack_style?: 'classic';
+  // How a device sits in its rack (parent_id is the rack).
+  /** Height in units; the length of a vertical strip. */
+  rack_units?: number;
+  /** The top unit row it takes, 0-based from the TOP, whatever the numbering. */
+  rack_position?: number;
+  rack_face?: 'front' | 'rear';
+  /** Half the width, on that side. */
+  rack_half?: 'left' | 'right';
+  /** Full depth takes the units on both faces; the default depends on the type. */
+  rack_depth?: 'full' | 'half';
+  /** PDUs only: a vertical strip in a side channel that takes no units. */
+  rack_mount?: 'side';
+  /** The side channel of a vertical strip. */
+  rack_side?: 'left' | 'right';
   server_profile?: string;
   hypervisor_enabled?: boolean;
   app_host_enabled?: boolean;
@@ -397,6 +421,20 @@ export interface HardwareComponent {
   name: string;
   power_draw?: number;
   details?: HardwareSpec;
+}
+
+/** An accessory of a rack as it is stored. */
+export interface RackItemSpec {
+  id: string;
+  kind: 'patch_panel' | 'blank' | 'shelf' | 'cable_manager' | 'brush';
+  label?: string;
+  /** The top unit row it takes, 0-based from the top. */
+  position: number;
+  units: number;
+  face?: 'front' | 'rear';
+  half?: 'left' | 'right';
+  /** Patch panels only. */
+  ports?: number;
 }
 
 export interface HardwareNode {

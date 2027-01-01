@@ -8,8 +8,18 @@ import {
 } from '../../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../../lib/address-mode';
 import type { HardwareNode } from '../../../../types';
-import { RACK_WIDTH_PX, rackHeightPx } from '../../components/rack-node-constants';
 import { getNodePortCount } from '../port-count';
+import {
+  classicMountRect,
+  classicSlotOf,
+  mountOf,
+  mountRect,
+  panelHandles,
+  rackBox,
+  rackFaces,
+  rackSpecOf,
+} from '../rack/geometry';
+import { facesOf, placeUnplaced, rackContents } from '../rack/occupancy';
 import { powerInputCount, powerOutputCount } from '../power-ports';
 import type { LayoutEdge, LayoutGraph, LayoutNode, Medium } from './types';
 import { TOP_HANDLE } from './units';
@@ -54,7 +64,9 @@ function portCount(node: HardwareNode): number {
  */
 export function estimateNodeSize(node: HardwareNode): { width: number; height: number } {
   if (node.type === 'rack') {
-    return { width: RACK_WIDTH_PX, height: rackHeightPx(Number(node.details?.rack_size)) };
+    // Without its devices: the rear is drawn only when the owner asked for it.
+    const spec = rackSpecOf(node.details);
+    return rackBox(spec, rackFaces(spec, false));
   }
 
   const details = node.details ?? {};
@@ -138,33 +150,96 @@ function mediumOf(cable: CanvasCable): Medium {
   return 'ethernet';
 }
 
-/** Describes a canvas to the layout engine. */
+/**
+ * Describes a canvas to the layout engine. A rack is as large as `rackBox` of
+ * its settings and the faces its devices need; a device in it is its panel,
+ * at `mountRect` of its mount, whatever was measured. A device that has no
+ * unit takes the one the rack gives it (`placeUnplaced`); one that fits
+ * nowhere is laid out as a card of its own. A classic rack is its column, and
+ * a device in it its full card at its row (`classicMountRect`), no taller than
+ * its units.
+ */
 export function buildLayoutGraph(cards: CanvasCard[], cables: CanvasCable[]): LayoutGraph {
   const types = new Map(cards.map(card => [card.hardware.id, card.hardware.type]));
+  const racks = new Map<string, { card: CanvasCard; devices: CanvasCard[] }>();
+  for (const card of cards) {
+    if (card.hardware.type === 'rack') racks.set(card.hardware.id, { card, devices: [] });
+  }
+  for (const card of cards) {
+    const rack = card.parentId ? racks.get(card.parentId) : undefined;
+    rack?.devices.push(card);
+  }
+  /** What each rack and each of its devices is, as the canvas draws them. */
+  const racked = new Map<string, Pick<LayoutNode, 'x' | 'y' | 'width' | 'height' | 'rack' | 'panel'>>();
+  /** Devices whose rack has no unit for them: free cards, where they are drawn now. */
+  const loose = new Map<string, { x: number; y: number }>();
+  /** Cards in a classic rack: where its rows put them, and how tall they may be drawn. */
+  const classic = new Map<string, { x: number; y: number; maxHeight: number }>();
+  for (const { card, devices } of racks.values()) {
+    const spec = rackSpecOf(card.hardware.details);
+    if (spec.style === 'classic') {
+      // The classic column: its cards are full cards at their rows, as wide as
+      // they are (a wide one sticks out), and its cables are card cables.
+      racked.set(card.hardware.id, { x: card.x, y: card.y, ...rackBox(spec, ['front']) });
+      for (const device of devices) {
+        const { hardware } = device;
+        const rect = classicMountRect(
+          classicSlotOf(hardware.details, device.y),
+          mountOf(hardware.type, hardware.details, 'classic').units,
+        );
+        classic.set(hardware.id, { x: rect.x, y: rect.y, maxHeight: rect.height });
+      }
+      continue;
+    }
+    const faces = facesOf(spec, devices.map(device => device.hardware));
+    racked.set(card.hardware.id, { x: card.x, y: card.y, ...rackBox(spec, faces), rack: { spec, faces } });
+    const contents = rackContents(
+      spec,
+      devices.map(device => ({ id: device.hardware.id, name: device.hardware.name, type: device.hardware.type, details: device.hardware.details })),
+    );
+    const given = placeUnplaced(spec, contents);
+    for (const device of devices) {
+      const id = device.hardware.id;
+      const mount = contents.mounts.get(id);
+      const slot = mount?.slot ?? given.get(id);
+      if (!mount || slot === undefined) {
+        loose.set(id, { x: card.x + device.x, y: card.y + device.y });
+        continue;
+      }
+      const placed = { ...mount, slot };
+      const rect = mountRect(spec, faces, placed);
+      if (!rect) continue;
+      racked.set(id, {
+        ...rect,
+        panel: { mount: placed, handles: panelHandles(device.hardware.type, device.hardware.details, placed, rect) },
+      });
+    }
+  }
+
   const nodes: LayoutNode[] = cards.map(card => {
     const hardware = card.hardware;
     const guess = estimateNodeSize(hardware);
-    const rack = hardware.type === 'rack';
-    // A rack's size follows from its height in units; what was measured can be
-    // older than the last edit of that field.
-    const width = rack ? guess.width : card.measured?.width;
-    const height = rack ? guess.height : card.measured?.height;
+    const fixed = racked.get(hardware.id);
+    const free = loose.get(hardware.id);
+    const column = classic.get(hardware.id);
+    const height = card.measured?.height ?? guess.height;
     return {
       id: hardware.id,
       type: hardware.type,
       name: hardware.name,
-      x: card.x,
-      y: card.y,
-      width: width ?? guess.width,
-      height: height ?? guess.height,
-      estimated: !rack && !(card.measured?.width && card.measured?.height),
-      parentId: card.parentId,
+      x: column?.x ?? free?.x ?? card.x,
+      y: column?.y ?? free?.y ?? card.y,
+      width: card.measured?.width ?? guess.width,
+      height: column ? Math.min(height, column.maxHeight) : height,
+      estimated: !fixed && !(card.measured?.width && card.measured?.height),
+      parentId: free ? undefined : card.parentId,
       ports: portCount(hardware),
       spreadPorts: nodeHasDynamicPorts(hardware.type),
       zoneRoot: isZoneRoot(hardware),
       powerInputs: powerInputCount(hardware.type, hardware.details),
       powerOutputs: powerOutputCount(hardware.type, hardware.details),
       networkPorts: hasNetworkPorts(hardware.type),
+      ...fixed,
     };
   });
   const edges: LayoutEdge[] = cables

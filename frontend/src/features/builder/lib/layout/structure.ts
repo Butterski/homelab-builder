@@ -1,6 +1,6 @@
 import type { HardwareType } from '../../../../types';
 import type { Medium } from './types';
-import type { Link, LinkEnd, Unit, UnitGraph } from './units';
+import { exitHeight, type Link, type LinkEnd, type Unit, type UnitGraph } from './units';
 
 /** A cable with its direction decided: `upper` is drawn above `lower`. */
 export interface DownLink {
@@ -92,8 +92,9 @@ const isNetworkMedium = (medium: Medium) => medium === 'ethernet' || medium === 
  * Turns the cabled units into a forest that can be drawn top-down.
  *
  * Every card has its uplink handle on top and its ports at the bottom, so a
- * cable has a natural direction: the end on a port is above, the end on a top
- * handle below. Following that keeps cables short and straight, whatever the
+ * cable has a natural direction: the end on a port (an output) is above, the
+ * end on an uplink or a power input below. A device in a rack has the same
+ * handles on its panel. Following that keeps cables short and straight, whatever the
  * devices are.
  */
 export function buildForest(graph: UnitGraph): Forest {
@@ -131,8 +132,8 @@ export function buildForest(graph: UnitGraph): Forest {
   // ── Direction of every cable ──────────────────────────────────────────────
   const orient = (link: Link): DownLink => {
     const { from, to } = link;
-    if (from.side !== to.side) {
-      return from.side === 'bottom' ? { link, upper: from, lower: to } : { link, upper: to, lower: from };
+    if (from.out !== to.out) {
+      return from.out ? { link, upper: from, lower: to } : { link, upper: to, lower: from };
     }
     const closer =
       (distance.get(from.unit) ?? 0) - (distance.get(to.unit) ?? 0) ||
@@ -230,7 +231,8 @@ export function buildForest(graph: UnitGraph): Forest {
   // crossing. A rack's devices are taken top to bottom first.
   const portKey = (id: string) => {
     const end = (parentLink.get(id) as DownLink).upper;
-    return { y: Math.round(end.at.y), x: end.at.x };
+    // Devices in a rack whose cables leave it the same way: the higher one first.
+    return { y: Math.round(exitHeight(end)), x: end.rack?.handleAt.x ?? end.at.x, z: end.rack?.handleAt.y ?? 0 };
   };
   for (const [id, list] of children) {
     const rack = unit(id).isRack;
@@ -240,6 +242,7 @@ export function buildForest(graph: UnitGraph): Forest {
       return (
         (rack ? first.y - second.y : 0) ||
         first.x - second.x ||
+        first.z - second.z ||
         typeOrder(unit(a).type) - typeOrder(unit(b).type) ||
         unit(a).x - unit(b).x ||
         unit(a).y - unit(b).y ||

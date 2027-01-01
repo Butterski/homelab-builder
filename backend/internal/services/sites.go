@@ -22,11 +22,12 @@ var siteGatewayTypes = map[string]bool{"router": true, "firewall": true, "modem"
 
 // sitesOf drops the Internet node and every vpn and power edge; each connected
 // component over the remaining edges that holds a router, firewall, modem, vps
-// or server_v2 is a site. AnchorID: the component's node cabled to the
-// Internet node, else its first router by name, else its first gateway type by
-// name. ID = AnchorID. Name: the anchor's details.site_name, else "Site N",
-// where N is the site's place in the list. The list is sorted by anchor name,
-// then anchor id.
+// or server_v2 is a site. A rack and what is in it (parent_id) stand in one
+// place, so they are connected whether they are cabled or not. AnchorID: the
+// component's node cabled to the Internet node, else its first router by name,
+// else its first gateway type by name. ID = AnchorID. Name: the anchor's
+// details.site_name, else "Site N", where N is the site's place in the list.
+// The list is sorted by anchor name, then anchor id.
 func sitesOf(nodes []models.Node, edges []models.Edge) []Site {
 	parent := make(map[string]string, len(nodes))
 	byID := make(map[string]models.Node, len(nodes))
@@ -69,6 +70,19 @@ func sitesOf(nodes []models.Node, edges []models.Edge) []Site {
 			continue
 		}
 		parent[find(source)] = find(target)
+	}
+	for _, node := range nodes {
+		if node.ParentID == nil {
+			continue
+		}
+		id, rack := node.ID.String(), node.ParentID.String()
+		if _, ok := parent[id]; !ok {
+			continue
+		}
+		if _, ok := parent[rack]; !ok {
+			continue
+		}
+		parent[find(id)] = find(rack)
 	}
 
 	groups := map[string][]models.Node{}

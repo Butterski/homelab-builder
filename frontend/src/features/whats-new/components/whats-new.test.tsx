@@ -48,7 +48,9 @@ const VPS = 'aaaaaaaa-0000-4000-8000-000000000003';
 const NAS = 'aaaaaaaa-0000-4000-8000-000000000004';
 const OPEN_BUILD = '22222222-2222-4222-8222-222222222222';
 
-function notice(overrides: Partial<WhatsNewNotice> = {}): WhatsNewNotice {
+type PowerCablesNotice = Extract<WhatsNewNotice, { kind: 'power_cables' }>;
+
+function notice(overrides: Partial<PowerCablesNotice> = {}): PowerCablesNotice {
   return {
     id: 'notice-1',
     kind: 'power_cables',
@@ -251,6 +253,51 @@ describe('in your projects', () => {
     // The canvas brings the two ends of the converted cable into view once that build is drawn.
     expect(useBuilderStore.getState().pendingFocus).toEqual({ buildId: OLD_RACK, ids: [UPS, ROUTER] });
     await waitFor(() => expect(posts()).toHaveLength(1));
+  });
+});
+
+describe('classic racks', () => {
+  const MAIN_RACK = 'bbbbbbbb-0000-4000-8000-000000000001';
+  const SPARE_RACK = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const classic = {
+    id: 'notice-racks',
+    kind: 'classic_racks',
+    version: '1.4.0',
+    build_id: OLD_RACK,
+    build_name: 'Old rack',
+    created_at: '2026-10-15T08:00:00Z',
+    seen_at: null,
+    details: {
+      racks: [
+        { id: MAIN_RACK, name: 'Main rack' },
+        { id: SPARE_RACK, name: 'Spare rack' },
+      ],
+    },
+  } satisfies WhatsNewNotice;
+
+  it('says which racks keep the classic look and how to redraw them to scale, and Show opens the build at them', async () => {
+    const user = userEvent.setup();
+    server = {
+      seen: '1.4.0',
+      notices: [classic, { ...classic, id: 'notice-empty', build_name: 'Nothing here', details: { racks: [] } }],
+    };
+    renderShell();
+
+    const dialog = await screen.findByRole('dialog', { name: "What's new in 1.4" });
+    const build = within(dialog).getByRole('region', { name: 'Old rack' });
+    expect(within(build).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Main rack and Spare rack in Old rack keep the classic look. ' +
+        'To draw one to scale, select it and choose "Redraw to scale".',
+    ]);
+    // The power-cable explanation belongs to the other kind of notice.
+    expect(dialog).not.toHaveTextContent('Cables from before power wiring');
+    // A notice that names no rack says nothing.
+    expect(within(dialog).queryByRole('region', { name: 'Nothing here' })).toBeNull();
+
+    await user.click(within(build).getByRole('button', { name: 'Show Old rack' }));
+
+    expect(where()).toHaveTextContent(`/builder/${OLD_RACK}`);
+    expect(useBuilderStore.getState().pendingFocus).toEqual({ buildId: OLD_RACK, ids: [MAIN_RACK, SPARE_RACK] });
   });
 });
 

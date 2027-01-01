@@ -21,8 +21,21 @@ export type NodeInput = {
   x: number;
   y: number;
   ip?: string;
+  /** The rack a device is mounted in. */
+  parent_id?: string;
   details?: Record<string, unknown>;
   vms?: GuestInput[];
+};
+
+/** A node as the API returns it. */
+export type SavedNode = {
+  id: string;
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  parent_id?: string | null;
+  details?: Record<string, unknown> | null;
 };
 
 export type GuestInput = {
@@ -99,6 +112,14 @@ export async function saveTopology(
     'PUT topology',
   );
   return saved.build.revision;
+}
+
+/** The saved build with its nodes. */
+export async function getBuild(
+  request: APIRequestContext,
+  id: string,
+): Promise<{ id: string; revision: number; nodes: SavedNode[] }> {
+  return ok(await request.get(`/api/builds/${id}`), 'GET build');
 }
 
 /** A personal access token that may propose changes over MCP. */

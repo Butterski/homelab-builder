@@ -28,7 +28,18 @@ import {
 import { useBuilderStore } from '../store/builder-store';
 import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
-import { stepCableBusY } from '../lib/cable-path';
+import {
+  labelTransform,
+  outsideEnds,
+  rackCableLook,
+  rackCablePath,
+  rackRouteOf,
+  stepCableBusY,
+} from '../lib/cable-path';
+import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
+import { RackBadgeBody, type BadgePart } from './rack-badge-body';
+import { cn } from '../../../lib/utils';
+import { useHoveredNode } from '../lib/hovered-node';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
 import { getSmartEdge, svgDrawSmoothLinePath } from '@tisoap/react-flow-smart-edge';
@@ -48,6 +59,9 @@ const WIRELESS_COLORS: Record<string, string> = {
 
 /** A cable's buttons stay this long after the pointer left it, so it can reach them. */
 const HOVER_LINGER_MS = 160;
+
+/** Above the cables of a rack, which React Flow draws at the z of the devices in it (1000 more while selected). */
+const RACK_BADGE_Z = 2000;
 
 const NO_NODES: Node[] = [];
 const allNodes = (state: ReactFlowState) => state.nodes;
@@ -126,9 +140,10 @@ export function CustomEdge({
   useEffect(() => () => window.clearTimeout(lingering.current), []);
 
   // Glow when either connected node is selected
-  const isNodeSelected = useStore(
-    state => !!(state.nodeLookup.get(source)?.selected || state.nodeLookup.get(target)?.selected),
+  const selectedEnd = useStore(state =>
+    state.nodeLookup.get(source)?.selected ? 'source' : state.nodeLookup.get(target)?.selected ? 'target' : null,
   );
+  const isNodeSelected = selectedEnd !== null;
   const isHighlighted = selected || isNodeSelected;
   // The provider's line on a cable to the Internet node, the bond on a member of a
   // host's bond: worked out once per graph by the canvas, handed over in the data.
@@ -140,6 +155,33 @@ export function CustomEdge({
 
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
+  // An end on a device in a rack runs inside the rack along its channels and
+  // trays (lib/rack/cables.ts); only the part between racks and cards is drawn
+  // in the cable's own style. What it needs of its racks comes in its data.
+  const racked = data?.[RACK_CABLE_KEY] as RackCable | undefined;
+  const rackRoute = rackRouteOf(racked, {
+    sourceHandle: sourceHandleId,
+    targetHandle: targetHandleId,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourceAt: sourceNode?.internals.positionAbsolute,
+    targetAt: targetNode?.internals.positionAbsolute,
+  });
+
+  const inRack = !!rackRoute?.inside;
+  // Which device the pointer is on, if one: read only for cables inside a rack,
+  // so pointing at a card renders its own such cables and no other.
+  const pointedEnd = useHoveredNode(state =>
+    !inRack ? null : state.id === source ? 'source' : state.id === target ? 'target' : null,
+  );
+  const endPointedAt = pointedEnd !== null;
+  // The end its badge stands at and names: the one that is not pointed at or selected.
+  const near = pointedEnd ?? selectedEnd;
+  const far = near === 'target' ? 'source' : 'target';
+  const farData = (far === 'source' ? sourceNode : targetNode)?.data;
+  const farName = inRack && typeof farData?.name === 'string' ? farData.name : undefined;
 
   let sx = sourceX;
   let sy = sourceY;
@@ -149,22 +191,33 @@ export function CustomEdge({
   let targetPos = targetPosition;
 
   // 1. Determine Logical Connection Points
-  // Floating avoids exact port handles and goes straight for the closest bounding box wall
+  // Floating avoids exact port handles and goes straight for the closest
+  // bounding box wall. A device in a rack keeps its handle; a card in a classic
+  // rack floats like any card.
   if (sourceNode && targetNode && edgePreferences.connectionStyle === 'floating') {
     const params = getEdgeParams(sourceNode, targetNode);
 
     // Always pin strictly on switches/routers as they have specific ETH port numbering
-    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router') {
+    if (sourceNode.data?.type !== 'switch' && sourceNode.data?.type !== 'router' && !racked?.source) {
       sx = params.sx;
       sy = params.sy;
       sourcePos = params.sourcePos;
     }
 
-    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router') {
+    if (targetNode.data?.type !== 'switch' && targetNode.data?.type !== 'router' && !racked?.target) {
       tx = params.tx;
       ty = params.ty;
       targetPos = params.targetPos;
     }
+  }
+  if (rackRoute && !rackRoute.inside) {
+    const ends = outsideEnds(
+      rackRoute,
+      { x: sx, y: sy, position: sourcePos },
+      { x: tx, y: ty, position: targetPos },
+    );
+    ({ x: sx, y: sy, position: sourcePos } = ends.source);
+    ({ x: tx, y: ty, position: targetPos } = ends.target);
   }
 
   // 2. Determine the SVG line style primitive function
@@ -196,7 +249,7 @@ export function CustomEdge({
   // 3. Smart routing goes around devices; when it is boxed in, or in direct
   // mode, the cable takes the plain path.
   const smartPath =
-    edgePreferences.routingEngine === 'smart'
+    edgePreferences.routingEngine === 'smart' && !rackRoute?.inside
       ? getSmartEdge({
           sourceX: sx,
           sourceY: sy,
@@ -211,11 +264,19 @@ export function CustomEdge({
           },
         })
       : null;
-  const {
-    svgPathString: finalEdgePath,
-    edgeCenterX: labelX,
-    edgeCenterY: labelY,
-  } = smartPath && !(smartPath instanceof Error) ? smartPath : getFallbackPathObj();
+  const outside = rackRoute?.inside
+    ? null
+    : smartPath && !(smartPath instanceof Error)
+      ? smartPath
+      : getFallbackPathObj();
+  const drawn = rackCablePath(
+    rackRoute,
+    outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
+    { source: { x: sx, y: sy, position: sourcePos }, target: { x: tx, y: ty, position: targetPos } },
+    far,
+    racked?.parallel,
+  );
+  const finalEdgePath = drawn.path;
 
   const onEdgeClick = (evt: MouseEvent) => {
     evt.stopPropagation();
@@ -250,10 +311,19 @@ export function CustomEdge({
   // The buttons of a cable exist while they can be used. Mounted for every
   // cable all the time, they were most of what the canvas had to lay out.
   const showControls = isHovered || !!selected || radialOpen || settingsOpen;
+  const look = rackCableLook({
+    inRack,
+    power: isPower,
+    highlighted: isHighlighted,
+    pointedAt: endPointedAt,
+    sourceHandle: sourceHandleId,
+    targetHandle: targetHandleId,
+  });
   const showBadge =
     isPower || bondPartner
       ? showControls
-      : showControls || !!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel;
+      : showControls ||
+        (look.badge ?? (!!internetLine || !!bond || isWireless || isVpn || speed !== '1 GbE' || !!subnet || !!vlanLabel));
   const edgeColor = isPower
     ? POWER_COLOR
     : isVpn
@@ -264,10 +334,47 @@ export function CustomEdge({
           ? VLAN_MISMATCH_COLOR
           : vlan.color || SPEED_COLORS[speed] || '#f97316';
 
+  // What the badge says: its lead, then the parts after it (the far device's
+  // name goes between them inside a rack).
+  const badgeLeadText = isPower ? 'Power' : isVpn ? 'VPN tunnel' : isWireless ? wirelessStandard : internetLine || speed;
+  const badgeLead = isPower ? (
+    <span className="font-semibold" style={{ color: edgeColor }}>Power</span>
+  ) : isVpn ? (
+    <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
+      <LockKeyhole className="size-2.5" /> VPN tunnel
+    </span>
+  ) : isWireless ? (
+    <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
+      <Wifi className="size-2.5" /> {wirelessStandard}
+    </span>
+  ) : (
+    <span className="text-primary font-semibold">{badgeLeadText}</span>
+  );
+  const badgeTail: BadgePart[] = [
+    ...(vlanLabel
+      ? [
+          {
+            key: 'vlan',
+            text: `· ${vlanLabel}`,
+            className: vlan.mismatch ? 'font-semibold' : 'text-muted-foreground',
+            style: vlan.mismatch ? { color: VLAN_MISMATCH_COLOR } : undefined,
+          },
+        ]
+      : []),
+    ...(!isPower && bond ? [{ key: 'bond', text: `· ${bond}`, className: 'text-muted-foreground' }] : []),
+    ...(!isPower && subnet ? [{ key: 'subnet', text: `(${subnet})`, className: 'text-muted-foreground' }] : []),
+    ...(!isPower && direction !== 'auto' ? [{ key: 'direction', text: `[${direction}]`, className: 'text-muted-foreground' }] : []),
+  ];
+  const badgeStyle =
+    isWireless || isVpn
+      ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` }
+      : undefined;
+
   const updateEdgeData = (patch: Record<string, string>) => {
-    // The badge is drawn from the graph, not stored with the cable.
+    // The badge and the racks are drawn from the graph, not stored with the cable.
     const stored = { ...data };
     delete stored[CABLE_BADGE_KEY];
+    delete stored[RACK_CABLE_KEY];
     updateEdge(id, { data: { ...stored, ...patch } });
   };
 
@@ -323,7 +430,8 @@ export function CustomEdge({
         interactionWidth={0}
         style={{
           stroke: '#3F3F46',
-          strokeWidth: 2,
+          strokeWidth: look.muted ? 1 : 2,
+          ...(look.muted ? { strokeOpacity: 0.5 } : {}),
         }}
       />
       {/* The coloured dashes. They stand still: moving dashes cannot be handed
@@ -339,11 +447,12 @@ export function CustomEdge({
           ...customStyle,
           stroke: edgeColor,
           strokeWidth: isPower
-            ? isHighlighted ? 3.5 : 2.5
+            ? isHighlighted ? 3.5 : look.muted ? 1.25 : 2.5
             : isHighlighted
               ? Math.max(Number(customStyle?.strokeWidth || 2), isWireless || isVpn ? 4.5 : 3.5)
               : isVpn ? 4 : isWireless ? 3.25 : customStyle?.strokeWidth || 2,
-          strokeDasharray: isPower ? undefined : isVpn ? '16 8 2 8' : isWireless ? '0.1 12' : '4 8',
+          ...(look.muted ? { strokeOpacity: 0.4 } : {}),
+          strokeDasharray: isPower ? (look.dashed ? '7 4' : undefined) : isVpn ? '16 8 2 8' : isWireless ? '0.1 12' : '4 8',
           strokeLinecap: isWireless || isVpn ? 'round' : undefined,
         }}
       />
@@ -368,9 +477,12 @@ export function CustomEdge({
           <div
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              // Beside a rack the badge reaches away from it, so the rack never covers it.
+              transform: labelTransform(drawn),
               pointerEvents: 'all',
-              zIndex: selected || isHovered ? 50 : 10,
+              // A badge placed at a rack stays over the rack's cables, which React
+              // Flow lifts with the devices in the rack.
+              zIndex: (drawn.align ? RACK_BADGE_Z : 0) + (selected || isHovered ? 50 : 10),
             }}
             className="flex flex-col items-center gap-1 nodrag nopan"
             onMouseEnter={hover}
@@ -379,39 +491,30 @@ export function CustomEdge({
           >
             {/* The speed or medium: always on a cable that is not a plain 1 GbE
                 one, on any cable while the pointer is on it */}
-            <div
-              className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-background border"
-              style={isWireless || isVpn ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` } : undefined}
-            >
-              {isPower ? (
-                <span className="font-semibold" style={{ color: edgeColor }}>Power</span>
-              ) : isVpn ? (
-                <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
-                  <LockKeyhole className="size-2.5" /> VPN tunnel
-                </span>
-              ) : isWireless ? (
-                <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
-                  <Wifi className="size-2.5" /> {wirelessStandard}
-                </span>
-              ) : internetLine ? (
-                <span className="text-primary font-semibold">{internetLine}</span>
-              ) : (
-                <span className="text-primary font-semibold">{speed}</span>
-              )}
-              {vlanLabel && (
-                <span
-                  className={vlan.mismatch ? 'ml-1 font-semibold' : 'ml-1 text-muted-foreground'}
-                  style={vlan.mismatch ? { color: VLAN_MISMATCH_COLOR } : undefined}
-                >
-                  · {vlanLabel}
-                </span>
-              )}
-              {!isPower && bond && <span className="ml-1 text-muted-foreground">· {bond}</span>}
-              {!isPower && subnet && <span className="ml-1 text-muted-foreground">({subnet})</span>}
-              {!isPower && direction !== 'auto' && (
-                <span className="ml-1 text-muted-foreground">[{direction}]</span>
-              )}
-            </div>
+            {/* Inside a rack the badge is 17 px high, so two stand in one 36 px unit
+                (the two halves of a unit, with both faces shown: `endMark`), and at
+                most RACK_BADGE_MAX_PX wide, the pitch of the columns parallel cables
+                stand their badges in: only the far device's name gives way. */}
+            {inRack ? (
+              <RackBadgeBody
+                className="px-1.5 py-px rounded text-[9px] leading-[13px] font-mono bg-background border"
+                style={badgeStyle}
+                lead={badgeLead}
+                leadText={badgeLeadText}
+                leadIcon={isVpn || isWireless}
+                name={farName}
+                tail={badgeTail}
+              />
+            ) : (
+              <div className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-background border" style={badgeStyle}>
+                {badgeLead}
+                {badgeTail.map(part => (
+                  <span key={part.key} className={cn('ml-1', part.className)} style={part.style}>
+                    {part.text}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {radialOpen && (
               <div className="edge-radial-menu nodrag nopan" onMouseDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>

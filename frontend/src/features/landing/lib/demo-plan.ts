@@ -145,7 +145,7 @@ export function homelabDemo(answers: HomelabDemoAnswers): DemoPlan {
   const planner: PlannerAnswers = {
     name: 'Demo homelab',
     goals: answers.goals,
-    // A rack draws its contents from the builder's store, which the demo does not fill.
+    // The demo's canvas has no rack card, so the plan stays on a desk.
     footprint: 'desk',
     budget: answers.budget,
     reliability: answers.resilient ? 'resilient' : 'simple',

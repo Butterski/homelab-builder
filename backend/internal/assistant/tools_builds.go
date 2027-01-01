@@ -8,6 +8,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/Butterski/homelab-builder/backend/internal/services"
 	"github.com/google/uuid"
 )
@@ -28,7 +29,7 @@ func buildTools() []*Tool {
 		{
 			Name:  "get_build",
 			Title: "Read a build",
-			Description: "Read a build's full topology: nodes (with ids, types, addresses, key specs, free ports, rack placement), " +
+			Description: "Read a build's full topology: nodes (with ids, types, addresses, key specs, free ports, rack placement: rack, rack_u and rack_units on mounted devices, size, free units and accessories on racks), " +
 				"the VMs/containers and internal components on each node, the connections between nodes, total power draw, " +
 				"and the status of recent proposals. Call this before proposing changes and again after the user applies or rejects one.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"build_id":{"type":"string","description":"Build id from list_builds."}},"required":["build_id"],"additionalProperties":false}`),
@@ -136,12 +137,20 @@ type componentView struct {
 }
 
 type nodeView struct {
-	ID         string              `json:"id"`
-	Type       string              `json:"type"`
-	Name       string              `json:"name"`
-	IP         string              `json:"ip,omitempty"`
-	Rack       string              `json:"rack,omitempty"`
-	RackSlot   *int                `json:"rack_slot,omitempty"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	Name string `json:"name"`
+	IP   string `json:"ip,omitempty"`
+	// A mounted device: the rack's id, its lowest unit number as printed on
+	// that rack, its height and where it sits.
+	Rack      string `json:"rack,omitempty"`
+	RackU     *int   `json:"rack_u,omitempty"`
+	RackUnits int    `json:"rack_units,omitempty"`
+	RackFace  string `json:"rack_face,omitempty"`
+	RackHalf  string `json:"rack_half,omitempty"`
+	RackSide  string `json:"rack_side,omitempty"`
+	// RackInfo is set on a rack.
+	RackInfo   *rackView           `json:"rack_info,omitempty"`
 	PowerDraw  float64             `json:"power_draw_w,omitempty"`
 	Ports      *services.PortUsage `json:"ports,omitempty"`
 	Details    map[string]any      `json:"details,omitempty"`
@@ -150,6 +159,59 @@ type nodeView struct {
 	// VirtualNetwork is true when the host has a virtual switch layout; guests
 	// added through propose_changes are attached to its first virtual switch.
 	VirtualNetwork bool `json:"virtual_network,omitempty"`
+}
+
+type rackView struct {
+	Size      int    `json:"size"`
+	Width     int    `json:"width_inches"`
+	Numbering string `json:"numbering"`
+	// Classic is a rack made before the elevation: one column of cards, U1
+	// at the top, no rear, halves or accessories. Only the owner can switch it.
+	Classic     bool                `json:"classic,omitempty"`
+	FreeUnits   map[string]int      `json:"free_units"`
+	Accessories []rackAccessoryView `json:"accessories,omitempty"`
+}
+
+type rackAccessoryView struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	Units string `json:"units"`
+	Face  string `json:"face"`
+	Half  string `json:"half,omitempty"`
+}
+
+// describeRack summarises a rack: its settings, the free units of each face
+// and its accessories with their unit labels.
+func describeRack(rackNode services.NodeDTO, nodes []services.NodeDTO) *rackView {
+	spec := rack.SpecOf(rackNode.Details)
+	devices := []rack.Device{}
+	for _, node := range nodes {
+		if node.ParentID != nil && *node.ParentID == rackNode.ID {
+			devices = append(devices, rack.Device{ID: node.ID, Name: node.Name, Type: node.Type, Details: node.Details})
+		}
+	}
+	contents := rack.ContentsOf(spec, devices)
+	view := &rackView{
+		Size: spec.Size, Width: spec.Width, Numbering: "U1 at the bottom",
+		FreeUnits: map[string]int{
+			rack.Front: spec.Size - rack.UsedUnits(spec, contents.Blocks, rack.Front),
+			rack.Rear:  spec.Size - rack.UsedUnits(spec, contents.Blocks, rack.Rear),
+		},
+	}
+	if spec.Numbering == "top" {
+		view.Numbering = "U1 at the top"
+	}
+	if spec.Style == rack.StyleClassic {
+		view.Classic = true
+		delete(view.FreeUnits, rack.Rear)
+	}
+	for _, item := range spec.Items {
+		view.Accessories = append(view.Accessories, rackAccessoryView{
+			ID: item.ID, Kind: item.Kind, Label: item.Label, Units: rack.UnitLabel(spec, item.Slot, item.Units), Face: item.Face, Half: item.Half,
+		})
+	}
+	return view
 }
 
 type connectionView struct {
@@ -258,6 +320,13 @@ func ownerRules(r *Registry, userID, buildID uuid.UUID) map[string]string {
 
 // describeBuild renders a build the way an LLM needs it: ids for every entity,
 // readable names next to them, and free ports so connections can be planned.
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 func describeBuild(build *models.Build) (*buildView, error) {
 	input, err := services.BuildToSyncInput(build)
 	if err != nil {
@@ -280,25 +349,44 @@ func describeBuild(build *models.Build) (*buildView, error) {
 	if gaming.Kind(input.Kind).IsGaming() {
 		view.GamingPlan = input.GamingPlan
 	}
+	byID := make(map[string]services.NodeDTO, len(input.Nodes))
+	for _, node := range input.Nodes {
+		byID[node.ID] = node
+	}
 	for _, node := range input.Nodes {
 		entry := nodeView{ID: node.ID, Type: node.Type, Name: node.Name, IP: node.IP, PowerDraw: node.PowerDraw}
 		if usage, ok := ports[node.ID]; ok {
 			entry.Ports = &usage
 		}
-		if node.ParentID != nil {
-			entry.Rack = *node.ParentID
-			if slot, ok := node.Details["rack_position"].(float64); ok {
-				value := int(slot)
-				entry.RackSlot = &value
+		hidden := map[string]bool{}
+		if parent, ok := byID[derefString(node.ParentID)]; ok && parent.Type == "rack" {
+			spec := rack.SpecOf(parent.Details)
+			m := rack.MountOf(node.Type, node.Details, spec.Style)
+			entry.Rack = parent.ID
+			entry.RackUnits = m.Units
+			if m.Slot != nil {
+				low, _ := rack.UnitSpan(spec, *m.Slot, m.Units)
+				entry.RackU = &low
 			}
+			if m.Face == rack.Rear {
+				entry.RackFace = m.Face
+			}
+			entry.RackHalf, entry.RackSide = m.Half, m.Side
+			hidden = map[string]bool{"rack_position": true, "rack_units": true, "rack_face": true, "rack_half": true, "rack_side": true}
+		} else if node.ParentID != nil {
+			entry.Rack = *node.ParentID
+		}
+		if node.Type == "rack" {
+			entry.RackInfo = describeRack(node, input.Nodes)
+			hidden = map[string]bool{"rack_size": true, "rack_width": true, "rack_numbering": true, "rack_items": true, "rack_style": true}
 		}
 		entry.Details = map[string]any{}
 		for key, value := range node.Details {
-			switch key {
-			case "virtual_network":
+			switch {
+			case key == "virtual_network":
 				entry.VirtualNetwork = true
-			case "rack_position":
-				// shown as rack_slot
+			case hidden[key]:
+				// shown in the rack fields
 			default:
 				entry.Details[key] = value
 			}

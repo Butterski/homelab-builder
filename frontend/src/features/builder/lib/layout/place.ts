@@ -1,8 +1,9 @@
 import { boundsOf, segmentBox, segmentsOf, snap, snapDown, snapUp } from './geometry';
 import { rawRouteOf } from './metrics';
+import { HANDLE_GAP } from './route';
 import { typeOrder, type DownLink, type Feeder, type Forest } from './structure';
 import type { LayoutStyle, Point, Rect } from './types';
-import type { Link, LinkEnd, Unit, UnitGraph } from './units';
+import { exitHeight, type Link, type LinkEnd, type Unit, type UnitGraph } from './units';
 
 /** Distances a style keeps, in pixels. */
 interface Spacing {
@@ -29,12 +30,25 @@ const SPACING: Record<LayoutStyle, Spacing> = {
 const CABLE_MARGIN = 6;
 /** How far around a NAT or firewall branch nothing else may be placed (its outline is drawn there). */
 const ZONE_PADDING = 40;
-/** A port inside a rack and the top of a card beside it: just enough for a clean bend. */
+/** Where a cable leaves a rack and the top of a card beside it: just enough for a clean bend. */
 const SIDE_ROW_DROP = 44;
 /** How wide the grid of loose devices is when the networks above it are narrower. */
 const MIN_SHELF_WIDTH = 1200;
 /** In a big family, this many leaves side by side are enough to fold them into two rows. */
 const MIN_FOLD = 3;
+
+/** Between the column a cable drops in beside a rack and the next port of its parent. */
+const PORT_CLEARANCE = 10;
+
+/**
+ * Where a cable comes down into an end: over the handle of a card, or in the
+ * column 20 px beside a rack on either side (the left one first).
+ */
+function entryColumns(end: LinkEnd): number[] {
+  const exits = end.rack;
+  if (!exits) return [end.at.x];
+  return [exits.left.exit.x - HANDLE_GAP, exits.right.exit.x + HANDLE_GAP];
+}
 
 /** Something other things have to keep away from: a card, a cable run, a zone. */
 type Item = Rect & { mx: number; my: number };
@@ -213,6 +227,13 @@ export function place(
   const crowns = new Map<string, Feeder[]>();
   /** Every unit of a tree that stands beside another tree instead of on its own. */
   const docked = new Set<string>();
+  /**
+   * The highest a cable of the rack's own groups leaves each side of a rack.
+   * The cable that feeds the rack comes down beside it on one side and goes in
+   * at the height of its device; on that side no group's cable may leave above
+   * it, or the two cross.
+   */
+  const leavesFrom = new Map<string, Record<'left' | 'right', number>>();
   for (const feeder of forest.feeders) {
     const group = feeder.crown ? crowns : beside;
     group.set(feeder.beside, [...(group.get(feeder.beside) ?? []), feeder]);
@@ -449,8 +470,9 @@ export function place(
         moveShape(block.shape, 0, tierTop - top);
         const hub = block.hub as string;
         const at = block.shape.at.get(hub) as Point;
-        const handle = (forest.parentLink.get(hub) as DownLink).lower.at.x;
-        block.shape.items.push(lane(at.x + handle, top, at.y));
+        for (const column of entryColumns((forest.parentLink.get(hub) as DownLink).lower)) {
+          block.shape.items.push(lane(at.x + column, top, at.y));
+        }
       }
     }
     return pack(blocks);
@@ -460,13 +482,15 @@ export function place(
   const rackFamily = (id: string, y: number, shape: Shape): Shape => {
     const rack = unit(id);
     // Children are grouped by the racked device they hang from, top to bottom.
-    // Each group is a row that starts at the height of that device's ports.
+    // Each group is a row that starts just under where its cables leave the rack.
     interface Group {
       ids: string[];
+      /** The ends of their cables on the racked device. */
+      ends: LinkEnd[];
+      /** How high the cables of the group leave the rack, at the lowest: on either side until its side is known. */
       port: number;
       row: Shape;
       box: Rect;
-      side: 'right' | 'left';
     }
     const groups: Group[] = [];
     const groupOf = new Map<string, Group>();
@@ -476,38 +500,83 @@ export function place(
       if (!group) {
         group = {
           ids: [],
-          port: end.at.y,
+          ends: [],
+          port: -Infinity,
           row: { at: new Map(), items: [] },
           box: { x: 0, y: 0, width: 0, height: 0 },
-          side: 'right',
         };
         groupOf.set(end.node, group);
         groups.push(group);
       }
       group.ids.push(child);
+      group.ends.push(end);
+      group.port = Math.max(group.port, exitHeight(end));
     }
 
-    // A group stands on the right while that side is free at its height, else
-    // on the left, else on the side that has less on it.
+    // A cable leaves the rack on the side its other end stands on, so the side
+    // a group stands on is the side its cables leave on. A group whose cables
+    // go straight out of an outer channel on one side only (a half-width
+    // device, an ear) stands there; any other on the right while that side is
+    // free at its height, else on the left, else on the side that has less on it.
     const busyUntil = { right: -Infinity, left: -Infinity };
     const load = { right: 0, left: 0 };
+    const sideOf = new Map<Group, 'right' | 'left'>();
+    /** How high the cables of a group leave the rack on one side, at the lowest. */
+    const portOn = (group: Group, side: 'left' | 'right') =>
+      Math.max(...group.ends.map(end => (end.rack ? end.rack[side].exit.y : end.at.y)));
+    /** The one side all cables of a group go straight out on, if there is one. */
+    const straightOut = (group: Group): 'left' | 'right' | null => {
+      const sides = new Set(
+        group.ends.map(end =>
+          end.rack && end.rack.left.direct !== end.rack.right.direct ? (end.rack.left.direct ? 'left' : 'right') : null,
+        ),
+      );
+      const [only] = sides;
+      return sides.size === 1 ? only : null;
+    };
+    // The cable that feeds the rack goes in where it is highest (often through
+    // the tray under the header); no group may leave above it on that side.
+    const feed = forest.parentLink.get(id)?.lower.rack;
+    const fedFrom = feed
+      ? feed.right.exit.y < feed.left.exit.y
+        ? { side: 'right' as const, y: feed.right.exit.y }
+        : { side: 'left' as const, y: feed.left.exit.y }
+      : null;
     for (const group of groups) {
       group.row = rowOf(group.ids, snapUp(y + group.port + SIDE_ROW_DROP));
       group.box = boundsOf(group.row.items);
-      group.side =
-        group.box.y >= busyUntil.right
+      const side: 'right' | 'left' =
+        straightOut(group) ??
+        (group.box.y >= busyUntil.right
           ? 'right'
           : group.box.y >= busyUntil.left
             ? 'left'
             : load.right <= load.left
               ? 'right'
-              : 'left';
-      busyUntil[group.side] = Math.max(
-        busyUntil[group.side],
-        group.box.y + group.box.height + spacing.gapY,
-      );
-      load[group.side] += group.box.width + spacing.gapX;
+              : 'left');
+      const clear =
+        !fedFrom || side !== fedFrom.side || portOn(group, side) >= fedFrom.y
+          ? side
+          : side === 'left'
+            ? 'right'
+            : 'left';
+      sideOf.set(group, clear);
+      // On a side where it leaves through a tray, the group stands higher.
+      const port = portOn(group, clear);
+      if (port !== group.port) {
+        group.port = port;
+        group.row = rowOf(group.ids, snapUp(y + port + SIDE_ROW_DROP));
+        group.box = boundsOf(group.row.items);
+      }
+      busyUntil[clear] = Math.max(busyUntil[clear], group.box.y + group.box.height + spacing.gapY);
+      load[clear] += group.box.width + spacing.gapX;
     }
+    const highest = { left: Infinity, right: Infinity };
+    for (const group of groups) {
+      const side = sideOf.get(group) as 'left' | 'right';
+      highest[side] = Math.min(highest[side], group.port);
+    }
+    leavesFrom.set(id, highest);
 
     // On each side the lowest group goes next to the rack, and every group
     // above it as close as the ones below allow. A group that shares its height
@@ -515,7 +584,7 @@ export function place(
     // above the lower group's cards, and the lower group's cables never reach it.
     for (const side of ['right', 'left'] as const) {
       const obstacles: Item[] = [shape.items[0]];
-      for (const group of groups.filter(entry => entry.side === side).toReversed()) {
+      for (const group of groups.filter(entry => sideOf.get(entry) === side).toSorted((a, b) => b.port - a.port)) {
         if (side === 'right') {
           const need = clearance(obstacles, group.row.items);
           moveShape(group.row, snapUp(Math.max(need, rack.width + spacing.gapX - group.box.x)));
@@ -537,6 +606,55 @@ export function place(
     return shape;
   };
 
+  /**
+   * Where a parent stands (its x) when a child is a rack entered from the side:
+   * its port must be on the near side of the column the cable drops in beside
+   * the rack (20 px out from the edge), with no other port of the parent between
+   * that column and it. React Flow then takes the cable down, sideways right
+   * under the parent, down that column and into the rack; anywhere else it
+   * would run straight down through the neighbours. A cable into a side the
+   * rule leaves open takes the side the port is on. Other children do not mind
+   * where their parent stands.
+   */
+  const sideEntryFit = (children: string[], row: Shape, preferred: number): number => {
+    let low = -Infinity;
+    let high = Infinity;
+    const portOf = (index: number) =>
+      index >= 0 && index < children.length ? (forest.parentLink.get(children[index]) as DownLink).upper.at.x : null;
+    children.forEach((child, index) => {
+      const link = forest.parentLink.get(child) as DownLink;
+      const exits = link.lower.rack;
+      if (!exits) return;
+      const childX = (row.at.get(child) as Point).x;
+      const port = link.upper.at.x;
+      const middleX = childX + exits.middleX;
+      // A side where a cable of the rack leaves above the way in is taken only if the other one is too.
+      const near = preferred + port < middleX ? 'left' : 'right';
+      const far = near === 'left' ? 'right' : 'left';
+      const leaves = leavesFrom.get(child);
+      const blocked = (side: 'left' | 'right') => !!leaves && leaves[side] < exits[side].exit.y;
+      const side = blocked(near) && !blocked(far) ? far : near;
+      if (side === 'left') {
+        const drop = childX + exits.left.exit.x - HANDLE_GAP;
+        const previous = portOf(index - 1);
+        low = Math.max(low, drop - port);
+        if (previous !== null) high = Math.min(high, drop - previous - PORT_CLEARANCE);
+        high = Math.min(high, middleX - port - 1);
+      } else {
+        const drop = childX + exits.right.exit.x + HANDLE_GAP;
+        const next = portOf(index + 1);
+        high = Math.min(high, drop - port);
+        if (next !== null) low = Math.max(low, drop - next + PORT_CLEARANCE);
+        low = Math.max(low, middleX - port + 1);
+      }
+    });
+    if (low > high) return low;
+    if (preferred >= low && preferred <= high) return preferred;
+    const fitted = Math.min(Math.max(preferred, low), high);
+    const snapped = snap(fitted);
+    return snapped >= low && snapped <= high ? snapped : fitted;
+  };
+
   /** A unit with everything below it. */
   function subtree(id: string, y: number): Shape {
     const self = unit(id);
@@ -555,10 +673,10 @@ export function place(
     for (const child of children) {
       const link = forest.parentLink.get(child) as DownLink;
       ports.push(link.upper.at.x);
-      anchors.push((row.at.get(child) as Point).x + link.lower.at.x);
+      anchors.push((row.at.get(child) as Point).x + entryColumns(link.lower)[0]);
     }
     const x = middle(anchors) - middle(ports);
-    moveShape(shape, children.length === 1 ? x : snap(x));
+    moveShape(shape, sideEntryFit(children, row, children.length === 1 ? x : snap(x)));
     merge(shape, row);
     for (const child of children) {
       shape.items.push(...cableItems((forest.parentLink.get(child) as DownLink).link, shape));
@@ -586,7 +704,7 @@ export function place(
     for (const feeder of above) {
       append(row, subtree(feeder.root, ceiling - spacing.gapY - unit(feeder.root).height));
       ports.push((row.at.get(feeder.root) as Point).x + feeder.feed.upper.at.x);
-      anchors.push(at.x + feeder.feed.lower.at.x);
+      anchors.push(at.x + entryColumns(feeder.feed.lower)[0]);
     }
     moveShape(row, middle(anchors) - middle(ports));
     merge(shape, row);

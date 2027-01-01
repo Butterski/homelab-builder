@@ -9,6 +9,18 @@ import type { Plan } from '../planner/types';
 import { buildLayoutGraph } from './from-flow';
 import { computeLayout, metricsOf, pictureOf, withPositions, type LayoutPicture } from './index';
 import type { LayoutEdge, LayoutGraph, LayoutMetrics, LayoutNode, LayoutResult, LayoutStyle, Medium } from './types';
+import { buildUnits } from './units';
+import {
+  classicMountRect,
+  classicRackBox,
+  mountOf,
+  mountRect,
+  panelHandles,
+  rackBox,
+  rackSpecOf,
+  unitTop,
+  type RackFace,
+} from '../rack/geometry';
 
 // ─── Looking at the result ───────────────────────────────────────────────────
 //
@@ -71,8 +83,8 @@ text{font:16px system-ui;fill:#1c2330}polyline{fill:none;stroke-width:3;stroke-l
 
 const HUBS = new Set<HardwareType>(['router', 'switch', 'firewall', 'modem', 'server_v2', 'vps']);
 const DEFAULT_SOCKETS: Partial<Record<HardwareType, number>> = { ups: 6, pdu: 8, power_outlet: 2 };
-const RACK_WIDTH = 280;
-const rackHeight = (units: number) => 40 + units * 90 + 8;
+/** A 19-inch rack drawn from the front only. */
+const RACK_WIDTH = rackBox(rackSpecOf({}), ['front']).width;
 
 function card(id: string, type: HardwareType, extra: Partial<LayoutNode> = {}): LayoutNode {
   const sockets = DEFAULT_SOCKETS[type];
@@ -115,12 +127,35 @@ function card(id: string, type: HardwareType, extra: Partial<LayoutNode> = {}): 
   };
 }
 
-const rack = (id: string, units: number, extra: Partial<LayoutNode> = {}) =>
-  card(id, 'rack', { width: RACK_WIDTH, height: rackHeight(units), ports: 1, spreadPorts: false, ...extra });
+/** The rack settings each rack of a test was made with, so its devices can be mounted in it. */
+const rackDetails = new Map<string, { details: Record<string, unknown>; faces: RackFace[] }>();
+
+function rack(id: string, units: number, faces: RackFace[] = ['front'], details: Record<string, unknown> = {}): LayoutNode {
+  const all = { rack_size: units, ...details };
+  rackDetails.set(id, { details: all, faces });
+  const spec = rackSpecOf(all);
+  return card(id, 'rack', { ...rackBox(spec, faces), ports: 1, spreadPorts: false, rack: { spec, faces } });
+}
+
+/** `node` mounted in a rack: in slot `slot` (0 is the top), on the front at full width unless `mount` says otherwise. */
+function mounted(node: LayoutNode, rackId: string, slot: number, mount: Record<string, unknown> = {}): LayoutNode {
+  const { details, faces } = rackDetails.get(rackId)!;
+  const spec = rackSpecOf(details);
+  const own = { ports: node.ports, rack_position: slot, ...mount };
+  const place = { ...mountOf(node.type, own), slot };
+  const rect = mountRect(spec, faces, place)!;
+  return { ...node, parentId: rackId, ...rect, panel: { mount: place, handles: panelHandles(node.type, own, place, rect) } };
+}
 
 /** A device in a rack slot (0 is the top). */
-const racked = (id: string, type: HardwareType, rackId: string, slot: number, extra: Partial<LayoutNode> = {}) =>
-  card(id, type, { parentId: rackId, x: 28, y: 40 + slot * 90, height: 80, ...extra });
+const racked = (
+  id: string,
+  type: HardwareType,
+  rackId: string,
+  slot: number,
+  extra: Partial<LayoutNode> = {},
+  mount: Record<string, unknown> = {},
+) => mounted(card(id, type, extra), rackId, slot, mount);
 
 let nextEdge = 0;
 function cable(
@@ -139,6 +174,11 @@ function cable(
     targetHandle: handles.target ?? (medium === 'power' ? 'pwr-in-0' : 'target-0'),
     medium,
   };
+}
+
+/** A device as the builder holds it, for graphs built the way the canvas builds them. */
+function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {}): HardwareNode {
+  return { id, type, name: id, x: 0, y: 0, details: {}, vms: [], internal_components: [], ...extra } as HardwareNode;
 }
 
 /** A planner's output as the layout sees it before anything is on screen. */
@@ -514,30 +554,143 @@ describe('racks', () => {
 
     // Only top-level nodes are placed.
     expect(hierarchy.positions.map(position => position.id).toSorted()).toEqual(['ap', 'modem', 'pc', 'rack']);
-    // The rack hangs under the modem, pinned so the cable drops straight into the router.
+    // The rack hangs under the modem. The router's uplink is on its left ear,
+    // so the cable comes down 20 px left of the rack and goes in from the side.
     expect(at(hierarchy, 'modem').y).toBeLessThan(at(hierarchy, 'rack').y);
-    expect(at(hierarchy, 'modem').x + (220 * 1) / 5).toBeCloseTo(at(hierarchy, 'rack').x + 28 + 110, 6);
-    // What hangs off the racked switch stands beside the rack, at the height of its ports.
-    const portY = at(hierarchy, 'rack').y + 40 + 2 * 90 + 80 + 4;
+    expect(at(hierarchy, 'modem').x + (220 * 1) / 5).toBeCloseTo(at(hierarchy, 'rack').x - 20, 6);
+    // What hangs off the racked switch stands beside the rack, just under the
+    // seam its cables leave the rack in: under the switch in slot 2.
+    const seamY = at(hierarchy, 'rack').y + unitTop(3);
     for (const id of ['ap', 'pc']) {
       expect(at(hierarchy, id).x).toBeGreaterThanOrEqual(at(hierarchy, 'rack').x + RACK_WIDTH + 40);
-      expect(at(hierarchy, id).y).toBeGreaterThan(portY + 40);
-      expect(at(hierarchy, id).y).toBeLessThan(portY + 80);
+      expect(at(hierarchy, id).y).toBeGreaterThan(seamY + 40);
+      expect(at(hierarchy, id).y).toBeLessThan(seamY + 80);
     }
   });
 
-  it('counts a wide switch that sticks out of its rack as part of the block', () => {
+  it('fits a 48-port switch in its rack', () => {
     const graph: LayoutGraph = {
       nodes: [
         card('router', 'router'),
         rack('rack', 6),
-        racked('core', 'switch', 'rack', 0, { ports: 48, width: 768 }),
+        racked('core', 'switch', 'rack', 0, { ports: 48 }),
         card('pc', 'pc'),
         card('neighbour', 'pc'),
       ],
       edges: [cable('router', 'core', 0), cable('core', 'pc', 0), cable('router', 'neighbour', 1)],
     };
-    expectTidy(graph, 'wide switch in a rack');
+    expectTidy(graph, '48-port switch in a rack');
+    // The rack is the block: nothing sticks out of it.
+    const unit = buildUnits(graph).units.get('rack')!;
+    expect(unit).toMatchObject({ width: RACK_WIDTH, nodeDX: 0, nodeDY: 0 });
+    for (const inside of unit.cards) expect(inside.x + inside.width).toBeLessThanOrEqual(RACK_WIDTH);
+  });
+
+  it('stands what hangs off a rear device on the side its cables leave the rack', () => {
+    // Both faces: the rear's right channel is an outer one, so a half-width
+    // device on the right of the rear takes its cables out on the right.
+    const graph: LayoutGraph = {
+      nodes: [
+        card('router', 'router'),
+        rack('rack', 12, ['front', 'rear']),
+        racked('core', 'switch', 'rack', 0),
+        racked('edge', 'switch', 'rack', 4, {}, { rack_face: 'rear', rack_half: 'right' }),
+        card('pc', 'pc'),
+        card('nas', 'nas'),
+      ],
+      edges: [
+        cable('router', 'core', 0),
+        cable('core', 'edge', 0),
+        cable('edge', 'pc', 0),
+        cable('edge', 'nas', 1),
+      ],
+    };
+    const { hierarchy, compact } = expectTidy(graph, 'rear device');
+    for (const result of [hierarchy, compact]) {
+      for (const id of ['pc', 'nas']) {
+        expect(at(result, id).x).toBeGreaterThanOrEqual(at(result, 'rack').x + rackBox(rackSpecOf({ rack_size: 12 }), ['front', 'rear']).width);
+      }
+    }
+  });
+
+  it('keeps a strip and a half-width device in a rack tidy', () => {
+    const graph: LayoutGraph = {
+      nodes: [
+        card('router', 'router'),
+        rack('rack', 12),
+        racked('switch', 'switch', 'rack', 1),
+        racked('left', 'switch', 'rack', 3, { ports: 4 }, { rack_half: 'left' }),
+        racked('strip', 'pdu', 'rack', 2, {}, { rack_mount: 'side', rack_side: 'right', rack_units: 8 }),
+        card('ups', 'ups'),
+        card('pc', 'pc'),
+        card('pi', 'sbc'),
+      ],
+      edges: [
+        cable('router', 'switch', 0),
+        cable('switch', 'left', 0),
+        cable('left', 'pc', 0),
+        cable('left', 'pi', 1),
+        cable('ups', 'strip', 0, 'power'),
+        cable('strip', 'switch', 0, 'power'),
+      ],
+    };
+    const { hierarchy } = expectTidy(graph, 'strip and half-width device');
+    // A left-half device has its outputs in the left channel: what hangs off it stands on the left.
+    for (const id of ['pc', 'pi']) expect(at(hierarchy, id).x).toBeLessThan(at(hierarchy, 'rack').x);
+  });
+
+  it('keeps a classic rack one block, with its cards inside at their rows', () => {
+    const graph = buildLayoutGraph(
+      [
+        { hardware: device('router', 'router'), x: 900, y: 40, measured: { width: 220, height: 100 } },
+        { hardware: device('rack', 'rack', { details: { rack_size: 6, rack_style: 'classic' as const } }), x: 0, y: 600 },
+        // A 48-port switch is wider than the classic column: it sticks out on the left.
+        {
+          hardware: device('core', 'switch', { parent_id: 'rack', details: { ports: 48, rack_position: 0 } }),
+          x: 28,
+          y: 40,
+          parentId: 'rack',
+          measured: { width: 768, height: 120 },
+        },
+        // Taller than its two units: drawn capped, as the card is.
+        {
+          hardware: device('server', 'server_v2', { parent_id: 'rack', details: { rack_position: 2 } }),
+          x: 28,
+          y: 220,
+          parentId: 'rack',
+          measured: { width: 244, height: 420 },
+        },
+        { hardware: device('pc', 'pc'), x: 2000, y: 2000, measured: { width: 220, height: 200 } },
+        { hardware: device('nas', 'nas'), x: 2400, y: 2000, measured: { width: 220, height: 200 } },
+      ],
+      [
+        { id: 'a', source: 'router', target: 'core', sourceHandle: 'eth0', targetHandle: 'target-0' },
+        { id: 'b', source: 'core', target: 'server', sourceHandle: 'eth0', targetHandle: 'target-0' },
+        { id: 'c', source: 'core', target: 'pc', sourceHandle: 'eth1', targetHandle: 'target-0' },
+        { id: 'd', source: 'router', target: 'nas', sourceHandle: 'eth1', targetHandle: 'target-0' },
+      ],
+    );
+    const byId = Object.fromEntries(graph.nodes.map(node => [node.id, node]));
+    expect(byId.rack).toMatchObject(classicRackBox(6));
+    expect(byId.rack.rack).toBeUndefined();
+    expect(byId.core).toMatchObject({ ...classicMountRect(0, 1), width: 768, height: 84, parentId: 'rack' });
+    expect(byId.server).toMatchObject({ x: 28, y: 40 + 2 * 90, height: 2 * 90 - 6 });
+    expect(byId.core.panel).toBeUndefined();
+
+    const { hierarchy } = expectTidy(graph, 'classic rack');
+    // One block: the rack is placed, its cards move with it.
+    expect(hierarchy.positions.map(position => position.id).toSorted()).toEqual(['nas', 'pc', 'rack', 'router']);
+    const unit = buildUnits(graph).units.get('rack')!;
+    // React Flow keeps the card's right edge in the rack, so it reaches out on the left.
+    expect(unit.width).toBe(768);
+    expect(unit.nodeDX).toBe(768 - 280);
+    // Its cables are card cables: from the switch's top handle and its bottom ports.
+    const links = buildUnits(graph).links;
+    const uplink = links.find(link => link.id === 'a')!.to;
+    const port = links.find(link => link.id === 'c')!.from;
+    expect(uplink.side).toBe('top');
+    expect(port.side).toBe('bottom');
+    expect(uplink.rack ?? port.rack).toBeUndefined();
   });
 
   it('handles two racks, one feeding the other', () => {
@@ -782,26 +935,34 @@ function randomNetwork(seed: number, size: number, options = { racks: true }): L
   // In some seeds the first few hubs below the routers go into a rack.
   const rackId = options.racks && next() < 0.4 ? 'rack' : null;
   let slotsLeft = rackId ? 2 + Math.floor(next() * 3) : 0;
-  if (rackId) nodes.push(rack(rackId, 12));
-  const inRack = (): Partial<LayoutNode> => {
-    if (!rackId || slotsLeft === 0) return {};
+  // Half the racks are drawn with their rear, and a hub goes in at full or half
+  // width, on the front or the rear.
+  const faces: RackFace[] = rackId && next() < 0.5 ? ['front', 'rear'] : ['front'];
+  const mounts: Array<Record<string, unknown>> = [
+    {},
+    { rack_half: 'left' },
+    { rack_half: 'right' },
+    ...(faces.length > 1 ? [{ rack_face: 'rear' }, { rack_face: 'rear', rack_half: 'left' }, { rack_face: 'rear', rack_half: 'right' }] : []),
+  ];
+  if (rackId) nodes.push(rack(rackId, 12, faces));
+  /** The slot the next hub goes into, while the rack has room. */
+  const inRack = (): number | null => {
+    if (!rackId || slotsLeft === 0) return null;
     slotsLeft -= 1;
-    return { parentId: rackId, x: 28, y: 40 + slotsLeft * 2 * 90, height: 80 };
+    return slotsLeft * 2;
   };
 
   /** Ports with nothing plugged in yet, per device that others can hang from. */
   const freePorts = new Map<string, number[]>();
-  const addHub = (type: HardwareType, extra: Partial<LayoutNode> = {}) => {
+  const addHub = (type: HardwareType, slot: number | null = null) => {
     const id = newId();
     const ports = pick([4, 8, 16, 24]);
-    nodes.push(
-      card(id, type, {
-        ports,
-        height: 80 + Math.floor(next() * 4) * 20,
-        zoneRoot: type === 'firewall',
-        ...extra,
-      }),
-    );
+    const hub = card(id, type, {
+      ports,
+      height: 80 + Math.floor(next() * 4) * 20,
+      zoneRoot: type === 'firewall',
+    });
+    nodes.push(slot === null || !rackId ? hub : mounted(hub, rackId, slot, pick(mounts)));
     freePorts.set(id, Array.from({ length: ports }, (_, index) => index));
     return id;
   };

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Node, Edge, OnNodesChange, OnEdgesChange, OnConnect, Connection } from '@xyflow/react';
+import { toast } from 'sonner';
 import { addEdge, applyEdgeChanges, applyNodeChanges } from '../lib/flow-changes';
 import type {
   Service,
@@ -49,7 +50,38 @@ import { ApiError } from '../../../lib/api';
 import { WORKSPACE_STORAGE_KEY, workspaceStorage } from './workspace-storage';
 import { computeLayout, type LayoutResult, type LayoutStyle } from '../lib/layout';
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
-import { RACK_WIDTH_PX, rackHeightPx } from '../components/rack-node-constants';
+import {
+  devicesByRack,
+  flowNodeOf,
+  rackLayouts,
+  relayoutRacks,
+  repairClashes,
+  settleRacks,
+  unmountedDetails,
+} from '../lib/rack/canvas';
+import { isClassicRack, rackBox, rackSpecOf, type RackItemKind } from '../lib/rack/geometry';
+import { useRackView } from './rack-view';
+import { facesOf } from '../lib/rack/occupancy';
+import { sameDrop, type RackDrop, type RackPlace } from '../lib/rack/drop';
+import {
+  addItem,
+  migrateClassic,
+  migrationMessage,
+  mountClassic,
+  mountIn,
+  nudgeClassic,
+  nudge,
+  placeForCopy,
+  removeItem,
+  unmount,
+  updateItem,
+  updateMount as updateMountOf,
+  updateRackSettings,
+  type ItemPatch,
+  type MountPatch,
+  type RackEdit,
+  type RackPatch,
+} from '../lib/rack/edits';
 import { randomUUID } from '../../../lib/uuid';
 import { versionsApi, type VersionComparison, type VersionRef } from '../../versions/api/versions';
 import type { TrafficRule } from '../../traffic/api/traffic';
@@ -73,10 +105,19 @@ const DERIVED_DETAIL_KEYS: Array<keyof HardwareSpec> = [
   'ipv6',
 ];
 
-function mergeServerDetails(local: HardwareSpec | undefined, server: HardwareSpec): HardwareSpec {
+/**
+ * The details of a device once the server answered a save. When they were not
+ * edited while the save was on its way, the server's copy wins. When they were
+ * (a device moved in its rack, an accessory changed), only what the server
+ * derives is taken from it: the rest of its copy is older than the edit.
+ */
+function mergeServerDetails(local: HardwareSpec | undefined, server: HardwareSpec, editedSince: boolean): HardwareSpec {
   const merged: HardwareSpec = { ...(local ?? {}) };
   for (const key of DERIVED_DETAIL_KEYS) delete merged[key];
-  return { ...merged, ...server };
+  if (!editedSince) return { ...merged, ...server };
+  const derived: Record<string, unknown> = {};
+  for (const key of DERIVED_DETAIL_KEYS) if (key in server) derived[key] = server[key];
+  return { ...merged, ...derived };
 }
 
 function enqueueTopologyMutation(mutation: () => Promise<void>): Promise<void> {
@@ -151,25 +192,79 @@ function placedHardware(rawNode: HardwareNode): HardwareNode {
   };
 }
 
-/** The React Flow node of a device. */
-function flowNodeOf(hardwareNode: HardwareNode): Node {
-  const isRack = hardwareNode.type === 'rack';
-  return {
-    id: hardwareNode.id,
-    type: isRack ? 'rack' : 'hardware',
-    position: { x: hardwareNode.x, y: hardwareNode.y },
-    data: { label: hardwareNode.name, ...hardwareNode },
-    ...(isRack
-      ? {
-          style: { width: RACK_WIDTH_PX, height: rackHeightPx(hardwareNode.details?.rack_size) },
-          zIndex: -1,
-        }
-      : {}),
-    ...(hardwareNode.parent_id ? { parentId: hardwareNode.parent_id, extent: 'parent' as const } : {}),
-  };
+type Canvas = Pick<Snapshot, 'nodes' | 'edges' | 'hardwareNodes'>;
+
+/**
+ * The canvas with new devices added: a mounted one without units takes the
+ * first free ones (or is set down beside its rack), mounted ones stand on their
+ * units, and their racks are laid out again.
+ */
+function withAddedHardware(state: Pick<Canvas, 'nodes' | 'hardwareNodes'>, added: HardwareNode[]) {
+  const ids = new Set(added.map(node => node.id));
+  const hardwareNodes = settleRacks([...state.hardwareNodes, ...added]);
+  const layouts = rackLayouts(hardwareNodes);
+  const settled = hardwareNodes.filter(node => ids.has(node.id));
+  return relayoutRacks(
+    [...state.nodes, ...settled.map(node => flowNodeOf(node, layouts))],
+    hardwareNodes,
+    settled.flatMap(node => (node.parent_id ? [node.parent_id] : [])),
+  );
 }
 
-type Canvas = Pick<Snapshot, 'nodes' | 'edges' | 'hardwareNodes'>;
+/**
+ * The canvas once `hardware` replaced the device list: each changed device's
+ * card follows it (its data, rack and place), and the racks named are laid
+ * out again (their size and faces, and the places of their devices).
+ */
+function withRackEdit(state: Pick<Canvas, 'nodes' | 'hardwareNodes'>, hardware: HardwareNode[], racks: Iterable<string>) {
+  const before = new Map(state.hardwareNodes.map(node => [node.id, node]));
+  const changed = new Map<string, HardwareNode>();
+  for (const node of hardware) if (before.get(node.id) !== node) changed.set(node.id, node);
+  const nodes = state.nodes.map(node => {
+    const device = changed.get(node.id);
+    if (!device) return node;
+    const next: Node = {
+      ...node,
+      position: { x: device.x, y: device.y },
+      data: { ...node.data, ...device, label: device.name },
+    };
+    if (device.parent_id) next.parentId = device.parent_id;
+    else {
+      delete next.parentId;
+      delete next.extent;
+    }
+    return next;
+  });
+  return relayoutRacks(nodes, hardware, racks);
+}
+
+/**
+ * Says what went with deleted racks, with Undo (the deletion is one step):
+ * "Deleted Main rack and the 4 devices in it." Nothing when they were empty.
+ */
+function announceRackRemoval(racks: readonly HardwareNode[], devices: number, undo: () => void) {
+  if (racks.length === 0 || devices === 0) return;
+  const what = devices === 1 ? 'the device' : `the ${devices} devices`;
+  const message =
+    racks.length === 1 ? `Deleted ${racks[0].name} and ${what} in it.` : `Deleted ${racks.length} racks and ${what} in them.`;
+  toast(message, { action: { label: 'Undo', onClick: () => undo() } });
+}
+
+/** The racks devices are mounted in, of the ids given. */
+function racksOf(hardware: readonly HardwareNode[], ids: Iterable<string>): string[] {
+  const byId = new Map(hardware.map(node => [node.id, node]));
+  const racks = new Set<string>();
+  for (const id of ids) {
+    const parent = byId.get(id)?.parent_id;
+    if (parent) racks.add(parent);
+  }
+  return [...racks];
+}
+
+const REVIEW_LOCKED = 'Nothing can be changed while a proposal is reviewed.';
+
+/** What redrawing racks to scale did: what to tell the owner, or why it could not. */
+export type RackSwitch = { message: string } | { error: string };
 
 /** The undo step for an edit of the canvas `state` holds now. */
 function recordEdit(state: Canvas & { historyPast: Snapshot[] }) {
@@ -200,10 +295,11 @@ function changeDevice(
   };
 }
 
-/** The devices, each at the position its canvas node has now. */
-function withNodePositions(hardwareNodes: HardwareNode[], nodes: Node[]): HardwareNode[] {
+/** The devices, each at the position its canvas node has now; only those of `ids` when given. */
+function withNodePositions(hardwareNodes: HardwareNode[], nodes: Node[], ids?: ReadonlySet<string>): HardwareNode[] {
   const placed = new Map(nodes.map(node => [node.id, node.position]));
   return hardwareNodes.map(node => {
+    if (ids && !ids.has(node.id)) return node;
     const position = placed.get(node.id);
     return position && (position.x !== node.x || position.y !== node.y)
       ? { ...node, x: position.x, y: position.y }
@@ -244,8 +340,24 @@ function restoreStep(state: BuilderState, snap: Snapshot) {
     selectedNodeId: snap.nodes.some(node => node.id === state.selectedNodeId)
       ? state.selectedNodeId
       : null,
+    // A picked accessory stays picked only while it exists.
+    selectedRackItem: snap.hardwareNodes.some(
+      node =>
+        node.id === state.selectedRackItem?.rackId &&
+        node.details?.rack_items?.some(item => item.id === state.selectedRackItem?.itemId),
+    )
+      ? state.selectedRackItem
+      : null,
     ...(snap.meta ?? {}),
   };
+}
+
+/** Whether two device lists say the same of every device: what changed objects but nothing else is no edit. */
+function sameDevices(a: readonly HardwareNode[], b: readonly HardwareNode[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((node, index) => node === b[index] || JSON.stringify(node) === JSON.stringify(b[index]))
+  );
 }
 
 /** A node as the store saves it, every field filled in. */
@@ -435,6 +547,38 @@ interface BuilderState {
   updateHardware: (nodeId: string, updates: Partial<HardwareNode>) => void;
   duplicateHardware: (nodeId: string) => void;
 
+  // ── Racks ──────────────────────────────────────────────────────────
+  // Each is one undo step and refused during a review. Those that can be
+  // refused return why (a toast or a field shows it), else null.
+  /** Mounts a device at a place of a rack: from the canvas, another rack, or within its rack. `from` is where a dragged card started. */
+  mountDevice: (deviceId: string, rackId: string, place: RackPlace, options?: { from?: { x: number; y: number } }) => string | null;
+  /** Moves a mounted device to the next free units above or below it (a classic card one row). */
+  moveInRack: (deviceId: string, direction: 'up' | 'down') => string | null;
+  /** Mounts a card in a classic rack at a row, as the classic rack did (cards may overlap there). */
+  mountClassic: (deviceId: string, rackId: string, slot: number, options?: { from?: { x: number; y: number } }) => string | null;
+  /**
+   * Redraws a classic rack to scale, as one undo step (migrateClassic).
+   * Says what moved, or why it could not; lib/rack/switch-view.ts shows it.
+   */
+  migrateRack: (rackId: string) => RackSwitch;
+  /** Switches every classic rack of the build, as one undo step. */
+  migrateAllRacks: () => RackSwitch;
+  /** Takes a device out of its rack and sets it down at an absolute position. */
+  unmountDevice: (deviceId: string, at: { x: number; y: number }) => string | null;
+  /** Changes how a mounted device sits: its units, height, face, width, depth, or a PDU's channel. */
+  updateMount: (deviceId: string, patch: MountPatch) => string | null;
+  /** Changes a rack's size (keeping unit numbers), width, numbering or rear. */
+  updateRack: (rackId: string, patch: RackPatch) => string | null;
+  addRackItem: (rackId: string, kind: RackItemKind, options?: Parameters<typeof addItem>[3]) => string | null;
+  updateRackItem: (rackId: string, itemId: string, patch: ItemPatch) => string | null;
+  removeRackItem: (rackId: string, itemId: string) => void;
+  /** The accessory picked on the canvas; its rack is the selected node. */
+  selectedRackItem: { rackId: string; itemId: string } | null;
+  selectRackItem: (rackId: string, itemId: string | null) => void;
+  /** Where something dragged over a rack would go. Not an undo step; set only when it changes. */
+  rackDrop: RackDrop | null;
+  setRackDrop: (drop: RackDrop | null) => void;
+
   addInternalComponent: (nodeId: string, component: HardwareComponent) => void;
   removeInternalComponent: (nodeId: string, componentId: string) => void;
   updateInternalComponent: (
@@ -595,7 +739,37 @@ interface BuilderState {
 
 export const useBuilderStore = create<BuilderState>()(
   persist(
-    (set, get) => ({
+    (set, get) => {
+      /** Writes a rack edit as one undo step, or says why it cannot be made. `drag` puts a dragged card back where it started in that step. */
+      const commitRackEdit = (
+        edit: RackEdit,
+        drag?: { deviceId: string; from: { x: number; y: number } },
+      ): string | null => {
+        const state = get();
+        if (state.proposalPreview) return REVIEW_LOCKED;
+        if ('error' in edit) return edit.error;
+        // Put back where it was (a panel dropped on its own units): no undo step, and Redo stays.
+        if (sameDevices(edit.hardware, state.hardwareNodes)) {
+          set({ ...relayoutRacks(state.nodes, state.hardwareNodes, edit.racks), rackDrop: null });
+          return null;
+        }
+        const before = drag
+          ? { ...state, nodes: state.nodes.map(node => (node.id === drag.deviceId ? { ...node, position: drag.from } : node)) }
+          : state;
+        set({ ...recordEdit(before), ...withRackEdit(state, edit.hardware, edit.racks), rackDrop: null });
+        return null;
+      };
+      /** Redraws classic racks to scale as one undo step, and says what moved. */
+      const migrate = (rackIds: string[]): RackSwitch => {
+        const state = get();
+        const result = migrateClassic(state.hardwareNodes, rackIds);
+        if ('error' in result) return result;
+        const error = commitRackEdit(result);
+        if (error) return { error };
+        const names = result.racks.map(id => state.hardwareNodes.find(node => node.id === id)?.name ?? 'The rack');
+        return { message: migrationMessage(names, result.moved, result.setDown) };
+      };
+      return {
       virtualHostId: null,
       openVirtualNetwork: hostId => {
         const host = get().hardwareNodes.find(node => node.id === hostId);
@@ -812,18 +986,46 @@ export const useBuilderStore = create<BuilderState>()(
 
       onNodesChange: changes => {
         const state = get();
-        const dragEnds = changes.filter(c => c.type === 'position' && !c.dragging);
+        const mountedIds = new Set(state.nodes.filter(node => node.parentId).map(node => node.id));
+        // A mounted device stands on its units whatever React Flow moved it to
+        // (a drag, an arrow key): it goes back there, and the canvas decides on
+        // drag stop whether it is mounted elsewhere or taken out. A device
+        // dropped where the rack preview says it fits is mounted on drag stop.
+        const pending = state.rackDrop?.fits ? state.rackDrop.deviceId : null;
+        const snapBack = new Set<string>();
+        const dragEnds = new Set<string>();
+        for (const change of changes) {
+          if (change.type !== 'position' || change.dragging) continue;
+          if (mountedIds.has(change.id)) snapBack.add(change.id);
+          else if (change.id !== pending) dragEnds.add(change.id);
+        }
         const removals = changes.filter(c => c.type === 'remove');
-        if (dragEnds.length === 0 && removals.length === 0) {
-          set({ nodes: applyNodeChanges(changes, state.nodes) });
+        const snapRacks = racksOf(state.hardwareNodes, snapBack);
+        if (dragEnds.size === 0 && removals.length === 0) {
+          const nodes = applyNodeChanges(changes, state.nodes);
+          set({ nodes: snapRacks.length > 0 ? relayoutRacks(nodes, state.hardwareNodes, snapRacks).nodes : nodes });
           return;
         }
 
-        const step = recordEdit(state);
+        // The step keeps the dragged cards where the device list says they were
+        // before the drag: React Flow moved them on every frame of it.
+        const before = new Map(state.hardwareNodes.map(node => [node.id, node]));
+        const step = recordEdit({
+          ...state,
+          nodes: state.nodes.map(node => {
+            const device = dragEnds.has(node.id) ? before.get(node.id) : undefined;
+            return device && (device.x !== node.position.x || device.y !== node.position.y)
+              ? { ...node, position: { x: device.x, y: device.y } }
+              : node;
+          }),
+        });
         let nodes = applyNodeChanges(changes, state.nodes);
         let hardwareNodes = state.hardwareNodes;
         let edges = state.edges;
         let selectedNodeId = state.selectedNodeId;
+        const racks = new Set(snapRacks);
+        let removedRacks: HardwareNode[] = [];
+        let removedDevices = 0;
 
         if (removals.length > 0) {
           // React Flow deletes what is selected on the canvas; the device list
@@ -832,19 +1034,24 @@ export const useBuilderStore = create<BuilderState>()(
           for (const node of state.hardwareNodes) {
             if (node.parent_id && gone.has(node.parent_id)) gone.add(node.id);
           }
+          for (const rack of racksOf(state.hardwareNodes, gone)) if (!gone.has(rack)) racks.add(rack);
           nodes = nodes.filter(node => !gone.has(node.id));
           hardwareNodes = hardwareNodes.filter(node => !gone.has(node.id));
           edges = edges.filter(edge => !gone.has(edge.source) && !gone.has(edge.target));
           if (selectedNodeId && gone.has(selectedNodeId)) selectedNodeId = null;
+          if (gone.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
+          removedRacks = state.hardwareNodes.filter(node => node.type === 'rack' && gone.has(node.id));
+          const rackIds = new Set(removedRacks.map(rack => rack.id));
+          removedDevices = state.hardwareNodes.filter(node => node.parent_id && rackIds.has(node.parent_id)).length;
         }
-        if (dragEnds.length > 0) hardwareNodes = withNodePositions(hardwareNodes, nodes);
+        if (dragEnds.size > 0) hardwareNodes = withNodePositions(hardwareNodes, nodes, dragEnds);
         set({
           ...step,
-          nodes,
-          hardwareNodes,
+          ...relayoutRacks(nodes, hardwareNodes, racks),
           edges,
           selectedNodeId,
         });
+        announceRackRemoval(removedRacks, removedDevices, get().undo);
       },
       onEdgesChange: changes => {
         const removals = changes.filter(c => c.type === 'remove');
@@ -927,114 +1134,208 @@ export const useBuilderStore = create<BuilderState>()(
         reassignSoon(get);
       },
 
-      selectNode: nodeId => set({ selectedNodeId: nodeId }),
+      // Selecting the rack of the picked accessory keeps it picked.
+      selectNode: nodeId =>
+        set(state => ({
+          selectedNodeId: nodeId,
+          selectedRackItem: state.selectedRackItem?.rackId === nodeId ? state.selectedRackItem : null,
+        })),
 
       addHardware: rawNode => {
         const hardwareNode = placedHardware(rawNode);
         set(state => ({
           ...recordEdit(state),
-          hardwareNodes: [...state.hardwareNodes, hardwareNode],
-          nodes: [...state.nodes, flowNodeOf(hardwareNode)],
+          ...withAddedHardware(state, [hardwareNode]),
         }));
       },
 
       addHardwareBatch: batch => {
         const state = get();
         if (state.proposalPreview || batch.length === 0) return;
-        const placed = batch.map(placedHardware);
         set({
           ...recordEdit(state),
-          hardwareNodes: [...state.hardwareNodes, ...placed],
-          nodes: [...state.nodes, ...placed.map(flowNodeOf)],
+          ...withAddedHardware(state, batch.map(placedHardware)),
         });
       },
 
-      removeHardware: nodeId =>
-        set(state => {
-          // A rack goes together with what is mounted in it.
-          const removedNode = state.hardwareNodes.find(n => n.id === nodeId);
-          const allRemovedIds = new Set([nodeId]);
-          if (removedNode?.type === 'rack') {
-            for (const n of state.hardwareNodes) {
-              if (n.parent_id === nodeId) allRemovedIds.add(n.id);
-            }
+      removeHardware: nodeId => {
+        const state = get();
+        // A rack goes together with what is mounted in it.
+        const removedNode = state.hardwareNodes.find(n => n.id === nodeId);
+        const allRemovedIds = new Set([nodeId]);
+        if (removedNode?.type === 'rack') {
+          for (const n of state.hardwareNodes) {
+            if (n.parent_id === nodeId) allRemovedIds.add(n.id);
           }
+        }
 
-          return {
-            ...recordEdit(state),
-            hardwareNodes: state.hardwareNodes.filter(n => !allRemovedIds.has(n.id)),
-            nodes: state.nodes.filter(n => !allRemovedIds.has(n.id)),
-            edges: state.edges.filter(
-              e => !allRemovedIds.has(e.source) && !allRemovedIds.has(e.target),
-            ),
-            selectedNodeId: allRemovedIds.has(state.selectedNodeId ?? '')
-              ? null
-              : state.selectedNodeId,
-          };
-        }),
+        if (allRemovedIds.has(useRackView.getState().rackId ?? '')) useRackView.getState().close();
+        // The rack a device leaves may lose its rear.
+        set({
+          ...recordEdit(state),
+          ...relayoutRacks(
+            state.nodes.filter(n => !allRemovedIds.has(n.id)),
+            state.hardwareNodes.filter(n => !allRemovedIds.has(n.id)),
+            removedNode?.parent_id ? [removedNode.parent_id] : [],
+          ),
+          edges: state.edges.filter(
+            e => !allRemovedIds.has(e.source) && !allRemovedIds.has(e.target),
+          ),
+          selectedNodeId: allRemovedIds.has(state.selectedNodeId ?? '')
+            ? null
+            : state.selectedNodeId,
+        });
+        if (removedNode?.type === 'rack') announceRackRemoval([removedNode], allRemovedIds.size - 1, get().undo);
+      },
 
+      // A rack's settings and a mounted device's place have actions of their
+      // own; anything else that changes how a rack is laid out still lays it out again.
       updateHardware: (nodeId, updates) =>
-        set(state => ({
-          hardwareNodes: state.hardwareNodes.map(n => (n.id === nodeId ? { ...n, ...updates } : n)),
-          nodes: state.nodes.map(n => {
-            if (n.id !== nodeId) return n;
-            const newN = {
-              ...n,
-              data: { ...n.data, ...updates, label: updates.name ?? n.data.label },
-            };
-            if (updates.x !== undefined || updates.y !== undefined) {
-              newN.position = { x: updates.x ?? n.position.x, y: updates.y ?? n.position.y };
-            }
-            if ('parent_id' in updates) {
-              if (updates.parent_id) {
-                newN.parentId = updates.parent_id;
-                newN.extent = 'parent';
-              } else {
-                delete newN.parentId;
-                delete newN.extent;
+        set(state => {
+          const before = state.hardwareNodes.find(n => n.id === nodeId);
+          const racks = [before?.parent_id, updates.parent_id, before?.type === 'rack' ? nodeId : undefined].filter(
+            (id): id is string => !!id,
+          );
+          return relayoutRacks(
+            state.nodes.map(n => {
+              if (n.id !== nodeId) return n;
+              const newN = {
+                ...n,
+                data: { ...n.data, ...updates, label: updates.name ?? n.data.label },
+              };
+              if (updates.x !== undefined || updates.y !== undefined) {
+                newN.position = { x: updates.x ?? n.position.x, y: updates.y ?? n.position.y };
               }
-            }
-            return newN;
-          }),
-        })),
+              if ('parent_id' in updates) {
+                if (updates.parent_id) newN.parentId = updates.parent_id;
+                else {
+                  delete newN.parentId;
+                  delete newN.extent;
+                }
+              }
+              return newN;
+            }),
+            state.hardwareNodes.map(n => (n.id === nodeId ? { ...n, ...updates } : n)),
+            racks,
+          );
+        }),
 
       duplicateHardware: nodeId => {
         const state = get();
         const orig = state.hardwareNodes.find(n => n.id === nodeId);
-        if (!orig) return;
-        // Don't duplicate racks (too complex with children)
-        if (orig.type === 'rack') return;
+        if (!orig || state.proposalPreview) return;
         // A build has one Internet node: a copy would make every save fail.
         if (orig.type === 'internet') return;
-        const newId = randomUUID();
         // A copy cannot be the same physical machine, nor hold the same parts:
         // the links to the owner's inventory stay with the original.
-        const dup = withFreshChildIds(asCopiedDevice({
-          ...orig,
-          id: newId,
-          name: `${orig.name} (copy)`,
-          ip: '',
-          mac_address: '',
-          x: orig.x + 40,
-          y: orig.y + 40,
-          vms: [],
-          details: { ...orig.details, virtual_network: undefined },
-          parent_id: orig.parent_id,
-        }));
+        const copyOf = (device: HardwareNode, changes: Partial<HardwareNode>) =>
+          withFreshChildIds(
+            asCopiedDevice({
+              ...device,
+              id: randomUUID(),
+              ip: '',
+              mac_address: '',
+              vms: [],
+              details: { ...device.details, virtual_network: undefined },
+              ...changes,
+            }),
+          );
 
-        const rfNode: Node = {
-          id: newId,
-          type: 'hardware',
-          position: { x: dup.x, y: dup.y },
-          data: { label: dup.name, ...dup },
-          ...(dup.parent_id ? { parentId: dup.parent_id, extent: 'parent' as const } : {}),
-        };
+        if (orig.type === 'rack') {
+          // A rack is copied with what is in it, beside it.
+          const devices = devicesByRack(state.hardwareNodes).get(orig.id) ?? [];
+          const spec = rackSpecOf(orig.details);
+          const rack = copyOf(orig, {
+            name: `${orig.name} (copy)`,
+            x: orig.x + rackBox(spec, facesOf(spec, devices)).width + 40,
+            y: orig.y,
+          });
+          const items = orig.details?.rack_items?.map(item => ({ ...item, id: randomUUID() }));
+          const rackCopy = items ? { ...rack, details: { ...rack.details, rack_items: items } } : rack;
+          let added = [rackCopy, ...devices.map(device => copyOf(device, { parent_id: rackCopy.id }))];
+          // Nothing makes a new classic rack: the copy of one is drawn to scale.
+          if (isClassicRack(orig.details)) {
+            const migrated = migrateClassic([...state.hardwareNodes, ...added], [rackCopy.id]);
+            if (!('error' in migrated)) added = migrated.hardware.slice(state.hardwareNodes.length);
+          }
+          set({
+            ...recordEdit(state),
+            ...withAddedHardware(state, added),
+            selectedNodeId: rackCopy.id,
+          });
+          return;
+        }
+
+        let dup = copyOf(orig, { name: `${orig.name} (copy)`, x: orig.x + 40, y: orig.y + 40 });
+        if (orig.parent_id) {
+          // A mounted copy takes the free units nearest to the original; beside the rack when there are none.
+          const place = placeForCopy(state.hardwareNodes, orig);
+          const rack = state.hardwareNodes.find(node => node.id === orig.parent_id);
+          if (place) {
+            dup = { ...dup, details: { ...dup.details, rack_position: place.slot } };
+          } else if (rack) {
+            const devices = devicesByRack(state.hardwareNodes).get(rack.id) ?? [];
+            const spec = rackSpecOf(rack.details);
+            dup = {
+              ...dup,
+              parent_id: undefined,
+              x: rack.x + rackBox(spec, facesOf(spec, devices)).width + 40,
+              y: rack.y + orig.y,
+              details: unmountedDetails(dup.details),
+            };
+          }
+        }
         set({
           ...recordEdit(state),
-          hardwareNodes: [...state.hardwareNodes, dup],
-          nodes: [...state.nodes, rfNode],
-          selectedNodeId: newId,
+          ...withAddedHardware(state, [dup]),
+          selectedNodeId: dup.id,
         });
+      },
+
+      mountDevice: (deviceId, rackId, place, options) =>
+        commitRackEdit(mountIn(get().hardwareNodes, deviceId, rackId, place), options?.from && { deviceId, from: options.from }),
+      moveInRack: (deviceId, direction) => {
+        const { hardwareNodes } = get();
+        const rackId = hardwareNodes.find(node => node.id === deviceId)?.parent_id;
+        const classic = isClassicRack(hardwareNodes.find(node => node.id === rackId)?.details);
+        const result = commitRackEdit((classic ? nudgeClassic : nudge)(hardwareNodes, deviceId, direction));
+        // React Flow may have moved the card by pixels: it stands on its units again.
+        if (result) set(state => relayoutRacks(state.nodes, state.hardwareNodes, racksOf(state.hardwareNodes, [deviceId])));
+        return result;
+      },
+      mountClassic: (deviceId, rackId, slot, options) =>
+        commitRackEdit(mountClassic(get().hardwareNodes, deviceId, rackId, slot), options?.from && { deviceId, from: options.from }),
+      migrateRack: rackId => migrate([rackId]),
+      migrateAllRacks: () =>
+        migrate(get().hardwareNodes.filter(node => node.type === 'rack' && isClassicRack(node.details)).map(node => node.id)),
+      unmountDevice: (deviceId, at) => commitRackEdit(unmount(get().hardwareNodes, deviceId, at)),
+      updateMount: (deviceId, patch) => commitRackEdit(updateMountOf(get().hardwareNodes, deviceId, patch)),
+      updateRack: (rackId, patch) => commitRackEdit(updateRackSettings(get().hardwareNodes, rackId, patch)),
+      addRackItem: (rackId, kind, options) => {
+        const edit = addItem(get().hardwareNodes, rackId, kind, options);
+        const result = commitRackEdit(edit);
+        if (!result && edit.itemId) get().selectRackItem(rackId, edit.itemId);
+        return result;
+      },
+      updateRackItem: (rackId, itemId, patch) => commitRackEdit(updateItem(get().hardwareNodes, rackId, itemId, patch)),
+      removeRackItem: (rackId, itemId) => {
+        if (commitRackEdit(removeItem(get().hardwareNodes, rackId, itemId))) return;
+        set(state => (state.selectedRackItem?.itemId === itemId ? { selectedRackItem: null } : state));
+      },
+      selectedRackItem: null,
+      // React Flow deletes what it has selected on Delete: while an accessory is
+      // picked, no node is selected there, so only the accessory goes.
+      selectRackItem: (rackId, itemId) =>
+        set(state => ({
+          selectedNodeId: rackId,
+          selectedRackItem: itemId ? { rackId, itemId } : null,
+          ...(itemId && state.nodes.some(node => node.selected)
+            ? { nodes: state.nodes.map(node => (node.selected ? { ...node, selected: false } : node)) }
+            : {}),
+        })),
+      rackDrop: null,
+      setRackDrop: drop => {
+        if (!sameDrop(get().rackDrop, drop)) set({ rackDrop: drop });
       },
 
       addInternalComponent: (nodeId, component) =>
@@ -1163,6 +1464,8 @@ export const useBuilderStore = create<BuilderState>()(
             // The backend saves this revision and calculates its network in one transaction.
             const data = getBuildData();
             const sentFingerprint = JSON.stringify(data);
+            // The details of each device as they were sent, to tell edits made during the save.
+            const sentDetails = new Map(get().hardwareNodes.map(node => [node.id, node.details]));
             sentSignature = graphSignature(data);
             set({ saveState: 'saving' });
             const response = await buildApi.updateTopology(currentBuildId, {
@@ -1197,7 +1500,7 @@ export const useBuilderStore = create<BuilderState>()(
               return {
                 ...hn,
                 ip: entry.ip,
-                details: mergeServerDetails(hn.details, entry.details),
+                details: mergeServerDetails(hn.details, entry.details, hn.details !== sentDetails.get(hn.id)),
                 vms: hn.vms?.map(vm => ({ ...vm, ip: entry.vmIps.get(vm.id) ?? vm.ip })),
               };
             });
@@ -1211,7 +1514,11 @@ export const useBuilderStore = create<BuilderState>()(
                 data: {
                   ...rfn.data,
                   ip: entry.ip,
-                  details: mergeServerDetails(data.details, entry.details),
+                  details: mergeServerDetails(
+                    data.details,
+                    entry.details,
+                    data.details !== sentDetails.get(rfn.id),
+                  ),
                   vms: (data.vms ?? []).map(vm => ({ ...vm, ip: entry.vmIps.get(vm.id) ?? vm.ip })),
                 },
               };
@@ -1327,6 +1634,7 @@ export const useBuilderStore = create<BuilderState>()(
       // ── API Persistence ────────────────────────────────────────────────
       setCurrentBuildId: id => set({ currentBuildId: id }),
       clearCurrentBuild: () => {
+        useRackView.getState().close();
         unconfirmedSave = null;
         set({
           virtualHostId: null,
@@ -1355,6 +1663,8 @@ export const useBuilderStore = create<BuilderState>()(
           appliedGlow: null,
           pathTool: null,
           blastRadius: null,
+          rackDrop: null,
+          selectedRackItem: null,
         });
       },
       setProjectName: name => set({ projectName: name }),
@@ -1363,7 +1673,7 @@ export const useBuilderStore = create<BuilderState>()(
         const previous = get();
         const sameBuild = previous.currentBuildId === id && previous.buildStatus === 'ready';
 
-        const { hardwareNodes, nodes: loadedNodes, edges: rfEdges } = mapBuildToFlow(build);
+        const { hardwareNodes, nodes: loadedNodes, edges: rfEdges } = mapBuildToFlow(build, { repair: false });
         // React Flow hides a node that has no measured size and forgets where
         // its handles are. Nodes that stay keep what was measured, so reloading
         // the same build does not blank the canvas for a frame.
@@ -1394,10 +1704,18 @@ export const useBuilderStore = create<BuilderState>()(
           validationIssues: [],
           // A preview is drawn against the canvas it was opened on.
           proposalPreview: null,
+          rackDrop: null,
+          selectedRackItem: stillThere(previous.selectedRackItem?.rackId ?? null) ? previous.selectedRackItem : null,
           saveState: 'saved',
           saveError: null,
         });
         set({ lastSyncedFingerprint: JSON.stringify(get().getBuildData()) });
+        // What a save would refuse in racks (devices on the same units, a VPS
+        // in a rack) is repaired after that: the repair is a change, and autosave keeps it.
+        const repaired = repairClashes(hardwareNodes);
+        if (repaired !== hardwareNodes) {
+          set(state => ({ ...withRackEdit(state, repaired, rackLayouts(repaired).keys()), saveState: 'unsaved' }));
+        }
       },
 
       hasUnsavedChanges: () => {
@@ -1677,6 +1995,7 @@ export const useBuilderStore = create<BuilderState>()(
             // for it here yet, and what is left of the previous one must not be
             // shown or saved under the new id.
             unconfirmedSave = null;
+            useRackView.getState().close();
             set({
               currentBuildId: id,
               buildStatus: 'loading',
@@ -1771,7 +2090,8 @@ export const useBuilderStore = create<BuilderState>()(
           settings: state.buildSettings,
         };
       },
-    }),
+      };
+    },
     {
       // Only which project is open survives a reload. Its canvas is read from
       // the server again: a copy kept here would be shown, and trusted, long

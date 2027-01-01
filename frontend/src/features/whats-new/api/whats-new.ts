@@ -19,19 +19,20 @@ export type NoticeCable = {
 
 export type DroppedCable = NoticeCable & { reason: DropReason };
 
-/** What the server changed in one build when it started a new version. */
+/** What the server changed in one build when it started a new version. A kind this app does not know is not shown. */
 export type WhatsNewNotice = {
   id: string;
-  /** Only `power_cables` so far; a kind this app does not know is not shown. */
-  kind: string;
   version: string;
   /** Null when the project was deleted since. */
   build_id: string | null;
   build_name: string;
   created_at: string;
   seen_at: string | null;
-  details: { converted: NoticeCable[]; dropped: DroppedCable[] };
-};
+} & (
+  | { kind: 'power_cables'; details: { converted: NoticeCable[]; dropped: DroppedCable[] } }
+  /** Racks that existed before the rack view: they keep the classic look until the owner switches them. */
+  | { kind: 'classic_racks'; details: { racks: Array<{ id: string; name: string }> } }
+);
 
 export type WhatsNewState = {
   /** The last release whose notes this account saw; "" when it never saw any. */

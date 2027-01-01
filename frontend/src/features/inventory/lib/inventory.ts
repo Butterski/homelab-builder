@@ -98,7 +98,7 @@ export const keptWhere = (location: string) =>
   KEPT[location] ?? locationLabel(location).toLowerCase();
 
 /** Which figures an item of a type has, and so which fields its form shows. */
-type SpecField = 'cpu' | 'ram' | 'storage' | 'ports' | 'rack_units' | 'rack_size' | 'macs';
+type SpecField = 'cpu' | 'ram' | 'storage' | 'ports' | 'rack_units' | 'rack_size' | 'rack_width' | 'macs';
 
 const COMPUTE_TYPES = new Set(['server_v2', 'minipc', 'pc', 'sbc', 'nas']);
 
@@ -115,7 +115,7 @@ const SPEC_FIELDS: Record<string, SpecField[]> = {
   access_point: ['macs'],
   ups: ['rack_units'],
   pdu: ['rack_units'],
-  rack: ['rack_size'],
+  rack: ['rack_size', 'rack_width'],
   console: ['macs'],
   iot: ['macs'],
   device: ['macs'],
@@ -205,8 +205,9 @@ export function itemFacts(item: InventoryItem): string[] {
           .join(' / '),
       );
     }
-  } else if (item.type === 'rack' && specs.rack_size) {
-    facts.push(`${specs.rack_size}U`);
+  } else if (item.type === 'rack') {
+    if (specs.rack_size) facts.push(`${specs.rack_size}U`);
+    if (specs.rack_width) facts.push(`${specs.rack_width}-inch`);
   }
   if (facts.length === 0) {
     const box = `${item.manufacturer ?? ''} ${item.model ?? ''}`.trim();
@@ -310,6 +311,7 @@ export function inventoryItemToDragData(item: InventoryItem, units = 1): Invento
   if (specs.ports) details.ports = specs.ports;
   if (specs.rack_units) details.rack_units = specs.rack_units;
   if (item.type === 'rack' && specs.rack_size) details.rack_size = specs.rack_size;
+  if (item.type === 'rack' && specs.rack_width) details.rack_width = specs.rack_width;
   // A server of one's own does what servers placed from the library do.
   if (item.type === 'server_v2') {
     details.hypervisor_enabled = true;
@@ -365,6 +367,7 @@ export function nodeToInventoryInput(node: HardwareNode): InventoryInput {
       ports: number(details.ports),
       rack_units: number(details.rack_units),
       rack_size: node.type === 'rack' ? number(details.rack_size) : undefined,
+      rack_width: node.type === 'rack' && (details.rack_width === 10 || details.rack_width === 19) ? details.rack_width : undefined,
     },
     mac_addresses: node.mac_address ? [node.mac_address] : [],
     power_draw: number(node.power_draw),

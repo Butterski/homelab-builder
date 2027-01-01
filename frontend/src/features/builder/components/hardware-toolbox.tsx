@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 import {
   HardDrive,
@@ -35,6 +35,8 @@ import {
   Earth,
 } from 'lucide-react';
 import { DEVICE_CATEGORIES } from '../lib/device-categories';
+import { RACK_ITEM_KINDS, type RackItemKind } from '../lib/rack/geometry';
+import { RACK_ITEM_DRAG, noteLibraryDrag } from '../lib/rack/library-drag';
 import type { BuilderTag, HardwareNode, HardwareSpec, HardwareType } from '../../../types';
 import { Card } from '../../../components/ui/card';
 import { canNodeHostVMs } from '../../../lib/hardware-config';
@@ -42,6 +44,7 @@ import { useUserSelections } from '../../catalog/api/use-services';
 import { useHardwareFavorites } from '../../catalog/api/use-hardware';
 import { useHardwareBlueprints } from '../../catalog/api/use-hardware-blueprints';
 import { useBuilderStore } from '../store/builder-store';
+import { useLibraryPanel } from '../store/library-panel';
 import { useShallow } from 'zustand/react/shallow';
 import { Github } from '../../../components/icons/github';
 import { PowerUsagePanel } from './power-usage-panel';
@@ -53,6 +56,7 @@ import { InventoryPanel } from '../../inventory/components/inventory-panel';
 import { IntegrationsPanel } from '../../integrations/components/integrations-panel';
 import { randomUUID } from '../../../lib/uuid';
 import { HEADER_BOTTOM_VAR, useHeaderBottomPx } from '../hooks/use-header-bottom';
+import { libraryPlace } from '../lib/library-place';
 
 // ─── Basic component types ─────────────────────────────────────────────────────
 const HARDWARE_TOOLS: {
@@ -94,6 +98,8 @@ type PresetItem = {
   icon: React.ElementType;
   sub: string;
   data: object;
+  /** Set on an accessory: it goes into the units of a rack, it is no device. */
+  rackItem?: { kind: RackItemKind; ports?: number };
 };
 
 const FAVORITE_ICONS: Partial<Record<HardwareType, React.ElementType>> = {
@@ -148,6 +154,23 @@ const HOME_PRESETS: PresetItem[] = DEVICE_CATEGORIES.filter(
         ? { category: category.id, poe_powered: true }
         : { category: category.id },
   },
+}));
+
+/** The accessories of a rack: dropped onto one, they take its units. */
+const ACCESSORY_PRESETS: PresetItem[] = [
+  { kind: 'patch_panel' as const, label: 'Patch panel 24', ports: 24 },
+  { kind: 'patch_panel' as const, label: 'Patch panel 48', ports: 48 },
+  { kind: 'blank' as const, label: 'Blanking panel' },
+  { kind: 'shelf' as const, label: 'Shelf' },
+  { kind: 'cable_manager' as const, label: 'Cable manager' },
+  { kind: 'brush' as const, label: 'Brush panel' },
+].map(({ kind, label, ports }) => ({
+  label,
+  type: 'rack' as HardwareType,
+  icon: LayoutGrid,
+  sub: `Accessory · ${RACK_ITEM_KINDS[kind].units}U · drop onto a rack`,
+  data: {},
+  rackItem: { kind, ...(ports ? { ports } : {}) },
 }));
 
 /** Tiles and presets simple mode leaves out of the toolbox. */
@@ -250,6 +273,7 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
           name: 'Dell R720',
           details: {
             model: 'PowerEdge R720 (2× Xeon E5-2670)',
+            form_factor: '2U rack',
             cpu: 16,
             ram: 128,
             ports: 4,
@@ -269,6 +293,7 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
           name: 'HP DL380 G9',
           details: {
             model: 'ProLiant DL380 G9 (2× Xeon E5-2680v4)',
+            form_factor: '2U rack',
             cpu: 28,
             ram: 256,
             ports: 4,
@@ -541,47 +566,29 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
     ],
   },
   {
-    category: 'Server Racks',
+    category: 'Rack',
     items: [
-      {
-        label: '4U Wall Mount',
+      ...[12, 24, 42].map(size => ({
+        label: `Rack ${size}U`,
         type: 'rack' as HardwareType,
         icon: BoxSelect,
-        sub: '4U · Desktop / Wall mount',
-        data: {
-          name: '4U Rack',
-          details: { model: '4U Wall Mount Enclosure', rack_size: 4 },
-        },
-      },
-      {
-        label: '12U Cabinet',
+        sub: `19-inch · ${size}U`,
+        data: { name: `${size}U rack`, details: { rack_size: size } },
+      })),
+      ...[8, 12].map(size => ({
+        label: `Mini rack ${size}U`,
         type: 'rack' as HardwareType,
         icon: BoxSelect,
-        sub: '12U · Small cabinet',
-        data: {
-          name: '12U Cabinet',
-          details: { model: '12U Network Cabinet', rack_size: 12 },
-        },
-      },
+        sub: `10-inch · ${size}U`,
+        data: { name: `${size}U mini rack`, details: { rack_size: size, rack_width: 10 } },
+      })),
+      ...ACCESSORY_PRESETS,
       {
-        label: '24U Half Rack',
-        type: 'rack' as HardwareType,
-        icon: BoxSelect,
-        sub: '24U · Standard homelab',
-        data: {
-          name: '24U Rack',
-          details: { model: '24U Server Rack', rack_size: 24 },
-        },
-      },
-      {
-        label: '42U Full Rack',
-        type: 'rack' as HardwareType,
-        icon: BoxSelect,
-        sub: '42U · Full height',
-        data: {
-          name: '42U Rack',
-          details: { model: '42U Full Server Rack', rack_size: 42 },
-        },
+        label: 'Vertical PDU (0U)',
+        type: 'pdu',
+        icon: Plug,
+        sub: 'In a side channel, as long as the rack',
+        data: { name: 'Vertical PDU', details: { rack_mount: 'side', outlets: 12 } },
       },
     ],
   },
@@ -673,6 +680,22 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
   { category: 'Home & security', items: HOME_PRESETS },
 ];
 
+/** The size of the canvas the library floats over, followed as it changes; the window's until measured. */
+function useCanvasSize(panel: RefObject<HTMLDivElement | null>): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useLayoutEffect(() => {
+    const canvas = panel.current?.closest<HTMLElement>('.builder-canvas');
+    if (!canvas) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize(previous => (previous.width === width && previous.height === height ? previous : { width, height }));
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [panel]);
+  return size;
+}
+
 type HardwareToolboxProps = {
   /** The project open on the canvas. */
   buildId?: string;
@@ -732,8 +755,19 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   );
   const [collapsedServiceCats, setCollapsedServiceCats] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [isMinimized, setIsMinimized] = useState(false);
+  // Folded by its owner, or by the rack view while the canvas beside it is narrow.
+  const isMinimized = useLibraryPanel(state => state.minimized || state.makingRoom);
+  const setMinimized = useLibraryPanel(state => state.setMinimized);
+  // Where the owner put it; libraryPlace says where it is drawn.
   const [position, setPosition] = useState({ x: 16, y: 80 });
+  const panelRef = useRef<HTMLDivElement>(null);
+  const canvasSize = useCanvasSize(panelRef);
+  const place = libraryPlace(position, canvasSize, headerBottom, isMinimized);
+  // The drag reads the latest size, header and fold from here: its listeners are set once.
+  const placeRef = useRef({ canvasSize, headerBottom, isMinimized });
+  useLayoutEffect(() => {
+    placeRef.current = { canvasSize, headerBottom, isMinimized };
+  }, [canvasSize, headerBottom, isMinimized]);
   const [isDragging, setIsDragging] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
@@ -823,18 +857,22 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     if ((e.target as HTMLElement).closest('button')) return;
     setIsDragging(true);
     isDraggingRef.current = true;
-    dragOffset.current.x = e.clientX - position.x;
-    dragOffset.current.y = e.clientY - position.y;
+    dragOffset.current.x = e.clientX - place.x;
+    dragOffset.current.y = e.clientY - place.y;
   };
 
   // Global listeners for drag - stable refs pattern to avoid stale closures
   React.useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      setPosition({
-        x: e.clientX - dragOffset.current.x,
-        y: e.clientY - dragOffset.current.y,
-      });
+      const { canvasSize: canvas, headerBottom: header, isMinimized: folded } = placeRef.current;
+      const next = libraryPlace(
+        { x: e.clientX - dragOffset.current.x, y: e.clientY - dragOffset.current.y },
+        canvas,
+        header,
+        folded,
+      );
+      setPosition({ x: next.x, y: next.y });
     };
     const onMouseUp = () => {
       setIsDragging(false);
@@ -848,7 +886,20 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     };
   }, []);
 
-  const onDragStart = (event: React.DragEvent, nodeType: HardwareType, data?: object) => {
+  // The canvas draws the rack preview from what is noted here: a browser shows a drag's data only on drop.
+  const onDragStart = (
+    event: React.DragEvent,
+    nodeType: HardwareType,
+    data?: object,
+    rackItem?: PresetItem['rackItem'],
+  ) => {
+    if (rackItem) {
+      event.dataTransfer.setData(RACK_ITEM_DRAG, JSON.stringify(rackItem));
+      event.dataTransfer.effectAllowed = 'move';
+      noteLibraryDrag({ kind: 'item', itemKind: rackItem.kind, ...(rackItem.ports ? { ports: rackItem.ports } : {}) });
+      return;
+    }
+    noteLibraryDrag({ kind: 'device', type: nodeType, details: (data as Partial<HardwareNode> | undefined)?.details });
     event.dataTransfer.setData('application/reactflow', nodeType);
     if (data) {
       event.dataTransfer.setData(
@@ -857,6 +908,24 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
       );
     }
     event.dataTransfer.effectAllowed = 'move';
+  };
+
+  const onDragEnd = () => {
+    noteLibraryDrag(null);
+    useBuilderStore.getState().setRackDrop(null);
+  };
+
+  // A clicked accessory goes into the selected rack, in its first free gap.
+  const addAccessory = (rackItem: NonNullable<PresetItem['rackItem']>) => {
+    const rack = hardwareNodes.find(node => node.id === selectedNodeId && node.type === 'rack');
+    if (!rack) {
+      toast.info('Select a rack, or drop an accessory onto a rack');
+      return;
+    }
+    const error = useBuilderStore
+      .getState()
+      .addRackItem(rack.id, rackItem.kind, rackItem.ports ? { ports: rackItem.ports } : {});
+    if (error) toast.error(error);
   };
 
   const addToolToCanvas = (nodeType: HardwareType, rawData: object = {}) => {
@@ -934,16 +1003,17 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     <>
       <HardwareBlueprintCreator open={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <Card
-        // On a phone the library starts below the canvas header, whose buttons wrap onto
-        // more rows there, and ends above the zoom buttons.
-        className={`builder-floating-panel absolute z-50 flex flex-col overflow-hidden max-md:!left-4 max-md:!top-[calc(var(--builder-header-bottom,4rem)+0.5rem)] max-md:!max-h-[calc(100%-var(--builder-header-bottom,4rem)-9rem)] ${propertiesOpen ? 'max-md:hidden' : ''}`}
+        ref={panelRef}
+        // Drawn where libraryPlace puts it: below the canvas header, however many rows
+        // its buttons wrap onto, with at least 12rem in view. On a narrow canvas
+        // index.css keeps it at the left edge, and hides it while the properties are open.
+        className="builder-floating-panel absolute z-50 flex flex-col overflow-hidden"
+        data-properties-open={propertiesOpen}
         style={{
-          left: position.x,
-          top: position.y,
-          width: isMinimized ? 'auto' : 'min(19rem, calc(100vw - 2rem))',
-          // The panel now holds the inventory too and is as tall as it may be
-          // on most screens: it ends above the zoom buttons of the canvas.
-          maxHeight: isMinimized ? 'auto' : 'calc(100vh - 13.5rem)',
+          left: place.x,
+          top: place.y,
+          width: isMinimized ? 'auto' : 'min(19rem, calc(100% - 2rem))',
+          maxHeight: isMinimized ? 'auto' : place.maxHeight,
           cursor: isDragging ? 'grabbing' : 'auto',
           [HEADER_BOTTOM_VAR]: `${headerBottom}px`,
         } as React.CSSProperties}
@@ -959,7 +1029,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
           </div>
           <button
             type="button"
-            onClick={() => setIsMinimized(!isMinimized)}
+            onClick={() => setMinimized(!isMinimized)}
             className="size-4 flex items-center justify-center rounded hover:bg-background/50 text-muted-foreground"
             title={isMinimized ? 'Expand' : 'Minimize'}
             aria-label={isMinimized ? 'Expand library panel' : 'Minimize library panel'}
@@ -1035,6 +1105,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                           title={taken ? 'A project has one Internet node' : undefined}
                           disabled={taken}
                           onDragStart={e => onDragStart(e, tool.type)}
+                          onDragEnd={onDragEnd}
                           draggable={!taken}
                         >
                           <Icon className={`size-4 mb-1.5 ${tool.color}`} />
@@ -1086,8 +1157,13 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                                     type="button"
                                     key={preset.label}
                                     className="flex min-h-11 w-full cursor-grab items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-primary/5 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                                    onClick={() => addToolToCanvas(preset.type, preset.data)}
-                                    onDragStart={e => onDragStart(e, preset.type, preset.data)}
+                                    onClick={() =>
+                                      preset.rackItem
+                                        ? addAccessory(preset.rackItem)
+                                        : addToolToCanvas(preset.type, preset.data)
+                                    }
+                                    onDragStart={e => onDragStart(e, preset.type, preset.data, preset.rackItem)}
+                                    onDragEnd={onDragEnd}
                                     draggable
                                   >
                                     <Icon className="size-3.5 text-primary shrink-0" />
@@ -1181,6 +1257,7 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
                                     key={svc.id}
                                     className="group flex cursor-grab items-center justify-between gap-2 bg-card px-2.5 py-2 transition-colors hover:bg-primary/5 active:cursor-grabbing"
                                     onDragStart={e => {
+                                      noteLibraryDrag(null);
                                       e.dataTransfer.setData('application/reactflow', 'server_v2');
                                       e.dataTransfer.setData('service-drag', 'true');
                                       e.dataTransfer.setData(

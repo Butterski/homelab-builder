@@ -10,17 +10,63 @@ import {
 } from './geometry';
 import { cableRoute, isWrapped, simplifyRoute } from './route';
 import type { Forest } from './structure';
-import type { LayoutMetrics, Point, Rect } from './types';
-import type { Link, UnitGraph } from './units';
+import type { LayoutMetrics, Point, Rect, Side } from './types';
+import type { Link, LinkEnd, RackExit, UnitGraph } from './units';
+import { commonSide, type ExitChoice, type Leg } from '../rack/cables';
+import type { RackSide } from '../rack/geometry';
 
-/** Where a cable runs, with its units at the given places, point by point as the canvas computes it. */
+/** An end of a cable with its unit at its place: where the part between units starts, and the way there from a rack's device. */
+interface PlacedEnd {
+  point: Point;
+  side: Side;
+  /** From the handle of a device in a rack to `point`; empty for a card. */
+  leg: Point[];
+}
+
+function placeEnd(end: LinkEnd, other: LinkEnd, at: Map<string, Point>, common: RackSide | null): PlacedEnd {
+  const origin = at.get(end.unit) as Point;
+  if (!end.rack) return { point: pointOf(end.unit, end.at, at), side: end.side, leg: [] };
+  // The side facing the other end's handle, or the one both ends of a cable
+  // between two racks over each other take.
+  const toward = pointOf(other.unit, other.rack?.handleAt ?? other.at, at);
+  const side = common ?? (toward.x < origin.x + end.rack.middleX ? 'left' : 'right');
+  const leg = end.rack[side];
+  return {
+    point: { x: origin.x + leg.exit.x, y: origin.y + leg.exit.y },
+    side,
+    leg: leg.points.map(point => ({ x: origin.x + point.x, y: origin.y + point.y })),
+  };
+}
+
+/** A rack end's exits where its unit stands, as `commonSide` takes them. */
+function choiceOf(end: LinkEnd, exits: RackExit, at: Map<string, Point>): ExitChoice {
+  const origin = at.get(end.unit) as Point;
+  const moved = (leg: Leg): Leg => ({
+    ...leg,
+    exit: { x: origin.x + leg.exit.x, y: origin.y + leg.exit.y },
+    points: leg.points.map(point => ({ x: origin.x + point.x, y: origin.y + point.y })),
+  });
+  return { x: origin.x, width: 2 * exits.middleX, left: moved(exits.left), right: moved(exits.right) };
+}
+
+/** Both ends of a cable placed: the part between units runs from `from.point` to `to.point`. */
+function placeLink(link: Link, at: Map<string, Point>): { from: PlacedEnd; to: PlacedEnd } {
+  const { from, to } = link;
+  const common =
+    from.rack && to.rack ? commonSide(choiceOf(from, from.rack, at), choiceOf(to, to.rack, at)) : null;
+  return { from: placeEnd(from, to, at, common), to: placeEnd(to, from, at, common) };
+}
+
+/**
+ * Where a cable runs, with its units at the given places, point by point as the
+ * canvas computes it: inside a rack along its channels and trays, between units
+ * as React Flow's step path.
+ */
 export function rawRouteOf(link: Link, at: Map<string, Point>): Point[] {
-  return cableRoute(
-    pointOf(link.from.unit, link.from.at, at),
-    link.from.side,
-    pointOf(link.to.unit, link.to.at, at),
-    link.to.side,
-  );
+  const { from, to } = placeLink(link, at);
+  const between = cableRoute(from.point, from.side, to.point, to.side);
+  if (from.leg.length === 0 && to.leg.length === 0) return between;
+  return [...from.leg, ...between, ...to.leg.toReversed()];
 }
 
 /**
@@ -90,17 +136,15 @@ export function measureLayout(
     return { x: origin.x, y: origin.y, width: unit.width, height: unit.height };
   };
 
-  const cables = graph.links.map(link => ({
-    link,
-    tree: forest.tree.has(link.id),
-    segments: segmentsOf(routeOf(link, at)),
-    wrapped: isWrapped(
-      pointOf(link.from.unit, link.from.at, at),
-      link.from.side,
-      pointOf(link.to.unit, link.to.at, at),
-      link.to.side,
-    ),
-  }));
+  const cables = graph.links.map(link => {
+    const { from, to } = placeLink(link, at);
+    return {
+      link,
+      tree: forest.tree.has(link.id),
+      segments: segmentsOf(routeOf(link, at)),
+      wrapped: isWrapped(from.point, from.side, to.point, to.side),
+    };
+  });
 
   // Two cables can only cross where runs of theirs share a cell.
   const runGrid = new CellGrid();

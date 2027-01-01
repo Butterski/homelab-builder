@@ -94,7 +94,8 @@ type Specs struct {
 	Ports       int     `json:"ports,omitempty"`
 	PortSpeed   string  `json:"port_speed,omitempty"` // "1 GbE"
 	RackUnits   int     `json:"rack_units,omitempty"`
-	RackSize    int     `json:"rack_size,omitempty"` // a rack: how many units it holds
+	RackSize    int     `json:"rack_size,omitempty"`  // a rack: how many units it holds
+	RackWidth   int     `json:"rack_width,omitempty"` // a rack: 19 or 10 inches
 }
 
 // Item is an inventory item as a user enters it.
@@ -234,6 +235,9 @@ func (item Item) Normalize() (Item, error) {
 	if err := checkAmount("storage_gb", specs.StorageGB, 4_000_000); err != nil {
 		return Item{}, err
 	}
+	if specs.RackWidth != 0 && specs.RackWidth != 10 && specs.RackWidth != 19 {
+		return Item{}, fmt.Errorf("%w: rack_width must be 10 or 19", ErrInvalid)
+	}
 	if specs.CPUThreads > 0 && specs.CPUCores > specs.CPUThreads {
 		return Item{}, fmt.Errorf("%w: a processor cannot have more cores than threads", ErrInvalid)
 	}
@@ -321,6 +325,9 @@ func (item Item) NodeDetails(itemID string) map[string]any {
 	}
 	if item.Type == "rack" && specs.RackSize > 0 {
 		details["rack_size"] = specs.RackSize
+	}
+	if item.Type == "rack" && specs.RackWidth > 0 {
+		details["rack_width"] = specs.RackWidth
 	}
 	return details
 }

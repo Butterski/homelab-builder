@@ -48,6 +48,7 @@ type Form = {
   portSpeed: string;
   rackUnits: string;
   rackSize: string;
+  rackWidth: '' | '10' | '19';
   macs: string;
   powerDraw: string;
   notes: string;
@@ -78,6 +79,7 @@ function formOf(source?: Partial<InventoryInput>): Form {
     portSpeed: specs.port_speed ?? '',
     rackUnits: text(specs.rack_units),
     rackSize: text(specs.rack_size),
+    rackWidth: specs.rack_width ? (String(specs.rack_width) as '10' | '19') : '',
     macs: (source?.mac_addresses ?? []).join('\n'),
     powerDraw: text(source?.power_draw),
     notes: source?.notes ?? '',
@@ -114,6 +116,7 @@ function inputOf(form: Form): InventoryInput {
       port_speed: has('ports') ? form.portSpeed.trim() || undefined : undefined,
       rack_units: has('rack_units') ? amount(form.rackUnits) : undefined,
       rack_size: has('rack_size') ? amount(form.rackSize) : undefined,
+      rack_width: has('rack_width') && form.rackWidth ? (Number(form.rackWidth) as 10 | 19) : undefined,
     },
     mac_addresses: has('macs')
       ? form.macs
@@ -461,6 +464,20 @@ function ItemForm({ onOpenChange, item, initial, onSaved }: InventoryItemDialogP
                   onChange={event => set('rackSize', event.target.value)}
                   placeholder="e.g. 24"
                 />
+              </Field>
+            )}
+            {fields.has('rack_width') && (
+              <Field id={`${id}-width`} label="Width" className="sm:col-span-2">
+                <select
+                  id={`${id}-width`}
+                  className={SELECT_CLASS}
+                  value={form.rackWidth}
+                  onChange={event => set('rackWidth', event.target.value as Form['rackWidth'])}
+                >
+                  <option value="">Not set</option>
+                  <option value="19">19-inch</option>
+                  <option value="10">10-inch (mini rack)</option>
+                </select>
               </Field>
             )}
             {fields.has('macs') && (

@@ -1,5 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
-import type { HardwareType, VirtualMachine } from '../../../types';
+import type { HardwareNode, HardwareSpec, HardwareType, VirtualMachine } from '../../../types';
+import { flowOfHardware } from '../../builder/lib/shared-flow';
 
 type VisualNode = {
   id: string;
@@ -8,8 +9,10 @@ type VisualNode = {
   ip?: string;
   x: number;
   y: number;
-  details?: Record<string, string | number | boolean>;
+  details?: Record<string, unknown>;
   vms?: VirtualMachine[];
+  /** The rack it is mounted in; its details say at which unit. */
+  parent?: string;
 };
 
 export type VisualSpec = {
@@ -25,10 +28,23 @@ function n(
   ip: string,
   x: number,
   y: number,
-  details: Record<string, string | number | boolean> = {},
+  details: Record<string, unknown> = {},
   vms: VirtualMachine[] = [],
 ): VisualNode {
   return { id, type, label, ip, x, y, details, vms };
+}
+
+/** A device mounted in the rack `parent`; the canvas works out where it is drawn. */
+function racked(
+  parent: string,
+  id: string,
+  type: HardwareType,
+  label: string,
+  ip: string,
+  details: Record<string, unknown>,
+  vms: VirtualMachine[] = [],
+): VisualNode {
+  return { ...n(id, type, label, ip, 0, 0, details, vms), parent };
 }
 
 const mediaVms: VirtualMachine[] = [
@@ -182,12 +198,27 @@ export const VISUALS: Record<string, VisualSpec> = {
   'homelab-rack-layout-planning': {
     title: 'Homelab rack layout planning',
     nodes: [
-      n('rack', 'rack', '24U Rack', '', 50, 40, { rack_size: 8 }),
-      n('switch', 'switch', 'Top Switch', '192.168.1.10', 370, 70, { ports: 8, rack_units: 1 }),
-      n('server', 'server_v2', 'Rack Server', '192.168.1.150', 370, 250, { cpu: 16, ram: 128, rack_units: 2 }, appVms),
-      n('nas', 'nas', 'Rack NAS', '192.168.1.100', 650, 250, { storage: 24000, rack_units: 2 }),
-      n('ups', 'ups', 'Rack UPS', '', 650, 70, { model: '2U UPS', rack_units: 2 }),
-      n('pdu', 'pdu', 'Rack PDU', '', 650, 410, { outlets: 8, rack_units: 1 }),
+      n('rack', 'rack', '12U Rack', '', 50, 40, {
+        rack_size: 12,
+        rack_width: 19,
+        rack_items: [
+          { id: 'patch', kind: 'patch_panel', position: 1, units: 1, ports: 24 },
+          { id: 'manager', kind: 'cable_manager', position: 2, units: 1 },
+          { id: 'blank', kind: 'blank', position: 7, units: 2 },
+        ],
+      }),
+      racked('rack', 'switch', 'switch', 'Top Switch', '192.168.1.10', { ports: 8, rack_position: 0, rack_units: 1 }),
+      racked('rack', 'server', 'server_v2', 'Rack Server', '192.168.1.150', { cpu: 16, ram: 128, rack_position: 3, rack_units: 2 }, appVms),
+      racked('rack', 'nas', 'nas', 'Rack NAS', '192.168.1.100', { storage: 24000, rack_position: 5, rack_units: 2 }),
+      racked('rack', 'ups', 'ups', 'Rack UPS', '', { model: '2U UPS', rack_position: 10, rack_units: 2 }),
+      racked('rack', 'pdu', 'pdu', 'Rack PDU', '', {
+        outlets: 8,
+        rack_mount: 'side',
+        rack_side: 'right',
+        rack_face: 'rear',
+        rack_position: 0,
+        rack_units: 12,
+      }),
     ],
     edges: [
       ['switch', 'server', 'compute'],
@@ -217,28 +248,21 @@ export const VISUALS: Record<string, VisualSpec> = {
   },
 };
 
+/** The cards of a visual, drawn as the canvas draws a build: a rack to scale, with its devices at their units. */
 export function toReactFlowNodes(spec: VisualSpec): Node[] {
-  return spec.nodes.map(item => ({
+  const hardware: HardwareNode[] = spec.nodes.map(item => ({
     id: item.id,
-    type: item.type === 'rack' ? 'rack' : 'hardware',
-    position: { x: item.x, y: item.y },
-    data: {
-      id: item.id,
-      label: item.label,
-      name: item.label,
-      type: item.type,
-      ip: item.ip,
-      details: item.details ?? {},
-      vms: item.vms ?? [],
-      internal_components: [],
-    },
-    ...(item.type === 'rack'
-      ? {
-          style: { width: 280, height: 768 },
-          zIndex: -1,
-        }
-      : {}),
+    type: item.type,
+    name: item.label,
+    ip: item.ip,
+    x: item.x,
+    y: item.y,
+    details: (item.details ?? {}) as HardwareSpec,
+    vms: item.vms ?? [],
+    internal_components: [],
+    ...(item.parent ? { parent_id: item.parent } : {}),
   }));
+  return flowOfHardware(hardware, toReactFlowEdges(spec)).nodes;
 }
 
 export function toReactFlowEdges(spec: VisualSpec): Edge[] {

@@ -27,6 +27,7 @@ import { useBuilderStore } from './builder-store';
 import { buildApi, type Build, type BuildEdge, type BuildNode } from '../api/builds';
 import { proposalApi, type Proposal } from '../api/proposals';
 import { mapBuildToFlow } from '../lib/build-mapper';
+import { rackBox, rackSpecOf, unitsRect } from '../lib/rack/geometry';
 
 const ROUTER = '11111111-1111-4111-8111-111111111111';
 const SWITCH = '22222222-2222-4222-8222-222222222222';
@@ -478,10 +479,20 @@ describe('mapBuildToFlow', () => {
 
     const flow = mapBuildToFlow(build);
 
-    expect(flow.nodes[0]).toMatchObject({ id: 'rack-1', type: 'rack', style: { height: 40 + 12 * 90 + 8 } });
-    expect(flow.nodes.find(node => node.id === NAS)).toMatchObject({ parentId: 'rack-1', extent: 'parent', type: 'hardware' });
+    // A rack is its elevation to scale; a NAS without a unit gets the first free one, from the top.
+    expect(flow.nodes[0]).toMatchObject({
+      id: 'rack-1',
+      type: 'rack',
+      style: rackBox(rackSpecOf({ rack_size: 12 }), ['front']),
+      data: { rackFaces: ['front'] },
+    });
+    const nasNode = flow.nodes.find(node => node.id === NAS)!;
+    const top = unitsRect({ width: 19 }, ['front'], { slot: 0, units: 2, face: 'front', half: null });
+    expect(nasNode).toMatchObject({ parentId: 'rack-1', type: 'hardware', position: { x: top.x, y: top.y } });
+    expect(nasNode).not.toHaveProperty('extent');
     const nas = flow.hardwareNodes.find(node => node.id === NAS)!;
-    expect(nas).toMatchObject({ ip: '192.168.1.100', power_draw: 45, parent_id: 'rack-1' });
+    expect(nas).toMatchObject({ ip: '192.168.1.100', power_draw: 45, parent_id: 'rack-1', x: top.x, y: top.y });
+    expect(nas.details?.rack_position).toBe(0);
     expect(nas.vms).toHaveLength(1);
     // Details saved as a JSON string are parsed.
     expect(flow.hardwareNodes.find(node => node.id === 'rack-1')?.details).toEqual({ rack_size: 12 });

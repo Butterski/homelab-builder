@@ -358,35 +358,165 @@ describe('buildSetupPlan', () => {
     );
   });
 
-  it('lists what is mounted in a rack, counted from the top', () => {
+  /** A 12U rack: a switch and a patch panel at the top, two half-width mini PCs, a server, a rear NAS, a UPS and a vertical PDU. */
+  const rackNodes = (rackDetails: Record<string, unknown> = {}) => [
+    node({
+      id: 'rack',
+      type: 'rack',
+      name: 'Main Rack',
+      details: {
+        rack_size: 12,
+        rack_items: [{ id: 'pp', kind: 'patch_panel', position: 1, units: 1 }],
+        ...rackDetails,
+      },
+    }),
+    node({ id: 'sw', type: 'switch', name: 'Switch', parent_id: 'rack', details: { rack_position: 0 } }),
+    node({ id: 'm1', type: 'minipc', name: 'Mini A', parent_id: 'rack', details: { rack_position: 2, rack_half: 'left' } }),
+    node({ id: 'm2', type: 'minipc', name: 'Mini B', parent_id: 'rack', details: { rack_position: 2, rack_half: 'right' } }),
+    node({ id: 'srv', type: 'server', name: 'Server', parent_id: 'rack', details: { rack_position: 4, rack_units: 2 } }),
+    node({
+      id: 'nas',
+      type: 'nas',
+      name: 'Backup NAS',
+      parent_id: 'rack',
+      details: { rack_position: 6, rack_units: 1, rack_face: 'rear', rack_depth: 'half' },
+    }),
+    // No unit yet: it goes in from the bottom, as on the canvas.
+    node({ id: 'ups', type: 'ups', name: 'Rack UPS', parent_id: 'rack', details: {} }),
+    node({
+      id: 'pdu',
+      type: 'pdu',
+      name: 'Rear PDU',
+      parent_id: 'rack',
+      details: { rack_mount: 'side', rack_side: 'right', rack_face: 'rear', rack_position: 0, rack_units: 12 },
+    }),
+  ];
+
+  it('mounts a rack from the bottom up, numbered from the bottom', () => {
+    const plan = buildSetupPlan({ nodes: rackNodes(), links: [], services: [] });
+    const rack = section(plan, 'rack:rack');
+
+    expect(rack.title).toBe('Mount the rack');
+    expect(rack.intro).toBe(
+      'Main Rack, 12U, 19-inch. Units are numbered from the bottom, as on the rails. Work from the bottom up, heaviest first.',
+    );
+    expect(rack.steps).toEqual([
+      { id: 'rack:rack:ups', text: 'Mount Rack UPS at U1–U2, at the front.' },
+      { id: 'rack:rack:nas', text: 'Mount Backup NAS at U6, at the rear.' },
+      { id: 'rack:rack:srv', text: 'Mount Server at U7–U8, at the front.' },
+      { id: 'rack:rack:m1', text: 'Mount Mini A at U10, left half, at the front.' },
+      { id: 'rack:rack:m2', text: 'Mount Mini B at U10, right half, at the front.' },
+      { id: 'rack:rack:item:pp', text: 'Fit a 24-port patch panel at U11.' },
+      { id: 'rack:rack:sw', text: 'Mount Switch at U12, at the front.' },
+      { id: 'rack:rack:pdu', text: 'Fix the vertical PDU Rear PDU in the rear right channel.' },
+    ]);
+    expect(rack.warning).toBeUndefined();
+  });
+
+  it('puts a device standing on a shelf on that shelf, after the shelf', () => {
     const plan = buildSetupPlan({
       nodes: [
-        node({ id: 'rack', type: 'rack', name: 'Main Rack', details: { rack_size: 12 } }),
         node({
-          id: 'srv',
-          type: 'server',
-          name: 'Server',
-          parent_id: 'rack',
-          details: { rack_position: 2, rack_units: 2 },
+          id: 'rack',
+          type: 'rack',
+          name: 'Main Rack',
+          details: {
+            rack_size: 12,
+            rack_items: [
+              { id: 'tray', kind: 'shelf', position: 6, units: 2, label: 'Mini PC shelf' },
+              { id: 'plain', kind: 'shelf', position: 9, units: 1, face: 'rear' },
+            ],
+          },
         }),
-        node({
-          id: 'sw',
-          type: 'switch',
-          name: 'Switch',
-          parent_id: 'rack',
-          details: { rack_position: 0 },
-        }),
+        // A 1U mini PC in the shelf's lower unit, and one on its right half.
+        node({ id: 'nuc', type: 'minipc', name: 'NUC', parent_id: 'rack', details: { rack_position: 7, rack_units: 1 } }),
+        node({ id: 'pi', type: 'sbc', name: 'Pi', parent_id: 'rack', details: { rack_position: 6, rack_half: 'right' } }),
+        node({ id: 'modem', type: 'modem', name: 'Modem', parent_id: 'rack', details: { rack_position: 9, rack_face: 'rear' } }),
+        // Beside the shelf, not on it.
+        node({ id: 'sw', type: 'switch', name: 'Switch', parent_id: 'rack', details: { rack_position: 0 } }),
       ],
       links: [],
       services: [],
     });
-    const rack = section(plan, 'rack');
 
-    expect(rack.intro).toBe('Main Rack, 12U. Units are counted from the top, as on the canvas.');
-    expect(rows(rack)).toEqual([
-      ['U1', 'Switch', '1U'],
-      ['U3 to U4', 'Server', '2U'],
+    expect(texts(section(plan, 'rack:rack'))).toEqual([
+      'Fit a shelf at U3, at the rear.',
+      'Put Modem on the shelf at U3, at the rear.',
+      'Fit a shelf, Mini PC shelf, at U5–U6.',
+      'Put NUC on Mini PC shelf at U5.',
+      'Put Pi on Mini PC shelf at U6, right half.',
+      'Mount Switch at U12, at the front.',
     ]);
+  });
+
+  it('says the units of a rack numbered from the top', () => {
+    const plan = buildSetupPlan({ nodes: rackNodes({ rack_numbering: 'top' }), links: [], services: [] });
+    const rack = section(plan, 'rack:rack');
+
+    expect(rack.intro).toContain('Units are numbered from the top, as on the rails.');
+    expect(texts(rack).slice(0, 2)).toEqual([
+      'Mount Rack UPS at U11–U12, at the front.',
+      'Mount Backup NAS at U7, at the rear.',
+    ]);
+    expect(texts(rack)).toContain('Fit a 24-port patch panel at U2.');
+    expect(texts(rack)).toContain('Mount Switch at U1, at the front.');
+  });
+
+  it('mounts a classic rack as its rail numbers it: from the top, at the front, card heights of old', () => {
+    const plan = buildSetupPlan({
+      nodes: [
+        node({
+          id: 'old',
+          type: 'rack',
+          name: 'Old rack',
+          details: { rack_size: 8, rack_style: 'classic', rack_numbering: 'bottom', rack_items: [{ id: 'p', kind: 'blank', position: 0, units: 1 }] },
+        }),
+        // A server of old takes 2U; its rear face is not something a classic rack has.
+        node({ id: 'srv', type: 'server', name: 'Server', parent_id: 'old', details: { rack_position: 1, rack_face: 'rear' } }),
+        // No row stored: the card stands in the fourth row (40 px header, 90 px per unit); a UPS of old takes 4U.
+        node({ id: 'ups', type: 'ups', name: 'UPS', parent_id: 'old', y: 40 + 3 * 90, details: {} }),
+      ],
+      links: [],
+      services: [],
+    });
+    const rack = section(plan, 'rack:old');
+
+    expect(rack.intro).toBe(
+      'Old rack, 8U. Units are numbered from the top, as on the rail of the classic rack. Work from the bottom up, heaviest first.',
+    );
+    expect(rack.steps).toEqual([
+      { id: 'rack:old:ups', text: 'Mount UPS at U4–U7.' },
+      { id: 'rack:old:srv', text: 'Mount Server at U2–U3.' },
+    ]);
+  });
+
+  it('gives each rack its own section and names what does not fit', () => {
+    const plan = buildSetupPlan({
+      nodes: [
+        node({ id: 'a', type: 'rack', name: 'Rack A', details: { rack_size: 2, rack_width: 10 } }),
+        node({
+          id: 'b',
+          type: 'rack',
+          name: 'Rack B',
+          details: { rack_items: [{ id: 'x', kind: 'blank', position: 3, units: 1, label: 'Spare', face: 'rear' }] },
+        }),
+        node({ id: 'empty', type: 'rack', name: 'Empty', details: {} }),
+        node({ id: 's1', type: 'server', name: 'One', parent_id: 'a', details: {} }),
+        node({ id: 's2', type: 'server', name: 'Two', parent_id: 'a', details: {} }),
+      ],
+      links: [],
+      services: [],
+    });
+
+    expect(plan.filter(entry => entry.id.startsWith('rack:')).map(entry => [entry.id, entry.title])).toEqual([
+      ['rack:a', 'Mount Rack A'],
+      ['rack:b', 'Mount Rack B'],
+    ]);
+    const a = section(plan, 'rack:a');
+    expect(a.intro).toMatch(/^Rack A, 2U, 10-inch\./);
+    expect(texts(a)).toEqual(['Mount One at U1–U2, at the front.']);
+    expect(a.warning).toBe('No room is left in Rack A for Two.');
+    expect(texts(section(plan, 'rack:b'))).toEqual(['Fit a blanking panel, Spare, at U21, at the rear.']);
   });
 
   it('puts the work in the order it is done', () => {

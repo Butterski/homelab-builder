@@ -59,6 +59,19 @@ describe('computeSites', () => {
     expect(sites.map(site => site.anchorId)).toEqual(['modem']);
   });
 
+  it('counts a rack and what is in it as one site, cabled or not', () => {
+    const nodes = [
+      node('rack', 'rack'),
+      { ...node('server-2', 'server_v2'), parent_id: 'rack' },
+      { ...node('server-1', 'server_v2'), parent_id: 'rack' },
+      node('elsewhere', 'server_v2'),
+    ];
+    expect(computeSites(nodes, [])).toEqual([
+      { id: 'elsewhere', anchorId: 'elsewhere', name: 'Site 1', nodeIds: ['elsewhere'] },
+      { id: 'server-1', anchorId: 'server-1', name: 'Site 2', nodeIds: ['rack', 'server-1', 'server-2'] },
+    ]);
+  });
+
   it('anchors on the first router by name without an Internet node', () => {
     const nodes = [node('fw', 'firewall'), node('r2', 'router'), node('r1', 'router')];
     const sites = computeSites(nodes, [cable('fw', 'r2'), cable('r2', 'r1')]);
@@ -87,6 +100,18 @@ describe('sitesToOutline', () => {
       device.id === 'router-b' ? { ...device, details: { site_name: 'Cabin' } } : device,
     );
     expect(sitesToOutline(renamed, edges).map(site => site.name)).toEqual(['Site 1', 'Cabin']);
+  });
+
+  it('joins two sites when their routers are mounted in one rack, with the same cables', () => {
+    const nodes = [...twoSites, node('rack', 'rack')];
+    expect(sitesToOutline(nodes, edges)).toHaveLength(2);
+    const racked = nodes.map(device =>
+      device.id === 'router-a' || device.id === 'router-b' ? { ...device, parent_id: 'rack' } : device,
+    );
+    expect(sitesToOutline(racked, edges)).toEqual([]);
+    expect(computeSites(racked, edges).map(site => site.nodeIds)).toEqual([
+      ['rack', 'router-a', 'router-b', 'switch-a', 'switch-b'],
+    ]);
   });
 
   it('outlines nothing with one site', () => {

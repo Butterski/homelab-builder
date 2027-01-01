@@ -8,6 +8,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/gaming"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/Butterski/homelab-builder/backend/internal/wiring"
 )
 
@@ -126,7 +127,7 @@ var derivedDetailKeys = map[string]bool{
 	"wan_ip": true, "lan_gateway_ip": true, "lan_subnet": true, "interfaces": true,
 	"virtual_network": true, "address_mode": true, "rack_position": true,
 	"dhcp_pool": true, "port_networks": true, "power_load": true, "poe_load": true,
-	"iface_addresses": true, "ipv6": true,
+	"iface_addresses": true, "ipv6": true, "rack_face": true, "rack_half": true,
 }
 
 // storedGame reads the game settings of a stored guest.
@@ -192,7 +193,7 @@ func DiffBuilds(before, after *models.Build) ProposalDiff {
 			diff.Nodes.Added = append(diff.Nodes.Added, describeNode(node))
 			continue
 		}
-		if changes := nodeChanges(previous, node, names); len(changes) > 0 {
+		if changes := nodeChanges(previous, node, names, beforeNodes, afterNodes); len(changes) > 0 {
 			entry := describeNode(node)
 			entry.Changes = changes
 			diff.Nodes.Changed = append(diff.Nodes.Changed, entry)
@@ -289,7 +290,26 @@ func describeNode(node models.Node) NodeDiff {
 	return entry
 }
 
-func nodeChanges(before, after models.Node, names map[string]string) []FieldChange {
+// rackPlace says where a mounted device sits, as printed on its rack
+// ("U12–U13, front"); "" when it has no unit yet.
+func rackPlace(node models.Node, rackNode models.Node) string {
+	rackDetails, _ := detailsMap(rackNode.Details)
+	details, _ := detailsMap(node.Details)
+	spec := rack.SpecOf(rackDetails)
+	m := rack.MountOf(node.Type, details, spec.Style)
+	if m.Slot == nil {
+		return ""
+	}
+	place := rack.UnitLabel(spec, *m.Slot, m.Units)
+	if m.Side != "" {
+		place += ", " + m.Side + " channel"
+	} else if m.Half != "" {
+		place += ", " + m.Half + " half"
+	}
+	return place + ", " + m.Face
+}
+
+func nodeChanges(before, after models.Node, names map[string]string, beforeNodes, afterNodes map[string]models.Node) []FieldChange {
 	changes := []FieldChange{}
 	if before.Name != after.Name {
 		changes = append(changes, FieldChange{Field: "name", Before: before.Name, After: after.Name})
@@ -306,6 +326,11 @@ func nodeChanges(before, after models.Node, names map[string]string) []FieldChan
 	}
 	if beforeParent != afterParent {
 		changes = append(changes, FieldChange{Field: "rack", Before: nameOrNil(names, beforeParent), After: nameOrNil(names, afterParent)})
+	} else if afterParent != "" {
+		// Inside a rack the x/y follow the unit; the unit is the change.
+		if was, now := rackPlace(before, beforeNodes[beforeParent]), rackPlace(after, afterNodes[afterParent]); was != now {
+			changes = append(changes, FieldChange{Field: "rack_position", Before: was, After: now})
+		}
 	} else if before.X != after.X || before.Y != after.Y {
 		changes = append(changes, FieldChange{
 			Field:  "position",

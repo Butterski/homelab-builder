@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/Butterski/homelab-builder/backend/internal/services"
 )
 
@@ -26,8 +27,10 @@ func buildOutline(build *models.Build) (string, bool) {
 		return "", false
 	}
 	names := make(map[string]string, len(input.Nodes))
+	byID := make(map[string]services.NodeDTO, len(input.Nodes))
 	for _, node := range input.Nodes {
 		names[node.ID] = node.Name
+		byID[node.ID] = node
 	}
 	var outline strings.Builder
 	fmt.Fprintf(&outline, "<build_outline revision=\"%d\">\n", build.Revision)
@@ -37,8 +40,17 @@ func buildOutline(build *models.Build) (string, bool) {
 			ip = "-"
 		}
 		fmt.Fprintf(&outline, "%s %s %q ip %s", node.ID, node.Type, node.Name, ip)
-		if node.ParentID != nil {
-			fmt.Fprintf(&outline, " in rack %q", names[*node.ParentID])
+		if parent, ok := byID[derefString(node.ParentID)]; ok && parent.Type == "rack" {
+			spec := rack.SpecOf(parent.Details)
+			fmt.Fprintf(&outline, " in rack %q", parent.Name)
+			if spec.Style == rack.StyleClassic {
+				outline.WriteString(" (classic)")
+			}
+			if m := rack.MountOf(node.Type, node.Details, spec.Style); m.Side != "" {
+				fmt.Fprintf(&outline, " %s channel", m.Side)
+			} else if m.Slot != nil {
+				fmt.Fprintf(&outline, " %s", rack.UnitLabel(spec, *m.Slot, m.Units))
+			}
 		}
 		if len(node.VMs) > 0 {
 			guests := make([]string, 0, maxOutlineGuests)

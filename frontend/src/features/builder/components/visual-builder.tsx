@@ -10,9 +10,13 @@ import {
   ReactFlowProvider,
   Panel,
   ConnectionMode,
+  ControlButton,
+  useStore,
   useStoreApi,
+  type ReactFlowState,
 } from '@xyflow/react';
 import { toast } from 'sonner';
+import { Maximize } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import type { EventData, Step } from 'react-joyride';
 import { useBuilderStore } from '../store/builder-store';
@@ -23,14 +27,8 @@ import { saveErrorMessage } from '../lib/save-state';
 import { ProjectMenu } from './project-menu';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { HardwareToolbox } from './hardware-toolbox';
-import { HardwareNode as HardwareNodeComponent } from './hardware-node';
-import { RackNode } from './rack-node';
-import {
-  RACK_U_HEIGHT_PX,
-  RACK_HEADER_PX,
-  RACK_RAIL_WIDTH,
-  DEFAULT_DEVICE_U,
-} from './rack-node-constants';
+import { FAR_ZOOM, HardwareNode as HardwareNodeComponent } from './hardware-node';
+import { RackCardNode } from './classic-rack-node';
 import { CanvasSideColumn } from './canvas-side-column';
 import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
 import { withPowerCablesHidden } from '../lib/simple-mode';
@@ -43,7 +41,6 @@ import {
   canNodeBeNested,
   canNodeHostNested,
   canNodeHostVMs,
-  isFloorNode,
 } from '../../../lib/hardware-config';
 import { checkConnection, type LinkEnd } from '../lib/connection-rules';
 import { getNodePortCount } from '../lib/port-count';
@@ -73,6 +70,7 @@ import { ProposalEdge } from './proposal-edge';
 import { ProposalReviewBar } from './proposal-review-bar';
 import { ProposalReviewPanel } from './proposal-review-panel';
 import { SidePanelShell } from './side-panel-shell';
+import { RackViewHost } from './rack-view/rack-view-pane';
 import { useProposals } from '../hooks/use-proposals';
 import { AssistantActivityPill } from '../../assistant/components/activity-pill';
 import { AssistantLauncher } from '../../assistant/components/assistant-launcher';
@@ -92,8 +90,25 @@ import { useTableViewPanel } from '../../table-view/store/table-view-panel';
 import { useBackupsPanel } from '../../backups/store/backups-panel';
 import { usePasteImportPanel } from '../../imports/store/paste-import-panel';
 import { sitesToOutline } from '../lib/sites';
-import { freeRackSlot, rackFills, rackUnitsOf } from '../lib/rack-slots';
+import {
+  RACK_ITEM_KINDS,
+  classicSlotAt,
+  deviceUnitsOf,
+  isClassicMountable,
+  isClassicRack,
+  isRackItemKind,
+  isRackable,
+  rackSpecOf,
+  unitLabel,
+} from '../lib/rack/geometry';
+import { dropTarget, type RackDrop } from '../lib/rack/drop';
+import { classicFreeSlot, classicPlacedDetails, placedDetails } from '../lib/rack/edits';
+import { cabledHandles, issueLevels, rackCanvas, type RackView } from '../lib/rack/view';
+import { portInfoOf, shelvedDevices, type OnShelf, type PortInfo } from './rack-art-data';
+import { RACK_ITEM_DRAG, libraryDrag, noteLibraryDrag } from '../lib/rack/library-drag';
 import { cableBadges, withCableBadges } from '../lib/cable-badges';
+import { rackedEnds, withRackCables } from '../lib/rack/cables';
+import { onNodePointerIn, onNodePointerOut } from '../lib/hovered-node';
 import { wanDevices } from '../lib/wan';
 import { PathBar } from './path-bar';
 import { BlastRadiusBar } from './blast-radius-bar';
@@ -166,10 +181,13 @@ type NetworkZoneData = {
   accent: string;
   opacity: number;
   path: string;
+  /** Zones whose corners meet (two zones around one rack) put their labels one under another: this one's row. */
+  labelRow: number;
 };
 
 const NETWORK_ZONE_KEYS: Array<keyof NetworkZoneData> = [
   'kind',
+  'labelRow',
   'path',
   'width',
   'height',
@@ -200,13 +218,35 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
         <path className="network-zone-fill" d={data.path} />
         <path className="network-zone-outline" d={data.path} />
       </svg>
-      <div className="network-zone-node-label">
+    </div>
+  );
+  // The zones are worked out again whenever a card moves; most come out the same.
+}, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
+
+/**
+ * A zone's label, in a layer of its own over the cards and racks, so no rack
+ * hides it at any zoom. The first label of zones whose corners meet sits
+ * inside the outline's top-left corner; each further one is a row above the
+ * outline, so none covers another or what the zone holds.
+ */
+const NetworkZoneLabel = React.memo(function NetworkZoneLabel({ data }: { data: NetworkZoneData }) {
+  return (
+    <div
+      className={`network-zone-node network-zone-${data.kind}`}
+      style={
+        {
+          width: data.width,
+          '--network-zone-accent': data.accent,
+          '--zone-label-row': data.labelRow,
+        } as React.CSSProperties
+      }
+    >
+      <div className={data.labelRow > 0 ? 'network-zone-node-label network-zone-label-above' : 'network-zone-node-label'}>
         <span>{data.label}</span>
         <strong>{data.subLabel}</strong>
       </div>
     </div>
   );
-  // The zones are worked out again whenever a card moves; most come out the same.
 }, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
 
 /** What the toolbox and the service list put on a drag. */
@@ -225,16 +265,62 @@ const LAYOUT_GLIDE_MS = 450;
 
 const px = (value: number) => `${Math.round(value)}px` as const;
 
-/**
- * The slot a device dropped `relY` below the top of a rack's slots goes to: the
- * nearest one where it covers no other device.
- */
-function rackSlotAt(rackId: string, movingId: string | null, relY: number, units: number): number {
-  const { hardwareNodes } = useBuilderStore.getState();
-  const rack = hardwareNodes.find(node => node.id === rackId);
-  const wanted = Math.max(0, Math.round(relY / RACK_U_HEIGHT_PX));
-  return rack ? freeRackSlot(hardwareNodes, rack, movingId, wanted, units) : wanted;
+/** A rack under a point of the canvas, what is mounted in it, and the point relative to it. */
+type RackHit = { rack: HardwareNode; devices: HardwareNode[]; at: { x: number; y: number } };
+
+/** The rack under a point of the canvas. */
+function rackAtPoint(point: { x: number; y: number }): RackHit | null {
+  const { nodes, hardwareNodes } = useBuilderStore.getState();
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    const node = nodes[index];
+    if (node.type !== 'rack') continue;
+    const at = { x: point.x - node.position.x, y: point.y - node.position.y };
+    if (at.x < 0 || at.y < 0 || at.x > Number(node.style?.width) || at.y > Number(node.style?.height)) continue;
+    const rack = hardwareNodes.find(device => device.id === node.id);
+    if (!rack) continue;
+    return { rack, devices: hardwareNodes.filter(device => device.parent_id === rack.id), at };
+  }
+  return null;
 }
+
+/** Where a pointer event is on the screen. */
+function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } {
+  if ('touches' in event) {
+    const touch = event.touches[0] ?? event.changedTouches[0];
+    return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+  }
+  return { x: event.clientX, y: event.clientY };
+}
+
+/**
+ * Where a card whose top is at `top` (on the canvas) lands in a classic rack:
+ * the nearest free row to the one under its top, as the classic rack placed it
+ * (on top of another card when the rack is full).
+ */
+function classicDrop(
+  hit: RackHit,
+  device: Pick<HardwareNode, 'type' | 'details'> & { id?: string },
+  top: number,
+): RackDrop | null {
+  if (!isClassicMountable(device.type)) return null;
+  const units = deviceUnitsOf(device.type, device.details, 'classic');
+  const { hardwareNodes } = useBuilderStore.getState();
+  const slot = classicFreeSlot(hardwareNodes, hit.rack, device.id ?? null, classicSlotAt(top - hit.rack.y), units);
+  return {
+    rackId: hit.rack.id,
+    deviceId: device.id ?? null,
+    face: 'front',
+    slot,
+    half: null,
+    side: null,
+    units,
+    fits: true,
+    label: unitLabel(rackSpecOf(hit.rack.details), slot, units),
+  };
+}
+
+/** What a toast says when a rack has no room: "No free 2U at the front in Main rack." */
+const noRoom = (drop: RackDrop, rackName: string) => drop.reason ?? `${drop.label} in ${rackName}.`;
 
 /** Cards snap to this grid; one array, so React Flow is not handed a new one on every render. */
 const SNAP_GRID: [number, number] = [20, 20];
@@ -245,27 +331,58 @@ const DEFAULT_EDGE_OPTIONS = {
   style: { stroke: '#3F3F46', strokeWidth: 2 },
 };
 
-const drawnNodes = new WeakMap<ReactFlowNode, { marks: string; data: ReactFlowNode['data']; node: ReactFlowNode }>();
+const drawnNodes = new WeakMap<
+  ReactFlowNode,
+  { marks: string; data: ReactFlowNode['data']; fixed: boolean; node: ReactFlowNode }
+>();
 /**
  * What a card is drawn with beside its device: whether the interface is simple,
- * whether the device is the one cabled to the provider, and for a rack the
- * units and heat of what is mounted in it. Worked out once per graph by the
- * canvas, so no card reads the whole graph or the builder store.
+ * whether the device is the one cabled to the provider; for a rack what it
+ * shows of what is mounted in it (rackView); for a mounted device the width of
+ * its rack, whether it clashes, its cabled handles and its worst issue. Worked
+ * out once per graph by the canvas, so no card reads the whole graph or the
+ * builder store.
  */
-type CardContext = { simpleMode: boolean; isLine: boolean; usedU: number; heatBtu: number };
+type CardContext = {
+  simpleMode: boolean;
+  isLine: boolean;
+  rackView?: RackView;
+  rackWidth?: 19 | 10;
+  clash?: boolean;
+  cabled?: string;
+  issue?: 'error' | 'warning';
+  /** For a mounted device: what is plugged into its handles (its port tooltips). */
+  portInfo?: PortInfo;
+  /** For a mounted device: it stands on a shelf. */
+  shelf?: OnShelf;
+  /** A card in a classic rack: the units it is capped to. */
+  classicUnits?: number;
+};
 
 const drawnData = new WeakMap<object, { context: CardContext; data: ReactFlowNode['data'] }>();
 
 const sameContext = (a: CardContext, b: CardContext) =>
-  a.simpleMode === b.simpleMode && a.isLine === b.isLine && a.usedU === b.usedU && a.heatBtu === b.heatBtu;
+  a.simpleMode === b.simpleMode &&
+  a.isLine === b.isLine &&
+  a.rackView?.key === b.rackView?.key &&
+  a.rackWidth === b.rackWidth &&
+  a.clash === b.clash &&
+  a.cabled === b.cabled &&
+  a.issue === b.issue &&
+  a.portInfo?.key === b.portInfo?.key &&
+  a.shelf === b.shelf &&
+  a.classicUnits === b.classicUnits;
+
+/** Whether the canvas is zoomed out so far that cards are drawn far (FAR_ZOOM). */
+const zoomedFarOut = (state: ReactFlowState) => state.transform[2] < FAR_ZOOM;
 
 /**
  * What React Flow is given for a node of the store, with the classes that mark
  * it. A node that did not change gets the object it got before, and a node
  * that only moved keeps its `data`: a drag moves one card, and the cards that
- * stay must not render (pitfall 42).
+ * stay must not render (pitfall 42). A `fixed` node cannot be dragged.
  */
-function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): ReactFlowNode {
+function drawnNode(node: ReactFlowNode, marks: string, context: CardContext, fixed: boolean): ReactFlowNode {
   let entry = drawnData.get(node.data);
   if (!entry || !sameContext(entry.context, context)) {
     entry = {
@@ -280,7 +397,7 @@ function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): Re
   }
   const data = entry.data;
   const drawn = drawnNodes.get(node);
-  if (drawn && drawn.marks === marks && drawn.data === data) return drawn.node;
+  if (drawn && drawn.marks === marks && drawn.data === data && drawn.fixed === fixed) return drawn.node;
 
   // A device a proposal removes stays visible behind what takes its place.
   const removed = (node.data as { proposalDiff?: string }).proposalDiff === 'removed';
@@ -289,8 +406,9 @@ function drawnNode(node: ReactFlowNode, marks: string, context: CardContext): Re
     ...(marks ? { className: marks } : {}),
     data,
     zIndex: node.type === 'rack' ? 10 : removed ? 15 : 20,
+    ...(fixed ? { draggable: false } : {}),
   };
-  drawnNodes.set(node, { marks, data, node: flowNode });
+  drawnNodes.set(node, { marks, data, fixed, node: flowNode });
   return flowNode;
 }
 
@@ -346,7 +464,7 @@ function paddingClearOfPanels(canvas: HTMLElement | null, margin = 0) {
 
 const nodeTypes: NodeTypes = {
   hardware: HardwareNodeComponent,
-  rack: RackNode,
+  rack: RackCardNode,
 };
 
 const edgeTypes = {
@@ -399,7 +517,8 @@ const ShortcutHints = React.memo(function ShortcutHints() {
   return (
     <div
       id="shortcut-hints"
-      className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 select-none items-center gap-4 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground sm:flex"
+      // index.css hides it on a canvas too narrow for it beside the zoom buttons.
+      className="pointer-events-none absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 select-none items-center gap-4 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-muted-foreground"
     >
       {/* Spaced apart, no separators: each key over what it does. */}
       {shortcuts.map((sh: Shortcut) => (
@@ -460,12 +579,13 @@ const Flow = React.memo(function Flow() {
     op(elem, {
       backgroundColor: 'transparent',
       filter: (node: HTMLElement) => {
-        // Hide panels, controls, shortcuts, and dashboard
+        // Hide panels, controls, shortcuts, the pills above cards, and dashboard
         if (
           node.classList &&
           (node.classList.contains('react-flow__panel') ||
             node.classList.contains('react-flow__controls') ||
             node.classList.contains('react-flow__attribution') ||
+            node.classList.contains('react-flow__node-toolbar') ||
             node.id === 'shortcut-hints' ||
             node.getAttribute('data-hide-export') === 'true')
         ) {
@@ -602,11 +722,29 @@ const Flow = React.memo(function Flow() {
   // What cables and cards show of the graph around them, worked out once per
   // graph here: a drag changes neither, and no cable or card scans the graph.
   const badges = useMemo(() => cableBadges(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
+  const racked = useMemo(() => rackedEnds(canvasHardware), [canvasHardware]);
   const drawnEdges = useMemo(
-    () => withCableBadges(simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges, badges),
-    [canvasEdges, simpleMode, badges],
+    () =>
+      withRackCables(
+        withCableBadges(simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges, badges),
+        racked,
+      ),
+    [canvasEdges, simpleMode, badges, racked],
   );
-  const racks = useMemo(() => rackFills(canvasHardware), [canvasHardware]);
+  // What rack cards and the panels in them show, once per graph; cabled ports once per array of cables.
+  // A device a proposal removes stands as a ghost: drawn, but not counted in its rack.
+  const farOut = useStore(zoomedFarOut);
+  const racks = useMemo(() => {
+    const removed = new Set(
+      (previewNodes ?? []).filter(node => node.data.proposalDiff === 'removed').map(node => node.id),
+    );
+    return rackCanvas(canvasHardware, removed);
+  }, [canvasHardware, previewNodes]);
+  const cabled = useMemo(() => cabledHandles(canvasEdges), [canvasEdges]);
+  const portInfo = useMemo(() => portInfoOf(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
+  const shelved = useMemo(() => shelvedDevices(canvasHardware), [canvasHardware]);
+  const previewIssues = useBuilderStore(state => state.proposalPreview?.validationIssues);
+  const issues = useMemo(() => issueLevels(previewIssues ?? validationIssues), [previewIssues, validationIssues]);
   const lineIds = useMemo(() => {
     const ids = new Set<string>();
     for (const device of wanDevices(canvasHardware, canvasEdges)) ids.add(device.id);
@@ -781,12 +919,14 @@ const Flow = React.memo(function Flow() {
       let maxX = -Infinity;
       let maxY = -Infinity;
 
-      members.forEach(node => {
+      members.forEach(member => {
+        // A device in a rack counts with its rack's frame: the rack is drawn
+        // over the zone, so an outline (and its label) inside it would be hidden.
+        const rack = member.parentId ? reactFlowById.get(member.parentId) : undefined;
+        const node = rack ?? member;
         const size = getNodeSize(node);
-        // A device in a rack is positioned relative to the rack.
-        const rack = node.parentId ? reactFlowById.get(node.parentId) : undefined;
-        const x = node.position.x + (rack?.position.x ?? 0) - padding;
-        const y = node.position.y + (rack?.position.y ?? 0) - padding;
+        const x = node.position.x - padding;
+        const y = node.position.y - padding;
         const width = size.width + padding * 2;
         const height = size.height + padding * 2;
 
@@ -814,6 +954,7 @@ const Flow = React.memo(function Flow() {
           accent,
           opacity: visualPreferences.zoneOpacity,
           path,
+          labelRow: 0,
         },
         selectable: false,
         draggable: false,
@@ -914,6 +1055,15 @@ const Flow = React.memo(function Flow() {
       zoneNodes.unshift(...siteZones);
     }
 
+    // Labels sit at a zone's top-left corner: of zones whose corners meet, each
+    // later one puts its label a row lower, so none hides another.
+    zoneNodes.forEach((zone, index) => {
+      const row = zoneNodes
+        .slice(0, index)
+        .filter(other => Math.abs(other.position.x - zone.position.x) < 24 && Math.abs(other.position.y - zone.position.y) < 24).length;
+      if (row > 0) zone.data = { ...zone.data, labelRow: row };
+    });
+
     return zoneNodes;
   }, [
     canvasNodes,
@@ -957,16 +1107,33 @@ const Flow = React.memo(function Flow() {
         ]
           .filter(Boolean)
           .join(' '),
-        {
-          simpleMode,
-          isLine: lineIds.has(node.id),
-          usedU: racks.get(node.id)?.usedU ?? 0,
-          heatBtu: racks.get(node.id)?.heatBtu ?? 0,
-        },
+        cardContext(node.id),
+        // Far out a unit is a few screen pixels: a panel is moved in the rack view, not here.
+        farOut && racks.panels.has(node.id),
       ),
     );
     return sameListAsBefore(canvasNodes, drawn);
-  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks]);
+
+    function cardContext(nodeId: string): CardContext {
+      const rackView = racks.racks.get(nodeId);
+      if (rackView) return { simpleMode, isLine: false, rackView };
+      const panel = racks.panels.get(nodeId);
+      const context: CardContext = { simpleMode, isLine: lineIds.has(nodeId) };
+      const classicUnits = racks.classicCards.get(nodeId);
+      if (classicUnits !== undefined) return { ...context, classicUnits };
+      if (!panel) return context;
+      const issue = issues.get(nodeId);
+      return {
+        ...context,
+        rackWidth: panel.rackWidth,
+        clash: panel.clash,
+        cabled: cabled.get(nodeId) ?? '',
+        portInfo: portInfo.get(nodeId),
+        shelf: shelved.get(nodeId),
+        ...(issue ? { issue } : {}),
+      };
+    }
+  }, [canvasNodes, glowing, assistantFocus, pathHops, blast, simpleMode, lineIds, racks, cabled, portInfo, shelved, issues, farOut]);
 
   // Always reload on open: the store may still hold an older revision of this
   // build (renamed or edited elsewhere), and saves from a stale revision are rejected.
@@ -1244,9 +1411,40 @@ const Flow = React.memo(function Flow() {
           return;
         }
 
+        // An accessory picked in a rack goes, not the rack.
+        const picked = useBuilderStore.getState().selectedRackItem;
+        if (picked) {
+          e.preventDefault();
+          useBuilderStore.getState().removeRackItem(picked.rackId, picked.itemId);
+          return;
+        }
+
         if (selectedNodeId) {
           e.preventDefault();
           removeHardware(selectedNodeId);
+          return;
+        }
+      }
+
+      // A mounted device moves by units, to the next free ones above or below
+      // it: one press, one move and one undo step. Keys meant for an open menu
+      // or list are theirs; React Flow handles the key on a card first.
+      const fromCard = e.target instanceof Element && !!e.target.closest('.react-flow__node');
+      const fromMenu = e.target instanceof Element && !!e.target.closest('[role="menu"], [role="listbox"]');
+      if (
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+        selectedNodeId &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !fromMenu &&
+        (!e.defaultPrevented || fromCard)
+      ) {
+        const store = useBuilderStore.getState();
+        if (store.hardwareNodes.some(node => node.id === selectedNodeId && node.parent_id)) {
+          e.preventDefault();
+          if (e.repeat) return;
+          const error = store.moveInRack(selectedNodeId, e.key === 'ArrowUp' ? 'up' : 'down');
+          if (error) toast.info(error);
           return;
         }
       }
@@ -1290,27 +1488,88 @@ const Flow = React.memo(function Flow() {
     deleteElements,
   ]);
 
-  const onDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
+  // Something from the library over a rack: the units it would take are outlined.
+  const onDragOver = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const store = useBuilderStore.getState();
+      const drag = libraryDrag();
+      const hit = drag && !store.proposalPreview ? rackAtPoint(screenToFlowPosition({ x: event.clientX, y: event.clientY })) : null;
+      // A classic rack draws no preview, as before.
+      if (!drag || !hit || isClassicRack(hit.rack.details)) {
+        store.setRackDrop(null);
+        return;
+      }
+      store.setRackDrop(
+        dropTarget(
+          hit.rack,
+          hit.devices,
+          hit.at,
+          drag.kind === 'item'
+            ? { kind: 'item', item: drag.itemKind, units: RACK_ITEM_KINDS[drag.itemKind].units }
+            : { kind: 'device', type: drag.type, details: drag.details },
+        ),
+      );
+    },
+    [screenToFlowPosition],
+  );
+
+  const onDragLeave = useCallback((event: React.DragEvent) => {
+    const into = event.relatedTarget;
+    if (into instanceof globalThis.Node && reactFlowWrapper.current?.contains(into)) return;
+    useBuilderStore.getState().setRackDrop(null);
   }, []);
 
   const onDrop = useCallback(
     (event: React.DragEvent) => {
       event.preventDefault();
-      if (useBuilderStore.getState().proposalPreview) return;
+      const store = useBuilderStore.getState();
+      store.setRackDrop(null);
+      noteLibraryDrag(null);
+      if (store.proposalPreview) return;
 
       const position = screenToFlowPosition({
         x: event.clientX,
         y: event.clientY,
       });
+      const hit = rackAtPoint(position);
+      // The device under the pointer, not the rack it is mounted in.
+      const host = getIntersectingNodes({ x: position.x, y: position.y, width: 1, height: 1 })
+        .filter(n => n.type === 'hardware')
+        .at(-1);
 
-      const intersecting = getIntersectingNodes({
-        x: position.x,
-        y: position.y,
-        width: 1,
-        height: 1,
-      });
+      // An accessory from the library goes into the units of a rack.
+      const itemText = event.dataTransfer.getData(RACK_ITEM_DRAG);
+      if (itemText) {
+        let item: { kind?: unknown; ports?: unknown } = {};
+        try {
+          item = JSON.parse(itemText);
+        } catch (e) {
+          console.error('Failed to parse drop data', e);
+        }
+        if (!isRackItemKind(item.kind)) return;
+        if (!hit) {
+          toast.info('Drop an accessory onto a rack');
+          return;
+        }
+        if (isClassicRack(hit.rack.details)) {
+          toast.info(`${hit.rack.name} is a classic rack, which has no accessories. Redraw it to scale first.`);
+          return;
+        }
+        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'item', item: item.kind, units: RACK_ITEM_KINDS[item.kind].units });
+        if (!drop?.fits) {
+          toast.error(drop ? noRoom(drop, hit.rack.name) : `There is no room for it in ${hit.rack.name}.`);
+          return;
+        }
+        const error = store.addRackItem(hit.rack.id, item.kind, {
+          slot: drop.slot,
+          face: drop.face,
+          ...(typeof item.ports === 'number' ? { ports: item.ports } : {}),
+        });
+        if (error) toast.error(error);
+        return;
+      }
 
       let data: CanvasDropData | null = null;
       const dataStr = event.dataTransfer.getData('application/reactflow-data');
@@ -1330,14 +1589,30 @@ const Flow = React.memo(function Flow() {
 
       const isServiceDrag = event.dataTransfer.getData('service-drag') === 'true';
 
-      // Dropped on a rack: a device is mounted in it.
-      const rackTarget = intersecting.find(n => n.type === 'rack');
+      // A device dropped on a rack is mounted in the free units nearest the
+      // pointer; when there are none it is not added.
+      const mountAt = (deviceType: HardwareType, details: HardwareNode['details']) => {
+        if (!hit || isServiceDrag) return null;
+        // A classic rack takes it at the nearest free row to where it was dropped, as before.
+        if (isClassicRack(hit.rack.details)) {
+          const drop = classicDrop(hit, { type: deviceType, details }, position.y);
+          if (!drop) return null;
+          return {
+            parent_id: hit.rack.id,
+            details: { ...classicPlacedDetails(details, drop.slot), rack_units: drop.units },
+          };
+        }
+        if (!isRackable(deviceType)) return null;
+        const drop = dropTarget(hit.rack, hit.devices, hit.at, { kind: 'device', type: deviceType, details, name: data.name });
+        if (!drop) return null;
+        if (!drop.fits) return { refused: noRoom(drop, hit.rack.name) };
+        return { parent_id: hit.rack.id, details: placedDetails(details, drop) };
+      };
 
       // Something the owner has. A component goes into the machine it is
       // dropped on; a device becomes a node that is that machine, once.
       if (data.inventory) {
         if (data.inventory.kind !== 'device') {
-          const host = intersecting.find(n => n.type === 'hardware');
           const result = installComponent(host?.id ?? '', {
             id: randomUUID(),
             type: data.type,
@@ -1348,63 +1623,19 @@ const Flow = React.memo(function Flow() {
           (result.ok ? toast.success : toast.error)(result.message);
           return;
         }
-        const deviceType = data.type as HardwareType;
-        const rack =
-          rackTarget && deviceType !== 'rack' && !isFloorNode(deviceType) ? rackTarget : undefined;
-        const units = data.details.rack_units || DEFAULT_DEVICE_U[data.type] || 1;
-        const uSlot = rack ? rackSlotAt(rack.id, null, position.y - rack.position.y - RACK_HEADER_PX, units) : 0;
-        const result = rack
-          ? placeDevice(
-              data,
-              { x: RACK_RAIL_WIDTH, y: RACK_HEADER_PX + uSlot * RACK_U_HEIGHT_PX },
-              {
-                parent_id: rack.id,
-                details: {
-                  ...data.details,
-                  rack_units: units,
-                  rack_position: uSlot,
-                },
-              },
-            )
-          : placeDevice(data, position);
+        const mounted = mountAt(data.type as HardwareType, data.details);
+        if (mounted && 'refused' in mounted) {
+          toast.error(mounted.refused);
+          return;
+        }
+        const result = placeDevice(data, position, mounted ?? {});
         if (!result.ok) toast.info(result.message);
         return;
       }
 
-      if (rackTarget && data.type !== 'rack' && !isFloorNode(data.type) && !isServiceDrag) {
-        // Calculate the U-slot position based on drop position within the rack
-        const relY = position.y - rackTarget.position.y - RACK_HEADER_PX;
-        const deviceU = data.details?.rack_units || DEFAULT_DEVICE_U[data.type] || 1;
-        const uSlot = rackSlotAt(rackTarget.id, null, relY, deviceU);
-
-        const newNode: HardwareNode = {
-          id: randomUUID(),
-          type: data.type,
-          name: data.name || `New ${data.type}`,
-          // Position relative to rack, snapped to U-slot grid
-          x: RACK_RAIL_WIDTH,
-          y: RACK_HEADER_PX + uSlot * RACK_U_HEIGHT_PX,
-          details: {
-            ...(data.details || {}),
-            rack_units: deviceU,
-            rack_position: uSlot,
-          },
-          internal_components: data.internal_components || [],
-          vms: data.vms || [],
-          power_draw: data.power_draw,
-          parent_id: rackTarget.id,
-        };
-        addHardware(withFreshChildIds(newNode));
-        return;
-      }
-
-      const targetNode = intersecting[0];
-
       if (isServiceDrag) {
-        if (targetNode && targetNode.type === 'hardware') {
-          const targetHardware = useBuilderStore
-            .getState()
-            .hardwareNodes.find(node => node.id === targetNode.id);
+        if (host) {
+          const targetHardware = store.hardwareNodes.find(node => node.id === host.id);
           if (!targetHardware || !canNodeHostVMs(targetHardware.type)) {
             toast.error(
               'Services can only be placed on compute nodes such as servers, NAS devices, PCs, or SBCs, or on a router.',
@@ -1415,7 +1646,7 @@ const Flow = React.memo(function Flow() {
           const cpuVal = data.details?.cpu ? Number(data.details.cpu) : undefined;
           const ramVal = data.details?.ram ? Number(data.details.ram) : undefined;
 
-          addVM(targetNode.id, {
+          addVM(host.id, {
             id: randomUUID(),
             name: data.name ?? '',
             type: 'container',
@@ -1433,12 +1664,11 @@ const Flow = React.memo(function Flow() {
         return;
       }
 
-      if (targetNode && targetNode.type === 'hardware') {
-        const targetType = targetNode.data?.type as HardwareType | undefined;
-        const canHost = targetType ? canNodeHostNested(targetType) : false;
-
-        if (canHost && canNodeBeNested(data.type)) {
-          addInternalComponent(targetNode.id, {
+      // A part goes into the device it is dropped on, mounted or not.
+      if (canNodeBeNested(data.type)) {
+        const targetType = host?.data?.type as HardwareType | undefined;
+        if (host && targetType && canNodeHostNested(targetType)) {
+          addInternalComponent(host.id, {
             id: randomUUID(),
             type: data.type,
             name: data.name || `New ${data.type}`,
@@ -1446,14 +1676,22 @@ const Flow = React.memo(function Flow() {
             details: data.details || {},
           });
           return;
-        } else if (targetType && !canHost && canNodeBeNested(data.type)) {
+        }
+        if (targetType) {
           toast.error(`Cannot add nested components to ${targetType}.`);
           return;
-        } else if (canHost && !canNodeBeNested(data.type)) {
-          // It's a full hardware node dropped on another, let it drop onto the canvas instead
+        }
+        if (hit && !isClassicRack(hit.rack.details)) {
+          toast.error('Drop a part onto the device it goes in.');
+          return;
         }
       }
 
+      const mounted = mountAt(data.type, data.details || {});
+      if (mounted && 'refused' in mounted) {
+        toast.error(mounted.refused);
+        return;
+      }
       const newNode: HardwareNode = {
         id: randomUUID(),
         type: data.type,
@@ -1464,73 +1702,108 @@ const Flow = React.memo(function Flow() {
         internal_components: data.internal_components || [],
         vms: data.vms || [],
         power_draw: data.power_draw,
+        ...(mounted ?? {}),
       };
       addHardware(withFreshChildIds(newNode));
     },
     [screenToFlowPosition, getIntersectingNodes, addHardware, addInternalComponent, addVM],
   );
 
+  // A card dragged over a rack shows where it would be mounted. Several cards
+  // dragged together are never mounted nor taken out.
+  const dragFrom = useRef<Map<string, { x: number; y: number }>>(new Map());
+  // Where the pointer holds a panel being moved, from its top-left corner: the
+  // pointer, not the panel (which React Flow snaps to its grid), says where it
+  // goes. The panel keeps its units until the pointer has moved half a unit,
+  // and a half-width panel or a strip changes side when its own middle crosses.
+  const dragAnchor = useRef<{ id: string; x: number; y: number } | null>(null);
+  const onNodeDragStart = useCallback(
+    (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
+      dragFrom.current = new Map(dragged.map(entry => [entry.id, { ...entry.position }]));
+      const store = useBuilderStore.getState();
+      const parent = node.parentId ? store.nodes.find(entry => entry.id === node.parentId) : undefined;
+      dragAnchor.current = null;
+      if (dragged.length !== 1 || !parent) return;
+      if (isClassicRack(store.hardwareNodes.find(entry => entry.id === parent.id)?.details)) return;
+      const pointer = screenToFlowPosition(pointerOf(event));
+      dragAnchor.current = {
+        id: node.id,
+        x: pointer.x - (parent.position.x + node.position.x),
+        y: pointer.y - (parent.position.y + node.position.y),
+      };
+    },
+    [screenToFlowPosition],
+  );
+  const onNodeDrag = useCallback(
+    (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
+      const store = useBuilderStore.getState();
+      const device = dragged.length === 1 ? store.hardwareNodes.find(entry => entry.id === node.id) : undefined;
+      const hit = device ? rackAtPoint(screenToFlowPosition(pointerOf(event))) : null;
+      if (!device || !hit) {
+        store.setRackDrop(null);
+        return;
+      }
+      if (isClassicRack(hit.rack.details)) {
+        // The row under the card's top, as a classic rack placed it.
+        const parent = node.parentId ? store.nodes.find(entry => entry.id === node.parentId) : undefined;
+        store.setRackDrop(classicDrop(hit, device, (parent?.position.y ?? 0) + node.position.y));
+        return;
+      }
+      const anchor = dragAnchor.current?.id === device.id ? { anchorX: dragAnchor.current.x, anchorY: dragAnchor.current.y } : {};
+      store.setRackDrop(
+        dropTarget(
+          hit.rack,
+          hit.devices,
+          hit.at,
+          { kind: 'device', type: device.type, details: device.details, id: device.id, name: device.name },
+          anchor,
+        ),
+      );
+    },
+    [screenToFlowPosition],
+  );
+
   const onNodeDragStop = useCallback(
-    (_: MouseEvent | TouchEvent, node: ReactFlowNode) => {
-      // Rack nodes manage their own position, don't nest them
-      if (node.type === 'rack') return;
+    (event: MouseEvent | TouchEvent, node: ReactFlowNode, dragged: ReactFlowNode[]) => {
+      const store = useBuilderStore.getState();
+      const drop = store.rackDrop;
+      store.setRackDrop(null);
+      // A review opened during the drag: the live graph is not written.
+      if (dragged.length !== 1 || store.proposalPreview) return;
+      const device = store.hardwareNodes.find(entry => entry.id === node.id);
+      if (!device) return;
 
-      const intersectingNodes = getIntersectingNodes(node);
-      const rackTarget = intersectingNodes.find(n => n.type === 'rack');
-      const storeState = useBuilderStore.getState();
-
-      if (rackTarget) {
-        // Find hardware node to check details
-        const hardwareNode = storeState.hardwareNodes.find(n => n.id === node.id);
-        if (!hardwareNode) return;
-        // Consoles and LAN tables stand on the floor; they stay where they were dropped.
-        if (isFloorNode(hardwareNode.type)) return;
-
-        // Calculate relative Y
-        const isCurrentlyInRack = node.parentId === rackTarget.id;
-
-        // Node position in React Flow is relative IF it has parentId, or absolute if not
-        let newRelY = node.position.y;
-
-        if (!isCurrentlyInRack) {
-          // It was dropped from outside! node.position is absolute canvas.
-          newRelY = node.position.y - rackTarget.position.y - RACK_HEADER_PX;
+      if (drop?.deviceId === device.id) {
+        const rack = store.hardwareNodes.find(entry => entry.id === drop.rackId);
+        if (!drop.fits) {
+          // A mounted device went back to its units; a free one stays where it was dropped.
+          toast.error(noRoom(drop, rack?.name ?? 'the rack'));
+          return;
         }
+        const from = device.parent_id ? undefined : dragFrom.current.get(device.id);
+        const error = isClassicRack(rack?.details)
+          ? store.mountClassic(device.id, drop.rackId, drop.slot, { from })
+          : store.mountDevice(device.id, drop.rackId, drop, { from });
+        if (error) {
+          toast.error(error);
+          // The move of a free card was held back for the mount: it is kept as a move.
+          if (!device.parent_id) {
+            store.onNodesChange([{ id: device.id, type: 'position', position: node.position, dragging: false }]);
+          }
+        }
+        return;
+      }
 
-        const uSlot = rackSlotAt(rackTarget.id, node.id, newRelY, rackUnitsOf(hardwareNode));
-
-        storeState.updateHardware(node.id, {
-          parent_id: rackTarget.id,
-          x: RACK_RAIL_WIDTH,
-          y: RACK_HEADER_PX + uSlot * RACK_U_HEIGHT_PX,
-          details: {
-            ...(hardwareNode.details || {}),
-            rack_position: uSlot,
-          },
-        });
-      } else if (node.parentId) {
-        // Dropped outside a rack but had a parent! It should be detached!
-        // Calculate absolute position to drop it on canvas
-        const oldParent = storeState.nodes.find(n => n.id === node.parentId);
-        const absX = oldParent ? oldParent.position.x + node.position.x : node.position.x;
-        const absY = oldParent ? oldParent.position.y + node.position.y : node.position.y;
-
-        const hardwareNode = storeState.hardwareNodes.find(n => n.id === node.id);
-        if (!hardwareNode) return;
-
-        // A device taken out of a rack has no slot any more.
-        const newDetails = { ...hardwareNode.details };
-        delete newDetails.rack_position;
-
-        storeState.updateHardware(node.id, {
-          parent_id: undefined,
-          x: absX,
-          y: absY,
-          details: newDetails,
+      // Dropped outside every rack: a mounted device is taken out where it was dropped.
+      if (device.parent_id && !rackAtPoint(screenToFlowPosition(pointerOf(event)))) {
+        const rack = store.nodes.find(entry => entry.id === device.parent_id);
+        store.unmountDevice(device.id, {
+          x: (rack?.position.x ?? 0) + node.position.x,
+          y: (rack?.position.y ?? 0) + node.position.y,
         });
       }
     },
-    [getIntersectingNodes],
+    [screenToFlowPosition],
   );
 
   // React Flow takes every prop into its own store, and a new handler there runs
@@ -1624,10 +1897,6 @@ const Flow = React.memo(function Flow() {
           </Suspense>
         )}
 
-        {/* The library adds to the build; a review only looks at it. */}
-        <div className={reviewingProposal ? 'hidden' : 'contents'}>
-          <HardwareToolbox buildId={id} onProposal={reviewImported} />
-        </div>
         <Suspense fallback={null}>
           {readinessOpen && (
             <ReadinessReportDialog
@@ -1649,7 +1918,13 @@ const Flow = React.memo(function Flow() {
           {pasteImportOpen && <PasteImportDialog onProposal={reviewImported} />}
         </Suspense>
 
-        <div className="builder-canvas flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
+        {/* `isolate`: what floats over the canvas (the library, the properties) stays under the
+            rack view, which covers the canvas below 1024 px. */}
+        <div className="builder-canvas isolate flex-1 h-full min-w-0 relative" ref={reactFlowWrapper}>
+          {/* The library adds to the build; a review only looks at it. */}
+          <div className={reviewingProposal ? 'hidden' : 'contents'} data-hide-export="true">
+            <HardwareToolbox buildId={id} onProposal={reviewImported} />
+          </div>
           <ReactFlow
             nodes={flowNodes}
             edges={drawnEdges}
@@ -1660,14 +1935,21 @@ const Flow = React.memo(function Flow() {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
             onDrop={onDrop}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
             onNodeClick={handleNodeClick}
+            onNodeMouseEnter={onNodePointerIn}
+            onNodeMouseLeave={onNodePointerOut}
             onPaneClick={handlePaneClick}
             onMoveStart={canvasMoving.onMoveStart}
             onMoveEnd={canvasMoving.onMoveEnd}
             // A proposal is looked at, not edited: the canvas pans and zooms only.
             nodesDraggable={!reviewingProposal}
+            // A pointer that wobbles while it clicks moves nothing.
+            nodeDragThreshold={4}
             nodesConnectable={!reviewingProposal}
             elementsSelectable={!reviewingProposal}
             connectionMode={ConnectionMode.Loose}
@@ -1688,23 +1970,47 @@ const Flow = React.memo(function Flow() {
           >
             <CanvasGrid gap={20} />
             <ViewportPortal>
-              <div className="network-zone-viewport-layer" ref={zoneLayerRef}>
-                {networkZones.map(zone => (
-                  <div
-                    key={zone.id}
-                    className="network-zone-portal-item"
-                    style={{
-                      transform: `translate(${zone.position.x}px, ${zone.position.y}px)`,
-                      width: zone.data?.width as number,
-                      height: zone.data?.height as number,
-                    }}
-                  >
-                    <NetworkZoneNode data={zone.data} />
-                  </div>
-                ))}
+              {/* Carries the zoom (--zone-zoom) to both layers; it makes no stacking context of its own. */}
+              <div ref={zoneLayerRef}>
+                <div className="network-zone-viewport-layer">
+                  {networkZones.map(zone => (
+                    <div
+                      key={zone.id}
+                      className="network-zone-portal-item"
+                      style={{
+                        transform: `translate(${zone.position.x}px, ${zone.position.y}px)`,
+                        width: zone.data?.width as number,
+                        height: zone.data?.height as number,
+                      }}
+                    >
+                      <NetworkZoneNode data={zone.data} />
+                    </div>
+                  ))}
+                </div>
+                <div className="network-zone-viewport-layer network-zone-label-layer">
+                  {networkZones.map(zone => (
+                    <div
+                      key={zone.id}
+                      className="network-zone-portal-item"
+                      style={{ transform: `translate(${zone.position.x}px, ${zone.position.y}px)` }}
+                    >
+                      <NetworkZoneLabel data={zone.data} />
+                    </div>
+                  ))}
+                </div>
               </div>
             </ViewportPortal>
-            <Controls showInteractive={!reviewingProposal} />
+            {/* Fit view leaves room for the header and the panels, as every other move of the camera does. */}
+            <Controls showInteractive={!reviewingProposal} showFitView={false}>
+              <ControlButton
+                className="react-flow__controls-fitview"
+                title="Fit view"
+                aria-label="Fit view"
+                onClick={() => useBuilderStore.getState().requestCanvasFocus(null)}
+              >
+                <Maximize />
+              </ControlButton>
+            </Controls>
 
             <Panel
               position="top-left"
@@ -1765,6 +2071,8 @@ const Flow = React.memo(function Flow() {
             />
           )}
         </div>
+        {/* The rack view: one rack drawn large between the canvas and the side panel. */}
+        <RackViewHost />
         {/* Beside the canvas: the assistant, and the list of changes while a proposal
             is reviewed. The chat stays mounted behind the list, so a running reply
             and the place one has scrolled to survive a look at the changes. */}

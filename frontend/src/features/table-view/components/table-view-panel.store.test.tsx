@@ -14,6 +14,7 @@ vi.mock('@/features/builder/api/proposals', () => ({ proposalApi: {} }));
 
 import { useBuilderStore, type ProposalPreviewState } from '@/features/builder/store/builder-store';
 import { estimateNodeSize } from '@/features/builder/lib/layout/from-flow';
+import { rackBox, rackSpecOf } from '@/features/builder/lib/rack/geometry';
 import { useTableViewPanel } from '../store/table-view-panel';
 import { TableViewPanel } from './table-view-panel';
 
@@ -199,7 +200,8 @@ describe('TableViewPanel on the builder store', () => {
     expect(pc).toMatchObject({ ip: '192.168.1.200', details: { address_mode: 'static' } });
   });
 
-  it('places imported devices below the contents of a rack', async () => {
+  it('places imported devices below a rack and what is mounted in it', async () => {
+    // A mounted device is drawn at its unit; its stored position says nothing.
     const child = { id: 'srv', type: 'server_v2' as const, name: 'Server', x: 10, y: 1000, details: {}, parent_id: 'rack' };
     act(() => {
       useBuilderStore.getState().addHardware({ id: 'rack', type: 'rack', name: 'Rack', x: 0, y: 50, details: { rack_size: 12 } });
@@ -208,6 +210,7 @@ describe('TableViewPanel on the builder store', () => {
     importCsv('name,type\nPC,pc\n');
     await waitFor(() => expect(names()).toContain('PC'));
     const pc = useBuilderStore.getState().hardwareNodes.find(node => node.name === 'PC');
-    expect(pc!.y).toBeGreaterThanOrEqual(1050 + estimateNodeSize(child).height);
+    const rack = useBuilderStore.getState().hardwareNodes.find(node => node.id === 'rack')!;
+    expect(pc!.y).toBeGreaterThanOrEqual(rack.y + rackBox(rackSpecOf(rack.details), ['front']).height);
   });
 });

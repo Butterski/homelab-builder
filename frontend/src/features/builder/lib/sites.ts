@@ -19,8 +19,10 @@ const byName = (a: HardwareNode, b: HardwareNode) =>
 /**
  * The sites of a build: drop the Internet node and every VPN and power link; each
  * connected group that holds a router, firewall, modem, VPS or server is a site.
- * Its anchor is the device cabled to the Internet node, else its first router by
- * name, else its first gateway by name. Sites come in order of anchor name.
+ * A rack and what is in it stand in one place, so they are connected whether they
+ * are cabled or not. Its anchor is the device cabled to the Internet node, else its
+ * first router by name, else its first gateway by name. Sites come in order of
+ * anchor name.
  */
 export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edge[]): Site[] {
   const byId = new Map<string, HardwareNode>();
@@ -47,6 +49,12 @@ export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edg
     }
     link(edge.source, edge.target);
     link(edge.target, edge.source);
+  }
+  for (const node of nodes) {
+    const rack = node.parent_id;
+    if (!rack || !byId.has(rack) || internetIds.has(rack) || internetIds.has(node.id)) continue;
+    link(node.id, rack);
+    link(rack, node.id);
   }
 
   // The first of a group by name, in one pass instead of a sort.
@@ -88,13 +96,14 @@ export function computeSites(nodes: readonly HardwareNode[], edges: readonly Edg
 
 const NO_SITES: Site[] = [];
 
-/** What the outlines were worked out from, per array of cables: the devices' ids, types, names and site names. */
+/** What the outlines were worked out from, per array of cables: the devices' ids, types, names, racks and site names. */
 const outlined = new WeakMap<readonly Edge[], { key: string; sites: Site[] }>();
 
 /**
  * The sites the canvas outlines: none unless there are two or more. Positions do not
  * matter, so a moved device gives back the same array, and the walk is skipped
- * while fewer than two gateways could make two sites.
+ * while fewer than two gateways could make two sites. Mounting a device in a rack
+ * can join two sites with the same cables, so the rack is part of the key.
  */
 export function sitesToOutline(nodes: readonly HardwareNode[], edges: readonly Edge[]): Site[] {
   let gateways = 0;
@@ -103,7 +112,7 @@ export function sitesToOutline(nodes: readonly HardwareNode[], edges: readonly E
   let key = '';
   for (const node of nodes) {
     const site = typeof node.details?.site_name === 'string' ? node.details.site_name : '';
-    key += `${node.id}\u0000${node.type}\u0000${node.name}\u0000${site}\u0001`;
+    key += `${node.id}\u0000${node.type}\u0000${node.name}\u0000${site}\u0000${node.parent_id ?? ''}\u0001`;
   }
   const cached = outlined.get(edges);
   if (cached && cached.key === key) return cached.sites;

@@ -16,13 +16,13 @@ import {
 import '@xyflow/react/dist/style.css';
 import type { Build } from '../api/builds';
 import { HardwareNode } from './hardware-node';
-import { RackNode } from './rack-node';
+import { RackCardNode } from './classic-rack-node';
 import { CanvasGrid } from './canvas-grid';
 import { CustomEdge } from './custom-edge';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
 import { flowOfBuild } from '../lib/shared-flow';
 
-const nodeTypes = { hardware: HardwareNode, rack: RackNode };
+const nodeTypes = { hardware: HardwareNode, rack: RackCardNode };
 const edgeTypes = { custom: CustomEdge };
 
 /** Room left around the build when it is fitted into view, as a share of the view. */

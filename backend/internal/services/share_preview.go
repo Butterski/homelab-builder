@@ -13,6 +13,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/models"
 	"github.com/Butterski/homelab-builder/backend/internal/preview"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -197,57 +198,82 @@ func previewSubtitle(input SyncGraphInput) string {
 	return fmt.Sprintf("%d devices · %d connections · %d services", devices, connections, guests)
 }
 
-// The rack card of the canvas (frontend rack-node-constants.ts): a header,
-// 90 px per unit and a footer, 24 units when the size is unknown.
+// Neutral colours of a rack's elevation and its accessories.
 const (
-	previewRackWidth   = 280.0
-	previewRackHeader  = 40.0
-	previewRackUnit    = 90.0
-	previewRackFooter  = 8.0
-	previewRackDefault = 24.0
+	previewRackFaceColor = "#1e293b"
+	previewRackItemColor = "#94a3b8"
 )
 
-func previewRackHeight(details map[string]any) float64 {
-	units := previewRackDefault
-	if v, ok := asNumber(details["rack_size"]); ok && v > 0 {
-		units = v
+func previewColor(nodeType string) color.RGBA {
+	c, ok := typeColors[nodeType]
+	if !ok {
+		c = defaultTypeColor
 	}
-	return previewRackHeader + units*previewRackUnit + previewRackFooter
+	return hexColor(c)
 }
 
-// pictureOf lays a graph out as the canvas has it: rack children are placed
-// relative to their rack, and racks are drawn first, behind what they hold.
+// pictureOf lays a graph out as the canvas has it. A classic rack is its old
+// card with the devices as cards in one column. A rack is drawn as its
+// elevations (package rack), with each mounted device as a panel at its
+// units, accessories as neutral boxes and vertical strips in their channels;
+// racks come first, behind the other devices.
 func pictureOf(title string, input SyncGraphInput) preview.Picture {
 	p := preview.Picture{Title: title, Subtitle: previewSubtitle(input)}
-	byID := make(map[string]*NodeDTO, len(input.Nodes))
-	for i := range input.Nodes {
-		byID[input.Nodes[i].ID] = &input.Nodes[i]
+	racks := make(map[string]NodeDTO)
+	for _, n := range input.Nodes {
+		if n.Type == "rack" {
+			racks[n.ID] = n
+		}
 	}
 	centres := make(map[string][2]float64, len(input.Nodes))
 	var others []preview.Box
 	for _, n := range input.Nodes {
-		x, y := n.X, n.Y
+		if n.Type != "rack" {
+			continue
+		}
+		spec, faces := rackLayout(input.Nodes, n)
+		w, h := rack.Box(spec, faces)
+		p.Boxes = append(p.Boxes, preview.Box{X: n.X, Y: n.Y, W: w, H: h, Color: previewColor("rack")})
+		centres[n.ID] = [2]float64{n.X + w/2, n.Y + h/2}
+		if spec.Style == rack.StyleClassic {
+			// The classic card: its devices are cards in one column, no faces.
+			continue
+		}
+		for _, face := range faces {
+			x := rack.EquipmentLeft(spec, faces, face)
+			p.Boxes = append(p.Boxes, preview.Box{X: n.X + x, Y: n.Y + rack.BodyTop, W: rack.EquipmentWidth(spec.Width), H: float64(spec.Size * rack.UnitPx), Color: hexColor(previewRackFaceColor)})
+		}
+		for _, item := range spec.Items {
+			r := rack.UnitsRect(spec, faces, item.Slot, item.Units, item.Face, item.Half)
+			p.Boxes = append(p.Boxes, preview.Box{X: n.X + r.X, Y: n.Y + r.Y, W: r.Width, H: r.Height, Color: hexColor(previewRackItemColor)})
+		}
+	}
+	for _, n := range input.Nodes {
+		if n.Type == "rack" {
+			continue
+		}
 		if n.ParentID != nil {
-			if parent, ok := byID[*n.ParentID]; ok {
-				x += parent.X
-				y += parent.Y
+			if parent, ok := racks[*n.ParentID]; ok {
+				spec, faces := rackLayout(input.Nodes, parent)
+				m := rack.MountOf(n.Type, n.Details, spec.Style)
+				if m.Slot == nil && spec.Style == rack.StyleClassic {
+					row := rack.ClassicSlotOf(n.Details, n.Y)
+					m.Slot = &row
+				}
+				r, placed := rack.MountRect(spec, faces, m)
+				if !placed {
+					centres[n.ID] = centres[parent.ID]
+					continue
+				}
+				box := preview.Box{X: parent.X + r.X, Y: parent.Y + r.Y, W: r.Width, H: r.Height, Color: previewColor(n.Type)}
+				p.Boxes = append(p.Boxes, box)
+				centres[n.ID] = [2]float64{box.X + box.W/2, box.Y + box.H/2}
+				continue
 			}
 		}
-		w, h := 200.0, 80.0
-		if n.Type == "rack" {
-			w, h = previewRackWidth, previewRackHeight(n.Details)
-		}
-		c, ok := typeColors[n.Type]
-		if !ok {
-			c = defaultTypeColor
-		}
-		box := preview.Box{X: x, Y: y, W: w, H: h, Color: hexColor(c)}
-		if n.Type == "rack" {
-			p.Boxes = append(p.Boxes, box)
-		} else {
-			others = append(others, box)
-		}
-		centres[n.ID] = [2]float64{x + w/2, y + h/2}
+		box := preview.Box{X: n.X, Y: n.Y, W: 200, H: 80, Color: previewColor(n.Type)}
+		others = append(others, box)
+		centres[n.ID] = [2]float64{box.X + box.W/2, box.Y + box.H/2}
 	}
 	p.Boxes = append(p.Boxes, others...)
 	for _, e := range input.Edges {

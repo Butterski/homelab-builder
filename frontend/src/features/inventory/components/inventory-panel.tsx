@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { canNodeHostNested } from '@/lib/hardware-config';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
+import { noteLibraryDrag } from '@/features/builder/lib/rack/library-drag';
+import type { HardwareType } from '@/types';
 import { useInventory, type InventoryItem } from '../api/inventory';
 import {
   canvasUsage,
@@ -108,6 +110,11 @@ function Row({
           event.dataTransfer.setData('application/reactflow', data.type);
           event.dataTransfer.setData('application/reactflow-data', JSON.stringify(data));
           event.dataTransfer.effectAllowed = 'move';
+          noteLibraryDrag(kind === 'node' ? { kind: 'device', type: data.type as HardwareType, details: data.details } : null);
+        }}
+        onDragEnd={() => {
+          noteLibraryDrag(null);
+          useBuilderStore.getState().setRackDrop(null);
         }}
         onClick={act}
         title={

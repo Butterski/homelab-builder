@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 )
 
@@ -64,26 +65,42 @@ func TestSharedPNGUsesRevisionETag(t *testing.T) {
 	}
 }
 
-// A rack is as large as its card on the canvas and is drawn behind the devices
-// it holds, even when it comes last.
-func TestPictureOf_RackSizeAndOrder(t *testing.T) {
-	rack := uuid.NewString()
+// A rack is drawn as its elevations, behind what it holds even when it comes
+// last; a mounted device is a panel at its units, an accessory a neutral box
+// and a vertical PDU a strip in its channel.
+func TestPictureOf_Racks(t *testing.T) {
+	rackID := uuid.NewString()
 	p := pictureOf("Lab", SyncGraphInput{Nodes: []NodeDTO{
-		{ID: uuid.NewString(), Type: "server", X: 28, Y: 40, ParentID: &rack},
-		{ID: rack, Type: "rack", X: 100, Y: 200, Details: map[string]any{"rack_size": 12.0}},
-		{ID: uuid.NewString(), Type: "rack", X: 600, Y: 200, Details: map[string]any{}},
+		{ID: uuid.NewString(), Type: "server", X: 999, Y: 999, ParentID: &rackID, Details: map[string]any{"rack_position": 2.0, "rack_face": "rear"}},
+		{ID: uuid.NewString(), Type: "pdu", ParentID: &rackID, Details: map[string]any{"rack_position": 0.0, "rack_mount": "side", "rack_side": "left", "rack_units": 12.0}},
+		{ID: uuid.NewString(), Type: "switch", ParentID: &rackID, Details: map[string]any{}},
+		{ID: rackID, Type: "rack", X: 100, Y: 200, Details: map[string]any{"rack_size": 12.0,
+			"rack_items": []any{map[string]any{"id": "pp", "kind": "patch_panel", "position": 0.0}}}},
+		{ID: uuid.NewString(), Type: "router", X: 900, Y: 200},
 	}})
-	if len(p.Boxes) != 3 {
+	// rack, front face, rear face, patch panel, server, pdu, router; the unplaced switch has no box.
+	if len(p.Boxes) != 7 {
 		t.Fatalf("boxes: %+v", p.Boxes)
 	}
-	first, second, server := p.Boxes[0], p.Boxes[1], p.Boxes[2]
-	if first.W != 280 || first.H != 40+12*90+8 || first.X != 100 {
-		t.Fatalf("a 12U rack is 280×1128 at its place, got %+v", first)
+	spec := rack.SpecOf(map[string]any{"rack_size": 12.0})
+	faces := []string{rack.Front, rack.Rear}
+	w, h := rack.Box(spec, faces)
+	if b := p.Boxes[0]; b.X != 100 || b.Y != 200 || b.W != w || b.H != h || b.Color != previewColor("rack") {
+		t.Fatalf("a 12U rack with a rear face is %v×%v at its place, got %+v", w, h, b)
 	}
-	if second.H != 40+24*90+8 {
-		t.Fatalf("a rack of unknown size has 24U, got %+v", second)
+	item := rack.UnitsRect(spec, faces, 0, 1, rack.Front, "")
+	if b := p.Boxes[3]; b.X != 100+item.X || b.W != item.Width || b.Color != hexColor(previewRackItemColor) {
+		t.Fatalf("patch panel: %+v", b)
 	}
-	if server.X != 128 || server.Y != 240 || server.W != 200 {
-		t.Fatalf("the server is drawn after the racks, got %+v", server)
+	panel := rack.UnitsRect(spec, faces, 2, 2, rack.Rear, "")
+	if b := p.Boxes[4]; b.X != 100+panel.X || b.Y != 200+panel.Y || b.W != panel.Width || b.H != panel.Height || b.Color != previewColor("server") {
+		t.Fatalf("server panel: %+v, want %+v", b, panel)
+	}
+	strip := rack.StripRect(spec, faces, 0, 12, rack.Front, rack.Left)
+	if b := p.Boxes[5]; b.X != 100+strip.X || b.W != rack.StripWidth || b.H != strip.Height {
+		t.Fatalf("pdu strip: %+v", b)
+	}
+	if b := p.Boxes[6]; b.X != 900 || b.W != 200 || b.H != 80 {
+		t.Fatalf("a free device keeps its card: %+v", b)
 	}
 }

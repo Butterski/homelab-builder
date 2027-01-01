@@ -11,6 +11,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -84,6 +85,41 @@ type GalleryNode struct {
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
 	ParentID *string `json:"parent_id,omitempty"`
+	// Rack is set on racks and Mount on the devices mounted in one, so the
+	// thumbnail draws a rack as an elevation with its panels.
+	Rack  *GalleryRack  `json:"rack,omitempty"`
+	Mount *GalleryMount `json:"mount,omitempty"`
+}
+
+type GalleryRack struct {
+	Size  int      `json:"size"`
+	Width int      `json:"width"`
+	Faces []string `json:"faces"`
+	Style string   `json:"style"` // elevation | classic
+}
+
+// GalleryMount is where a device sits: Slot is the top unit row from the top
+// (null while unplaced); Half and Side are null when unset.
+type GalleryMount struct {
+	Slot  *int    `json:"slot"`
+	Units int     `json:"units"`
+	Face  string  `json:"face"`
+	Half  *string `json:"half"`
+	Side  *string `json:"side"`
+}
+
+func derefID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 type GalleryEdge struct {
@@ -328,7 +364,7 @@ func (s *GalleryService) Fork(entryID, userID uuid.UUID) (*models.Build, error) 
 		}
 		buildID = build.ID
 		remapped.Revision = build.Revision
-		if err := builds.SaveAndCalculateTx(tx, build.ID, userID, remapped, s.ip); err != nil {
+		if err := builds.SaveSnapshotTx(tx, build.ID, userID, remapped, s.ip); err != nil {
 			return err
 		}
 		return tx.Model(&models.GalleryEntry{}).Where("id = ?", entry.ID).
@@ -411,8 +447,22 @@ func diagramOf(input SyncGraphInput) GalleryDiagram {
 		Nodes: make([]GalleryNode, 0, len(input.Nodes)),
 		Edges: make([]GalleryEdge, 0, len(input.Edges)),
 	}
+	styles := map[string]string{} // rack id → style
 	for _, n := range input.Nodes {
-		diagram.Nodes = append(diagram.Nodes, GalleryNode{ID: n.ID, Type: n.Type, X: n.X, Y: n.Y, ParentID: n.ParentID})
+		if n.Type == "rack" {
+			styles[n.ID] = rack.SpecOf(n.Details).Style
+		}
+	}
+	for _, n := range input.Nodes {
+		node := GalleryNode{ID: n.ID, Type: n.Type, X: n.X, Y: n.Y, ParentID: n.ParentID}
+		if n.Type == "rack" {
+			spec, faces := rackLayout(input.Nodes, n)
+			node.Rack = &GalleryRack{Size: spec.Size, Width: spec.Width, Faces: faces, Style: spec.Style}
+		} else if style, inRack := styles[derefID(n.ParentID)]; inRack {
+			m := rack.MountOf(n.Type, n.Details, style)
+			node.Mount = &GalleryMount{Slot: m.Slot, Units: m.Units, Face: m.Face, Half: optionalString(m.Half), Side: optionalString(m.Side)}
+		}
+		diagram.Nodes = append(diagram.Nodes, node)
 	}
 	for _, e := range input.Edges {
 		diagram.Edges = append(diagram.Edges, GalleryEdge{Source: e.Source, Target: e.Target, Type: e.Type})

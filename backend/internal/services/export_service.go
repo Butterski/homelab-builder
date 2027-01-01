@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Butterski/homelab-builder/backend/internal/inventory"
 	"github.com/Butterski/homelab-builder/backend/internal/models"
+	"github.com/Butterski/homelab-builder/backend/internal/rack"
 	"github.com/google/uuid"
 )
 
@@ -214,17 +216,75 @@ func exportPortMap(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
 	return encodeCSV(rows)
 }
 
+// exportRackPlan lists what each rack holds (a classic rack has one face,
+// the front, numbered from the top): devices and accessories, by
+// rack name (then id), front before rear, from the top of the rack down.
 func exportRackPlan(build models.Build, nodes map[uuid.UUID]models.Node) []byte {
-	rows := [][]string{{"rack", "device", "type", "position_u", "rack_units"}}
+	type line struct {
+		rack, rackID, face string
+		slot, order        int
+		row                []string
+	}
+	devices := map[uuid.UUID][]rack.Device{}
+	ys := map[string]float64{} // a card in a classic rack may have only its y
 	for _, node := range build.Nodes {
-		if node.ParentID == nil {
+		if node.ParentID == nil || nodes[*node.ParentID].Type != "rack" {
 			continue
 		}
 		details, _ := detailsMap(node.Details)
-		rows = append(rows, []string{
-			nodes[*node.ParentID].Name, node.Name, node.Type,
-			detailString(details, "rack_position"), detailString(details, "rack_units"),
-		})
+		ys[node.ID.String()] = node.Y
+		devices[*node.ParentID] = append(devices[*node.ParentID], rack.Device{ID: node.ID.String(), Name: node.Name, Type: node.Type, Details: details})
+	}
+	var lines []line
+	for _, rackNode := range build.Nodes {
+		if rackNode.Type != "rack" {
+			continue
+		}
+		details, _ := detailsMap(rackNode.Details)
+		spec := rack.SpecOf(details)
+		add := func(face string, slot int, position, half, name, kind string, units int) {
+			lines = append(lines, line{rack: rackNode.Name, rackID: rackNode.ID.String(), face: face, slot: slot, order: len(lines),
+				row: []string{rackNode.Name, face, position, half, name, kind, strconv.Itoa(units)}})
+		}
+		for _, item := range spec.Items {
+			add(item.Face, item.Slot, rack.UnitLabel(spec, item.Slot, item.Units), item.Half, item.Label, item.Kind, item.Units)
+		}
+		for _, d := range devices[rackNode.ID] {
+			m := rack.MountOf(d.Type, d.Details, spec.Style)
+			if m.Slot == nil && spec.Style == rack.StyleClassic {
+				row := rack.ClassicSlotOf(d.Details, ys[d.ID])
+				m.Slot = &row
+			}
+			slot, position := spec.Size, "unplaced"
+			if m.Slot != nil {
+				slot = *m.Slot
+				position = rack.UnitLabel(spec, slot, m.Units)
+			}
+			if m.Side != "" {
+				position = "side " + m.Side
+			}
+			add(m.Face, slot, position, m.Half, d.Name, d.Type, m.Units)
+		}
+	}
+	sort.SliceStable(lines, func(i, j int) bool {
+		a, b := lines[i], lines[j]
+		if a.rack != b.rack {
+			return a.rack < b.rack
+		}
+		if a.rackID != b.rackID {
+			return a.rackID < b.rackID
+		}
+		if a.face != b.face {
+			return a.face == rack.Front
+		}
+		if a.slot != b.slot {
+			return a.slot < b.slot
+		}
+		return a.order < b.order
+	})
+	rows := [][]string{{"rack", "face", "position", "half", "device", "type", "units"}}
+	for _, l := range lines {
+		rows = append(rows, l.row)
 	}
 	return encodeCSV(rows)
 }
@@ -271,10 +331,62 @@ func exportShoppingList(build models.Build) []byte {
 			}
 		}
 	}
+	rows = append(rows, rackAccessoryRows(build)...)
 	for _, currency := range currencies {
 		rows = append(rows, []string{"TOTAL", "", "", "", strconv.FormatFloat(totals[currency], 'f', 2, 64), currency, ""})
 	}
 	return encodeSafeCSV(rows)
+}
+
+// rackAccessoryOrder is the order accessories are listed in.
+var rackAccessoryOrder = []string{"patch_panel", "shelf", "blank", "cable_manager", "brush"}
+
+// rackAccessoryRows lists the accessories of every rack to buy, one row per
+// kind and size (and port count of a patch panel), with the racks that need
+// them. Accessories have no price.
+func rackAccessoryRows(build models.Build) [][]string {
+	type size struct {
+		kind         string
+		units, ports int
+	}
+	counts := map[size]int{}
+	racks := map[size][]string{}
+	for _, node := range build.Nodes {
+		if node.Type != "rack" {
+			continue
+		}
+		details, _ := detailsMap(node.Details)
+		for _, item := range rack.SpecOf(details).Items {
+			key := size{item.Kind, item.Units, item.Ports}
+			if counts[key] == 0 || racks[key][len(racks[key])-1] != node.Name {
+				racks[key] = append(racks[key], node.Name)
+			}
+			counts[key]++
+		}
+	}
+	keys := make([]size, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.kind != b.kind {
+			return slices.Index(rackAccessoryOrder, a.kind) < slices.Index(rackAccessoryOrder, b.kind)
+		}
+		if a.units != b.units {
+			return a.units < b.units
+		}
+		return a.ports < b.ports
+	})
+	rows := make([][]string, 0, len(keys))
+	for _, key := range keys {
+		model := fmt.Sprintf("%dU", key.units)
+		if key.kind == "patch_panel" {
+			model += fmt.Sprintf(", %d ports", key.ports)
+		}
+		rows = append(rows, []string{rack.ItemKinds[key.kind].Label, "rack_accessory", model, strconv.Itoa(counts[key]), "", "", strings.Join(racks[key], "; ")})
+	}
+	return rows
 }
 
 // notBought are node types that stand for something not bought: the wall

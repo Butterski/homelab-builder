@@ -9,11 +9,24 @@ const REASON_TEXT: Record<DropReason, (source: string, target: string) => string
   no_socket: source => `${source} has no free socket`,
 };
 
-/** The kinds of notice this app can show. */
-const KNOWN_KINDS: Record<string, true> = { power_cables: true };
+/** "A", "A and B", "A, B and C". */
+function listOf(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
-/** One line per cable of a notice: the converted ones first, then the removed ones with why. */
+/**
+ * What a notice says, one line each: for old cables, the converted ones first,
+ * then the removed ones with why; for classic racks, which keep their look and
+ * how to redraw them to scale.
+ */
 export function noticeLines(notice: WhatsNewNotice): string[] {
+  if (notice.kind === 'classic_racks') {
+    const names = notice.details.racks.map(rack => rack.name);
+    return [
+      `${listOf(names)} in ${notice.build_name} ${names.length === 1 ? 'keeps' : 'keep'} the classic look. ` +
+        'To draw one to scale, select it and choose "Redraw to scale".',
+    ];
+  }
   const { converted, dropped } = notice.details;
   return [
     ...converted.map(cable => `${cable.source} to ${cable.target}: now a power cable`),
@@ -25,13 +38,26 @@ export function noticeLines(notice: WhatsNewNotice): string[] {
 }
 
 /**
- * The devices to bring into view for a notice: both ends of its converted
- * cables, or of the removed ones when nothing was converted.
+ * The devices to bring into view for a notice: the racks it names, or both
+ * ends of its converted cables, or of the removed ones when nothing was converted.
  */
 export function noticeFocusIds(notice: WhatsNewNotice): string[] {
+  if (notice.kind === 'classic_racks') return notice.details.racks.map(rack => rack.id);
   const { converted, dropped } = notice.details;
   const cables = converted.length > 0 ? converted : dropped;
   return [...new Set(cables.flatMap(cable => [cable.source_id, cable.target_id]))];
+}
+
+/** Whether a notice is of a kind this app shows and says something. */
+function saysSomething(notice: WhatsNewNotice): boolean {
+  switch (notice.kind) {
+    case 'power_cables':
+      return notice.details.converted.length + notice.details.dropped.length > 0;
+    case 'classic_racks':
+      return notice.details.racks.length > 0;
+    default:
+      return false;
+  }
 }
 
 /**
@@ -39,10 +65,5 @@ export function noticeFocusIds(notice: WhatsNewNotice): string[] {
  * and of those only the unseen ones unless the dialog was opened by hand.
  */
 export function noticesToShow(notices: WhatsNewNotice[], all: boolean): WhatsNewNotice[] {
-  return notices.filter(
-    notice =>
-      KNOWN_KINDS[notice.kind] &&
-      (all || notice.seen_at === null) &&
-      notice.details.converted.length + notice.details.dropped.length > 0,
-  );
+  return notices.filter(notice => saysSomething(notice) && (all || notice.seen_at === null));
 }

@@ -4,7 +4,12 @@ import { stepCableBusY } from '../cable-path';
 import { CABLE_BUS_OFFSET, cableRoute, isWrapped, simplifyRoute, stepBusY } from './route';
 import type { Point, Side } from './types';
 
-const POSITION: Record<Side, Position> = { top: Position.Top, bottom: Position.Bottom };
+const POSITION: Record<Side, Position> = {
+  top: Position.Top,
+  bottom: Position.Bottom,
+  left: Position.Left,
+  right: Position.Right,
+};
 
 /**
  * The corner points React Flow draws for a cable, read back from its path with
@@ -27,15 +32,16 @@ function drawnRoute(source: Point, sourceSide: Side, target: Point, targetSide: 
   return simplifyRoute(points);
 }
 
-const SIDES: Side[] = ['top', 'bottom'];
+const SIDES: Side[] = ['top', 'bottom', 'left', 'right'];
 
 describe('cableRoute', () => {
   it('draws what React Flow draws, for every pair of handle sides and distance', () => {
     const source = { x: 200, y: 300 };
     // Around the points where the route changes shape: 20 px (the handle gap)
-    // and 40 px (two gaps), plus plain near and far cases, above and below.
+    // and 40 px (two gaps), plus plain near and far cases, on every side. A
+    // rack's exits are on its left and right edge, so x matters as much as y.
     const offsetsY = [-400, -61, -41, -40, -39, -21, -20, -19, -1, 0, 1, 19, 20, 21, 39, 40, 41, 61, 400];
-    const offsetsX = [-300, -20, 0, 20, 300];
+    const offsetsX = [-300, -41, -40, -39, -21, -20, -19, -1, 0, 1, 19, 20, 21, 39, 40, 41, 300];
     let compared = 0;
     for (const sourceSide of SIDES) {
       for (const targetSide of SIDES) {
@@ -89,5 +95,19 @@ describe('cableRoute', () => {
     expect(isWrapped({ x: 0, y: 100 }, 'bottom', { x: 50, y: 130 }, 'top')).toBe(true);
     expect(isWrapped({ x: 0, y: 100 }, 'bottom', { x: 50, y: 400 }, 'bottom')).toBe(true);
     expect(isWrapped({ x: 0, y: 100 }, 'bottom', { x: 50, y: 400 }, 'top')).toBe(false);
+  });
+
+  it('takes a cable out of the side of a rack and down into a card beside it', () => {
+    // From the right edge of a rack to the top of a card further right and lower.
+    expect(simplifyRoute(cableRoute({ x: 0, y: 100 }, 'right', { x: 200, y: 300 }, 'top'))).toEqual([
+      { x: 0, y: 100 },
+      { x: 200, y: 100 },
+      { x: 200, y: 300 },
+    ]);
+    expect(isWrapped({ x: 0, y: 100 }, 'right', { x: 200, y: 300 }, 'top')).toBe(false);
+    // The card on the wrong side of the exit: the cable has to turn back.
+    expect(isWrapped({ x: 0, y: 100 }, 'right', { x: -200, y: 300 }, 'top')).toBe(true);
+    // From one rack's right edge into the left edge of another one.
+    expect(isWrapped({ x: 0, y: 100 }, 'right', { x: 200, y: 300 }, 'left')).toBe(false);
   });
 });
