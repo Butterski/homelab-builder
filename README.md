@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
 ![HLBuilder](docs/hlbuilder-1.png)
-![The canvas of a homelab with two sites, PoE devices and a rack](docs/image.png)
+![The canvas of a homelab with two sites, PoE devices and a rack drawn to scale](docs/image.png)
 
 ![Planning a homelab in HLBuilder](docs/homelabbuilder.gif)
 

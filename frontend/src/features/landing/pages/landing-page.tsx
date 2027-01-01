@@ -582,8 +582,8 @@ export default function LandingPage() {
             </a>
           </div>
           <p className="lp-muted">
-            Free and open source. Version {APP_VERSION_LABEL.slice(1)} writes deployment files
-            that run as they are and shows what goes down when a device fails.
+            Free and open source. Version {APP_VERSION_LABEL.slice(1)} draws your racks unit by unit,
+            writes deployment files that run as they are and shows what goes down when a device fails.
           </p>
         </div>
         <div className="lp-rack-slot">

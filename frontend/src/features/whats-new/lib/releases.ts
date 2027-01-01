@@ -23,6 +23,43 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.7.0',
+    title: "What's new in 1.7",
+    lead: 'Racks drawn the way they are built, and a rack view to work on one up close.',
+    entries: [
+      {
+        id: 'racks-to-scale',
+        title: 'Racks drawn to scale',
+        body: 'A rack is drawn unit by unit, 19-inch or 10-inch, with its rear beside the front when something is mounted at the back. Every device is a panel of its height with its ports; patch panels, shelves, blanking panels and cable managers take their units, two half-width devices share one, and a vertical PDU sits in a side channel. A 19-inch device does not go into a 10-inch rack, and a rack that grows moves the cards it would cover.',
+        show: { kind: 'canvas', types: ['rack'] },
+      },
+      {
+        id: 'rack-view',
+        title: 'The rack view',
+        body: 'Rack view, above a rack or with `R`, opens it beside the canvas, zoomed in: the front, the rear or both. Drag devices in from the tray, or on a phone tap a device and then a free unit; the arrow keys and Enter work too. The Cables tab lists where every port of the selected device goes.',
+        show: { kind: 'canvas', types: ['rack'] },
+      },
+      {
+        id: 'classic-racks',
+        title: 'Your racks stay as you left them',
+        body: 'Racks drawn before 1.7 keep their old look and are marked Classic rack. Redraw to scale, above the rack or in its panel, redraws one with every device on the unit it had; Redraw every rack to scale in the command menu does them all, and Ctrl+Z takes it back.',
+        show: { kind: 'canvas', types: ['rack'] },
+      },
+      {
+        id: 'rack-cables',
+        title: 'Cables you can follow in a rack',
+        body: 'Cables inside a rack run down its side channels, and their labels wait until you point at a device: then each names its speed, its VLAN and where it goes. Power cables stay faint until you select a device, and the cable of a second power supply is dashed.',
+        show: { kind: 'canvas', types: ['switch'] },
+      },
+      {
+        id: 'rack-site',
+        title: 'A rack is one place',
+        body: 'Devices in one rack count as one site, so a backup to another machine in the same rack is no longer called off site.',
+        show: { kind: 'canvas', types: [] },
+      },
+    ],
+  },
+  {
     version: '1.6.1',
     title: "What's new in 1.6.1",
     lead: 'A quicker canvas, and screens that read like the plan they belong to.',
