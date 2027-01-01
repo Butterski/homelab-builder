@@ -721,7 +721,8 @@
 
 .network-zone-node-label {
   position: absolute;
-  top: 8px;
+  /* One row lower per zone whose corner meets this one's (--zone-label-row), rows as tall as a label on screen. */
+  top: calc(8px + var(--zone-label-row, 0) * 22px * max(1, 1 / var(--zone-zoom, 1)));
   left: 12px;
   display: inline-flex;
   align-items: center;

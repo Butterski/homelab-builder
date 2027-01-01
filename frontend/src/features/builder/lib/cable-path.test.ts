@@ -1,12 +1,21 @@
-import { Position } from '@xyflow/react';
+import { Position, type Edge } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { labelTransform, rackCableLook, rackCablePath, type DrawnPath } from './cable-path';
+import { labelTransform, RACK_BADGE_MAX_PX, rackCableLook, rackCablePath, type DrawnPath } from './cable-path';
 import type { HardwareType } from '../../../types';
 import { rectsOverlap, segmentCutsRect, segmentsOf } from './layout/geometry';
 import { cableRoute, simplifyRoute } from './layout/route';
 import type { Point, Rect, Side } from './layout/types';
-import { rackCableRoute, type Leg, type MountedEnd } from './rack/cables';
-import { mountOf, mountRect, panelHandles, rackBox, rackSpecOf, type RackFace } from './rack/geometry';
+import {
+  RACK_CABLE_KEY,
+  rackCableRoute,
+  rackedEnds,
+  withRackCables,
+  type Leg,
+  type MountedEnd,
+  type RackCable,
+  type StripRows,
+} from './rack/cables';
+import { mountOf, mountRect, panelHandles, rackBox, rackSpecOf, unitTop, type RackFace } from './rack/geometry';
 
 const RACK = { x: 400, y: 100 };
 const spec = rackSpecOf({ rack_size: 12 });
@@ -249,5 +258,206 @@ describe('badges of the cables between two racks, and inside one', () => {
       expect(rectsOverlap(badges[i], { x: 0, y: 0, ...rackBox(spec24, ['front']) }), `badge ${i} on the rack`).toBe(false);
       for (let j = i + 1; j < badges.length; j++) expect(rectsOverlap(badges[i], badges[j]), `badges ${i} and ${j}`).toBe(false);
     }
+  });
+});
+
+describe('badges of the two half-width devices of one unit', () => {
+  // A 24U rack, showing both faces unless told otherwise; two half-width
+  // mini PCs share U12 on the front, a switch at the top of the front face.
+  const at = { x: 1000, y: 300 };
+  const big = rackSpecOf({ rack_size: 24 });
+  const both: RackFace[] = ['front', 'rear'];
+  const box = (faces = both) => ({ ...at, ...rackBox(big, faces) });
+  /** The vertical strips of the rack; with one face only those of the front. */
+  const strips: StripRows[] = [
+    { face: 'front', side: 'left', slot: 0, units: 4 },
+    { face: 'front', side: 'left', slot: 5, units: 4 },
+    { face: 'front', side: 'left', slot: 10, units: 10 },
+    { face: 'front', side: 'right', slot: 10, units: 10 },
+    { face: 'rear', side: 'left', slot: 10, units: 10 },
+    { face: 'rear', side: 'right', slot: 2, units: 6 },
+  ];
+  function mounted(type: HardwareType, details: Record<string, unknown>, handle: string, faces = both): MountedEnd {
+    const mount = { ...mountOf(type, details), slot: details.rack_position as number };
+    const panel = mountRect(big, faces, mount)!;
+    const found = panelHandles(type, details, mount, panel).find(entry => entry.id === handle)!;
+    const place = { ...at, spec: big, faces, strips: strips.filter(strip => faces.includes(strip.face)) };
+    return { rackId: 'rack', rack: place, mount, handle: { side: found.side, x: at.x + panel.x + found.x, y: at.y + panel.y + found.y } };
+  }
+  const sw = (port: number, faces = both) => mounted('switch', { rack_position: 1, ports: 48 }, `eth${port}`, faces);
+  /** A half-width mini PC at its uplink, or a half-width 8-port switch at a port. */
+  const half = (side: 'left' | 'right', faces = both, type: 'minipc' | 'switch' = 'minipc') =>
+    type === 'minipc'
+      ? mounted('minipc', { rack_position: 12, rack_half: side }, 'target-0', faces)
+      : mounted('switch', { rack_position: 12, rack_half: side, ports: 8 }, 'eth0', faces);
+  /** A badge as a rectangle: 110 × 18 px at a way out of the rack, at most RACK_BADGE_MAX_PX × 17 px inside it. */
+  const rectOf = (badge: DrawnPath, h = 18, w = 110): Rect => {
+    const align = badge.align ?? '';
+    return {
+      x: align.endsWith('left') ? badge.labelX - w : align.endsWith('right') ? badge.labelX : badge.labelX - w / 2,
+      y: align.startsWith('above') ? badge.labelY - h : align.startsWith('below') ? badge.labelY : badge.labelY - h / 2,
+      width: w,
+      height: h,
+    };
+  };
+  const h = 18;
+  /** The badge of the pointed-at switch's cable to `far`, drawn either way round: the same. */
+  function markOf(far: MountedEnd, port: number, faces = both, column = 0): DrawnPath {
+    const one = rackCablePath(rackCableRoute(sw(port, faces), far), null, undefined, 'target', column);
+    const other = rackCablePath(rackCableRoute(far, sw(port, faces)), null, undefined, 'source', column);
+    expect(other).toMatchObject({ labelX: one.labelX, labelY: one.labelY, align: one.align });
+    return one;
+  }
+  function expectApart(badges: DrawnPath[], faces = both) {
+    const rects = badges.map(badge => rectOf(badge, 17, RACK_BADGE_MAX_PX));
+    for (let i = 0; i < rects.length; i++) {
+      expect(rectsOverlap(rects[i], box(faces)), `badge ${i} on the rack`).toBe(false);
+      for (let j = i + 1; j < rects.length; j++) expect(rectsOverlap(rects[i], rects[j]), `badges ${i} and ${j}`).toBe(false);
+    }
+  }
+
+  it('with one face, stands the badges of a pointed-at switch\'s cables to the pair on opposite sides, at their device', () => {
+    const front: RackFace[] = ['front'];
+    const badges = (['left', 'right'] as const).map((side, port) => {
+      const badge = markOf(half(side, front), port, front);
+      expect(badge).toMatchObject({ labelY: half(side, front).handle.y, align: side });
+      return badge;
+    });
+    expectApart(badges, front);
+  });
+
+  it('with both faces, stands the pair on the front\'s side, the left half over the middle of the unit, the right half under it', () => {
+    const middle = at.y + unitTop(12) + 18;
+    const [left, right] = [markOf(half('left'), 0), markOf(half('right'), 1)];
+    expect(left).toMatchObject({ labelX: at.x - 6, labelY: middle - 0.5, align: 'above-left' });
+    expect(right).toMatchObject({ labelX: at.x - 6, labelY: middle + 0.5, align: 'below-left' });
+    expectApart([left, right]);
+  });
+
+  it('with both faces, keeps apart every badge of a pointed-at switch, whatever stands at one height', () => {
+    const far: MountedEnd[] = [
+      // The case left open: a right half on the front and a full-width device on the rear, one height.
+      half('right'),
+      mounted('server', { rack_position: 12, rack_units: 1, rack_face: 'rear', rack_depth: 'half' }, 'target-0'),
+      // Two pairs of halves in units one over the other, and a 1U device under them.
+      half('left'),
+      mounted('minipc', { rack_position: 13, rack_half: 'left' }, 'target-0'),
+      mounted('minipc', { rack_position: 13, rack_half: 'right' }, 'target-0'),
+      mounted('server', { rack_position: 14, rack_units: 1 }, 'target-0'),
+      mounted('server', { rack_position: 11, rack_units: 1 }, 'target-0'),
+      // Vertical strips: a socket at the height of those devices, on either face and side,
+      // and two short ones over each other in one channel.
+      ...strips.map(({ face, side, slot, units }) =>
+        mounted('pdu', { rack_position: slot, rack_face: face, rack_mount: 'side', rack_side: side, rack_units: units }, 'pwr-out-2'),
+      ),
+    ];
+    const badges = far.map((end, port) => markOf(end, port));
+    // The rear device stands on the rear's side; the strips over or under the rack.
+    expect(badges[1]).toMatchObject({ labelX: box().x + box().width + 6, align: 'right' });
+    for (const strip of badges.slice(7)) expect(strip.align).toMatch(/^(above|below)-/);
+    expectApart(badges);
+  });
+
+  it.each([
+    ['mini PCs, one face', ['front'] as RackFace[], 'minipc'],
+    ['mini PCs, both faces', both, 'minipc'],
+    ['switches, one face', ['front'] as RackFace[], 'switch'],
+    ['switches, both faces', both, 'switch'],
+  ] as const)('keeps apart the badges of the pair\'s cables to a card beside the rack, each on its own way out (%s)', (_, faces, type) => {
+    // Both cabled to ports of a switch card left of the rack and lower down.
+    const card = { point: { x: at.x - 400, y: at.y + 900 } };
+    const badges = (['left', 'right'] as const).map(side => {
+      const route = rackCableRoute(half(side, faces, type), card);
+      if (route.inside || !route.source) throw new Error('the cable leaves the rack');
+      const leg = route.source;
+      const badge = rackCablePath(route, { path: 'M0 0', labelX: 0, labelY: 0 }, {
+        source: { ...leg.exit, position: Position.Left },
+        target: { ...card.point, position: Position.Bottom },
+      });
+      expect(leg.side).toBe('left');
+      const rect = rectOf(badge, h);
+      // Standing on the way out, 3 px over the line.
+      expect(rect.y + h).toBe(leg.exit.y - 3);
+      expect(rect.x + rect.width).toBe(leg.exit.x - 26);
+      return { rect, exit: leg.exit };
+    });
+    expect(rectsOverlap(badges[0].rect, badges[1].rect)).toBe(false);
+    for (const { rect } of badges) expect(rectsOverlap(rect, box(faces))).toBe(false);
+  });
+
+  // The parallel cables of two devices, numbered as the canvas numbers them (`withRackCables`).
+  function columnsOf(devices: Array<{ id: string; type: HardwareType; details: Record<string, unknown> }>, edges: Edge[]) {
+    const ends = rackedEnds([
+      { id: 'rack', name: 'Rack', type: 'rack', details: { rack_size: 24 } },
+      ...devices.map(device => ({ ...device, name: device.id, parent_id: 'rack' })),
+    ]);
+    return new Map(withRackCables(edges, ends).map(edge => [edge.id, (edge.data?.[RACK_CABLE_KEY] as RackCable).parallel ?? 0]));
+  }
+  const switchDetails = { rack_position: 1, ports: 48 };
+  /** 1U servers at U-rows 9, 10 and 11, each on the switch by its uplink, its second NIC and its BMC. */
+  const servers = [9, 10, 11].map(slot => ({ id: `s${slot}`, type: 'server' as HardwareType, details: { rack_position: slot, nic_count: 2, bmc: true } }));
+  const parallel: Edge[] = servers.flatMap(({ id }, n) =>
+    (['target-0', 'nic-1', 'bmc'] as const).map((handle, k) => ({
+      id: `${id}-${handle}`,
+      source: n % 2 ? id : 'sw',
+      target: n % 2 ? 'sw' : id,
+      sourceHandle: n % 2 ? handle : `eth${3 * n + k}`,
+      targetHandle: n % 2 ? `eth${3 * n + k}` : handle,
+    })),
+  );
+
+  it.each([['one face', ['front'] as RackFace[]], ['both faces', both]])(
+    'stands the badges of three parallel cables in columns of their own, whichever end is pointed at (%s)',
+    (_, faces) => {
+      const columns = columnsOf([{ id: 'sw', type: 'switch', details: switchDetails }, ...servers], parallel);
+      const serverEnd = (id: string, handle: string) =>
+        mounted('server', servers.find(server => server.id === id)!.details, handle, faces);
+      const switchEnd = (handle: string) => mounted('switch', switchDetails, handle, faces);
+      const endsOf = (edge: Edge) => {
+        const [serverId, serverHandle, switchHandle] =
+          edge.source === 'sw' ? [edge.target, edge.targetHandle!, edge.sourceHandle!] : [edge.source, edge.sourceHandle!, edge.targetHandle!];
+        return { server: serverEnd(serverId, serverHandle), port: switchEnd(switchHandle) };
+      };
+      // The switch pointed at: the badges stand at the servers' ears, three to a unit.
+      const atServers = parallel.map(edge => {
+        const { server, port } = endsOf(edge);
+        return rackCablePath(rackCableRoute(port, server), null, undefined, 'target', columns.get(edge.id));
+      });
+      expect(new Set(parallel.map(edge => columns.get(edge.id)))).toEqual(new Set([0, 1, 2]));
+      expectApart(atServers, faces);
+      // One server pointed at: its three badges stand at the switch's ports, all in one row.
+      const atSwitch = parallel.filter(edge => edge.id.startsWith('s10-')).map(edge => {
+        const { server, port } = endsOf(edge);
+        return rackCablePath(rackCableRoute(server, port), null, undefined, 'target', columns.get(edge.id));
+      });
+      expect(new Set(atSwitch.map(badge => badge.labelY)).size).toBe(1);
+      expectApart(atSwitch, faces);
+    },
+  );
+
+  it('keeps apart the parallel cables of a half-width device and the other half of its unit, with both faces shown', () => {
+    const left = { rack_position: 12, rack_half: 'left', nic_count: 2 };
+    const right = { rack_position: 12, rack_half: 'right' };
+    const edges: Edge[] = [
+      { id: 'l0', source: 'sw', target: 'left', sourceHandle: 'eth0', targetHandle: 'target-0' },
+      { id: 'l1', source: 'left', target: 'sw', sourceHandle: 'nic-1', targetHandle: 'eth1' },
+      { id: 'r0', source: 'sw', target: 'right', sourceHandle: 'eth2', targetHandle: 'target-0' },
+    ];
+    const columns = columnsOf(
+      [
+        { id: 'sw', type: 'switch', details: switchDetails },
+        { id: 'left', type: 'minipc', details: left },
+        { id: 'right', type: 'minipc', details: right },
+      ],
+      edges,
+    );
+    expect(Object.fromEntries(columns)).toEqual({ l0: 0, l1: 1, r0: 0 });
+    const badges = [
+      markOf(mounted('minipc', left, 'target-0'), 0, both, columns.get('l0')),
+      markOf(mounted('minipc', left, 'nic-1'), 1, both, columns.get('l1')),
+      markOf(mounted('minipc', right, 'target-0'), 2, both, columns.get('r0')),
+    ];
+    expect(badges[1]).toMatchObject({ labelX: badges[0].labelX - RACK_BADGE_MAX_PX - 6, align: 'above-left' });
+    expectApart(badges);
   });
 });

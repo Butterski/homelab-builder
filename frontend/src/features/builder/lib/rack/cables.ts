@@ -116,9 +116,22 @@ export interface Leg {
   input: boolean;
 }
 
+/**
+ * Where the badge of a cable that stays in one rack stands when it names the
+ * device at one end: the point, the side it reaches to (away from the rack),
+ * and whether it is centred on the point, stands on it or hangs from it. See
+ * `endMark` for the rule.
+ */
+export interface RackEndMark {
+  x: number;
+  y: number;
+  reach: RackSide;
+  stand: 'beside' | 'above' | 'below';
+}
+
 export type RackCableRoute =
   /** Both ends in one rack: the whole route, where the rack stands and where the two handles are. */
-  | { inside: true; points: Point[]; box: Rect; ends: { source: Point; target: Point } }
+  | { inside: true; points: Point[]; box: Rect; ends: { source: RackEndMark; target: RackEndMark } }
   /** The legs of the mounted ends (null for an end outside racks); the part between them is an ordinary cable. */
   | { inside: false; source: Leg | null; target: Leg | null };
 
@@ -270,7 +283,13 @@ export function exitLeg(end: MountedEnd, toward: RackSide): Leg {
   const origin = { x: rack.x, y: rack.y };
   const { handle, mount } = end;
   const input = handle.side === 'top' || (!mount.side && (handle.side === 'left' || handle.side === 'right'));
-  return { points: offset(points, origin), exit: { x: x + origin.x, y: y + origin.y }, side: toward, direct, input };
+  return {
+    points: offset(points, origin),
+    exit: { x: x + origin.x, y: y + origin.y },
+    side: toward,
+    direct,
+    input,
+  };
 }
 
 /** The side of a rack a point is on: left of its middle or not. */
@@ -343,6 +362,66 @@ const choiceOf = (end: MountedEnd): ExitChoice => ({
   right: exitLeg(end, 'right'),
 });
 
+/** Room between a badge and the rack it stands beside. */
+const MARK_GAP_PX = 6;
+/** How far apart badges stacked one over the other stand: an in-rack badge is 17 px high. */
+const RACK_BADGE_PX = 18;
+
+/**
+ * Where the badge of a cable that stays in one rack stands to name the device
+ * at `end`, so that no two such badges of one device's cables meet, worked out
+ * from that end alone:
+ * - beside the rack, at the height of the end's handle, on the side of:
+ *   - with one face shown: a half-width device's own half (the two of a unit
+ *     stand on opposite sides), else the side nearer the handle;
+ *   - with both faces shown: the face (front on the left, rear on the right),
+ *     so a device on the front never meets one on the rear; the two halves of
+ *     one unit then share the side and split the unit's top row, the left half
+ *     standing on its middle and the right half hanging from it (a row is
+ *     36 px, an in-rack badge 17 px);
+ * - a vertical strip's socket: over the rack when the strip's middle is in its
+ *   upper half, else under it, at the strip, reaching away from the middle of
+ *   the rack (both faces: from the face's side); strips of one channel on the
+ *   same end of the rack stack away from it, the nearest to that end first.
+ *   Strips thus never meet a device's badge beside the rack, and the strips
+ *   of one rack reach or stack apart.
+ */
+function endMark({ rack, mount, handle }: MountedEnd): RackEndMark {
+  const box = { x: rack.x, y: rack.y, ...rackBox(rack.spec, rack.faces) };
+  const both = rack.faces.length > 1;
+  const faceSide: RackSide = mount.face === 'rear' ? 'right' : 'left';
+  const nearer: RackSide = handle.x < box.x + box.width / 2 ? 'left' : 'right';
+  if (mount.side) {
+    const upper = (strip: { slot: number; units: number }) =>
+      rack.y + unitTop(strip.slot) + (strip.units * RACK_UNIT_PX) / 2 < box.y + box.height / 2;
+    const over = upper(mount);
+    // The strips of one channel on the same end of the rack stack away from it, the nearest first.
+    const before = rack.strips.filter(
+      strip =>
+        strip.face === mount.face &&
+        strip.side === mount.side &&
+        upper(strip) === over &&
+        (over ? strip.slot > mount.slot : strip.slot < mount.slot),
+    ).length;
+    const step = before * RACK_BADGE_PX;
+    return {
+      x: handle.x,
+      y: over ? box.y - MARK_GAP_PX - step : box.y + box.height + MARK_GAP_PX + step,
+      reach: both ? faceSide : mount.side,
+      stand: over ? 'above' : 'below',
+    };
+  }
+  const reach = both ? faceSide : (mount.half ?? nearer);
+  const x = reach === 'left' ? box.x - MARK_GAP_PX : box.x + box.width + MARK_GAP_PX;
+  if (both && mount.half) {
+    const middle = rack.y + unitTop(mount.slot) + RACK_UNIT_PX / 2;
+    return mount.half === 'left'
+      ? { x, y: middle - 0.5, reach, stand: 'above' }
+      : { x, y: middle + 0.5, reach, stand: 'below' };
+  }
+  return { x, y: handle.y, reach, stand: 'beside' };
+}
+
 /**
  * The route of a cable with at least one end on a mounted device. Both ends in
  * one rack: the whole route. Otherwise each mounted end's way out of its rack,
@@ -357,7 +436,7 @@ export function rackCableRoute(source: CableEnd, target: CableEnd): RackCableRou
         inside: true,
         points: offset(insideRoute(source, target), { x: rack.x, y: rack.y }),
         box: { x: rack.x, y: rack.y, ...rackBox(rack.spec, rack.faces) },
-        ends: { source: { x: source.handle.x, y: source.handle.y }, target: { x: target.handle.x, y: target.handle.y } },
+        ends: { source: endMark(source), target: endMark(target) },
       };
     }
     const from = choiceOf(source);
@@ -394,6 +473,12 @@ export interface RackedEnd {
 export interface RackCable {
   source?: RackedEnd;
   target?: RackedEnd;
+  /**
+   * A cable inside one rack that joins the same two devices as others: its
+   * place among them (from 1; the first has none), so each stands its badge
+   * in a column of its own.
+   */
+  parallel?: number;
 }
 
 /** The key cables carry `RackCable` under. Never saved. */
@@ -455,18 +540,64 @@ const drawnCables = new WeakMap<Edge, { key: string; edge: Edge }>();
  */
 export function withRackCables(edges: Edge[], ends: ReadonlyMap<string, RackedEnd>): Edge[] {
   if (ends.size === 0) return edges;
+  const parallel = parallelRanks(edges, ends);
   return edges.map(edge => {
     const source = ends.get(edge.source);
     const target = ends.get(edge.target);
     if (!source && !target) return edge;
-    const key = `${source?.key ?? ''}\u0000${target?.key ?? ''}`;
+    const rank = parallel.get(edge.id) ?? 0;
+    const key = `${source?.key ?? ''}\u0000${target?.key ?? ''}\u0000${rank}`;
     const drawn = drawnCables.get(edge);
     if (drawn && drawn.key === key) return drawn.edge;
-    const cable: RackCable = { ...(source ? { source } : {}), ...(target ? { target } : {}) };
+    const cable: RackCable = { ...(source ? { source } : {}), ...(target ? { target } : {}), ...(rank ? { parallel: rank } : {}) };
     const next = { ...edge, data: { ...edge.data, [RACK_CABLE_KEY]: cable } };
     drawnCables.set(edge, { key, edge: next });
     return next;
   });
+}
+
+/** Where a handle comes in the order of parallel cables: the uplink, the extra NICs, the ports, the BMC, power. */
+function handleOrder(handle: string): [number, number] {
+  const number = Number(/\d+$/.exec(handle)?.[0] ?? 0);
+  if (handle === 'target-0') return [0, 0];
+  if (handle.startsWith('nic-')) return [1, number];
+  if (/^eth\d+$/.test(handle)) return [2, number];
+  if (handle === 'bmc') return [3, 0];
+  if (handle.startsWith(POWER_IN_PREFIX)) return [4, number];
+  return [5, number];
+}
+
+/**
+ * The place of each cable inside one rack among the cables joining the same
+ * two devices, by edge id, for groups of two or more (the first gets 0): in
+ * the order of their handles on the device with the lower id, then on the
+ * other, so it is the same whichever end is pointed at.
+ */
+function parallelRanks(edges: readonly Edge[], ends: ReadonlyMap<string, RackedEnd>): Map<string, number> {
+  const groups = new Map<string, Array<{ id: string; order: number[] }>>();
+  for (const edge of edges) {
+    const source = ends.get(edge.source);
+    const target = ends.get(edge.target);
+    if (!source || !target || source.rackId !== target.rackId) continue;
+    const sourceHandle = edge.sourceHandle || 'eth0';
+    const targetHandle = edge.targetHandle || 'target-0';
+    const [first, second] = edge.source < edge.target ? [sourceHandle, targetHandle] : [targetHandle, sourceHandle];
+    const pair = edge.source < edge.target ? `${edge.source}\u0000${edge.target}` : `${edge.target}\u0000${edge.source}`;
+    const group = groups.get(pair);
+    const entry = { id: edge.id, order: [...handleOrder(first), ...handleOrder(second)] };
+    if (group) group.push(entry);
+    else groups.set(pair, [entry]);
+  }
+  const ranks = new Map<string, number>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => {
+      for (let i = 0; i < a.order.length; i++) if (a.order[i] !== b.order[i]) return a.order[i] - b.order[i];
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    group.forEach((entry, rank) => ranks.set(entry.id, rank));
+  }
+  return ranks;
 }
 
 /**

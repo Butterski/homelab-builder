@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 import {
   HardDrive,
@@ -56,6 +56,7 @@ import { InventoryPanel } from '../../inventory/components/inventory-panel';
 import { IntegrationsPanel } from '../../integrations/components/integrations-panel';
 import { randomUUID } from '../../../lib/uuid';
 import { HEADER_BOTTOM_VAR, useHeaderBottomPx } from '../hooks/use-header-bottom';
+import { libraryPlace } from '../lib/library-place';
 
 // ─── Basic component types ─────────────────────────────────────────────────────
 const HARDWARE_TOOLS: {
@@ -679,6 +680,22 @@ const PRESETS: { category: string; items: PresetItem[] }[] = [
   { category: 'Home & security', items: HOME_PRESETS },
 ];
 
+/** The size of the canvas the library floats over, followed as it changes; the window's until measured. */
+function useCanvasSize(panel: RefObject<HTMLDivElement | null>): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useLayoutEffect(() => {
+    const canvas = panel.current?.closest<HTMLElement>('.builder-canvas');
+    if (!canvas) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize(previous => (previous.width === width && previous.height === height ? previous : { width, height }));
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [panel]);
+  return size;
+}
+
 type HardwareToolboxProps = {
   /** The project open on the canvas. */
   buildId?: string;
@@ -741,7 +758,16 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   // Folded by its owner, or by the rack view while the canvas beside it is narrow.
   const isMinimized = useLibraryPanel(state => state.minimized || state.makingRoom);
   const setMinimized = useLibraryPanel(state => state.setMinimized);
+  // Where the owner put it; libraryPlace says where it is drawn.
   const [position, setPosition] = useState({ x: 16, y: 80 });
+  const panelRef = useRef<HTMLDivElement>(null);
+  const canvasSize = useCanvasSize(panelRef);
+  const place = libraryPlace(position, canvasSize, headerBottom);
+  // The drag reads the latest size and header from here: its listeners are set once.
+  const placeRef = useRef({ canvasSize, headerBottom });
+  useLayoutEffect(() => {
+    placeRef.current = { canvasSize, headerBottom };
+  }, [canvasSize, headerBottom]);
   const [isDragging, setIsDragging] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
@@ -831,18 +857,21 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     if ((e.target as HTMLElement).closest('button')) return;
     setIsDragging(true);
     isDraggingRef.current = true;
-    dragOffset.current.x = e.clientX - position.x;
-    dragOffset.current.y = e.clientY - position.y;
+    dragOffset.current.x = e.clientX - place.x;
+    dragOffset.current.y = e.clientY - place.y;
   };
 
   // Global listeners for drag - stable refs pattern to avoid stale closures
   React.useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      setPosition({
-        x: e.clientX - dragOffset.current.x,
-        y: e.clientY - dragOffset.current.y,
-      });
+      const { canvasSize: canvas, headerBottom: header } = placeRef.current;
+      const next = libraryPlace(
+        { x: e.clientX - dragOffset.current.x, y: e.clientY - dragOffset.current.y },
+        canvas,
+        header,
+      );
+      setPosition({ x: next.x, y: next.y });
     };
     const onMouseUp = () => {
       setIsDragging(false);
@@ -973,16 +1002,17 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
     <>
       <HardwareBlueprintCreator open={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <Card
-        // The library starts below the canvas header, however many rows its buttons
-        // wrap onto, and ends above the zoom buttons. On a narrow canvas index.css
-        // keeps it at the left edge, and hides it while the properties are open.
+        ref={panelRef}
+        // Drawn where libraryPlace puts it: below the canvas header, however many rows
+        // its buttons wrap onto, with at least 12rem in view. On a narrow canvas
+        // index.css keeps it at the left edge, and hides it while the properties are open.
         className="builder-floating-panel absolute z-50 flex flex-col overflow-hidden"
         data-properties-open={propertiesOpen}
         style={{
-          left: position.x,
-          top: Math.max(position.y, headerBottom + 8),
+          left: place.x,
+          top: place.y,
           width: isMinimized ? 'auto' : 'min(19rem, calc(100% - 2rem))',
-          maxHeight: isMinimized ? 'auto' : `calc(100% - ${Math.max(position.y, headerBottom + 8)}px - 8.5rem)`,
+          maxHeight: isMinimized ? 'auto' : place.maxHeight,
           cursor: isDragging ? 'grabbing' : 'auto',
           [HEADER_BOTTOM_VAR]: `${headerBottom}px`,
         } as React.CSSProperties}

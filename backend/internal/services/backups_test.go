@@ -98,6 +98,33 @@ func TestBackupReport_CopiesAndOffsite(t *testing.T) {
 	}
 }
 
+func TestBackupReport_SameRackIsNotOffsite(t *testing.T) {
+	// The NAS and the server stand in one rack but sit behind two routers: two networks, one place.
+	internet := wanNode("internet", "Internet", nil)
+	rack := wanNode("rack", "Rack", nil)
+	routerA, routerB := testHost("Router A", "router", "192.168.1.1"), testHost("Router B", "router", "192.168.2.1")
+	nas := testHost("NAS", "nas", "192.168.1.100")
+	server := testHost("Server", "server", "192.168.2.50")
+	nas.ParentID, server.ParentID = &rack.ID, &rack.ID
+	build := &models.Build{Name: "Lab", Revision: 1, Nodes: []models.Node{internet, rack, routerA, routerB, nas, server},
+		Edges: []models.Edge{cableTest(internet, routerA), cableTest(internet, routerB), cableTest(routerA, nas), cableTest(routerB, server)}}
+	job := backupJob("Nightly", "restic", "daily", BackupTarget{Kind: "node", ID: server.ID.String()}, nas.ID.String())
+	report := BackupReportFor(withBackups(build, job))
+	if holder := holderOf(t, report, "NAS"); holder.Copies != 2 || !holder.OtherMachine || holder.Offsite {
+		t.Fatalf("a copy to another machine in the same rack is not off site: %+v", holder)
+	}
+	if backupIssueCodes(report)["backup_no_offsite"] != 1 {
+		t.Fatalf("issues = %+v", report.Issues)
+	}
+
+	// Without the rack the two networks are two sites, and the copy leaves the NAS's site.
+	nas.ParentID, server.ParentID = nil, nil
+	build.Nodes[4], build.Nodes[5] = nas, server
+	if holder := holderOf(t, BackupReportFor(build), "NAS"); !holder.Offsite {
+		t.Fatalf("a copy to another site is off site: %+v", holder)
+	}
+}
+
 func TestBackupReport_PBSCoversGuestsOfHost(t *testing.T) {
 	build, _, nas, server := backupBuild()
 	job := backupJob("PBS", "pbs", "daily", BackupTarget{Kind: "node", ID: server.ID.String()}, nas.ID.String())

@@ -230,13 +230,14 @@ export type AddChoice =
  * new device, added and mounted in one step. It says where it went when that
  * is not exactly the unit, and why when it fits nowhere.
  */
-export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, half: RackHalf | null, choice: AddChoice): void {
-  if (!writable()) return;
+/** Puts `choice` at the cursor; false when it was refused (and the owner told why). */
+export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[], cursor: UnitCursor, half: RackHalf | null, choice: AddChoice): boolean {
+  if (!writable()) return false;
   const store = useBuilderStore.getState();
   if (choice.kind === 'item') {
     const error = store.addRackItem(rack.id, choice.itemKind, { slot: cursor.slot, face: cursor.face, half });
     if (error) toast.error(error);
-    return;
+    return !error;
   }
   const subject =
     choice.kind === 'tray'
@@ -247,11 +248,11 @@ export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[]
   const drop = dropAtCursor(rack, devices, cursor, half, subject.thing);
   if (!drop) {
     toast.error(`${subject.name} cannot be mounted in a rack.`);
-    return;
+    return false;
   }
   if (!drop.fits) {
     toast.error(refused(drop, rack));
-    return;
+    return false;
   }
   if (choice.kind === 'tray') {
     putDown(rack, devices, { kind: 'device', node: choice.device }, drop);
@@ -259,7 +260,7 @@ export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[]
     const result = placeDevice(choice.data, { x: rack.x, y: rack.y }, { parent_id: rack.id, details: placedDetails(choice.data.details, drop) });
     if (!result.ok) {
       toast.info(result.message);
-      return;
+      return false;
     }
     selectItemNode(choice.data.inventory.id);
   } else {
@@ -268,6 +269,7 @@ export function addAtCursor(rack: HardwareNode, devices: readonly HardwareNode[]
     store.selectNode(node.id);
   }
   sayWhere(subject.name, cursor, drop, rack);
+  return true;
 }
 
 /** What the library (or My inventory) is dragging, as a thing a rack takes; null for anything else. */

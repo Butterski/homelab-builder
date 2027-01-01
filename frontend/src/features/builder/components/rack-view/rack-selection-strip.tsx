@@ -146,7 +146,8 @@ export function RackSelectionStrip(props: StripProps) {
               <Ellipsis className="size-3.5" aria-hidden />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onCloseAutoFocus={event => event.preventDefault()}>
+          {/* Closed by an item or Escape, the menu gives focus back to "…". */}
+          <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={onFace}>{faceLabel}</DropdownMenuItem>
             <DropdownMenuItem onSelect={widthAction}>{widthLabel}</DropdownMenuItem>
           </DropdownMenuContent>

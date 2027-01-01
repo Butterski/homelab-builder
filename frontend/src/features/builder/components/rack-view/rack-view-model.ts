@@ -319,6 +319,26 @@ export function freeAtCursor(spec: RackSpec, contents: RackContents, cursor: Uni
   return null;
 }
 
+/**
+ * Why nothing can be put at the cursor: "U12 is taken by Core switch: choose a
+ * free unit." A full-depth device seen from its other face is named with "(full depth)".
+ */
+export function takenText(spec: RackSpec, contents: RackContents, cursor: UnitCursor): string {
+  const unit = unitLabel(spec, cursor.slot, 1);
+  let taker: { name: string; face: RackFace } | undefined;
+  if (cursor.column === 'left-channel' || cursor.column === 'right-channel') {
+    const side = cursor.column === 'left-channel' ? 'left' : 'right';
+    taker = contents.strips.find(
+      strip => strip.side === side && strip.face === cursor.face && cursor.slot >= strip.slot && cursor.slot < strip.slot + strip.units,
+    );
+  } else {
+    const want = { kind: 'item' as const, units: 1, face: cursor.face, depth: 'half' as const, half: cursor.column };
+    taker = contents.blocks.find(block => !fitsAt(spec, [block], want, cursor.slot));
+  }
+  if (!taker) return `${unit} has no room there: choose a free unit.`;
+  return `${unit} is taken by ${taker.name}${taker.face !== cursor.face ? ' (full depth)' : ''}: choose a free unit.`;
+}
+
 /** The rack-card point at the middle of the cursor's column, `units` tall from its row: where a thing put there aims. */
 export function cursorPoint(spec: RackSpec, faces: readonly RackFace[], cursor: UnitCursor, half: RackHalf | null, units: number) {
   const left = equipmentLeft(spec, faces, cursor.face);

@@ -101,9 +101,9 @@ export function outsideEnds(
 /**
  * How a badge sits at its point: reaching left or right from it (beside a
  * rack, away from it), standing on it (over a card's uplink), or standing on
- * it while reaching left or right.
+ * it or hanging from it while reaching left or right.
  */
-type BadgeAlign = 'left' | 'right' | 'above' | 'above-left' | 'above-right';
+type BadgeAlign = 'left' | 'right' | 'above' | 'above-left' | 'above-right' | 'below-left' | 'below-right';
 
 /** A cable as drawn: its path, and where its badge goes. Without `align` the badge is centred on its point, as React Flow puts it. */
 export type DrawnPath = { path: string; labelX: number; labelY: number; align?: BadgeAlign };
@@ -114,11 +114,21 @@ type OutsideEnd = { x: number; y: number; position: Position };
 /** Room between a badge and the cable runs it must keep clear of. */
 const BADGE_GAP = 6;
 
+/**
+ * How wide a badge inside a rack may grow (it ends in an ellipsis beyond). The
+ * parallel cables of two devices (`RackCable.parallel`) stand their badges in
+ * columns this far apart, reaching on away from the rack: a rack of 1U servers
+ * each on one switch by an uplink, a second NIC and a BMC needs three badges
+ * in every 36 px unit, more than fits one over the other.
+ */
+export const RACK_BADGE_MAX_PX = 132;
+const RACK_BADGE_COLUMN_PX = RACK_BADGE_MAX_PX + BADGE_GAP;
+
 /** The CSS transform that puts a cable's badge at its point, the way `align` says. */
 export function labelTransform(drawn: DrawnPath): string {
   const align = drawn.align ?? '';
   const x = align.endsWith('left') ? '-100%' : align.endsWith('right') ? '0%' : '-50%';
-  const y = align.startsWith('above') ? '-100%' : '-50%';
+  const y = align.startsWith('above') ? '-100%' : align.startsWith('below') ? '0%' : '-50%';
   return `translate(${x}, ${y}) translate(${drawn.labelX}px,${drawn.labelY}px)`;
 }
 
@@ -130,7 +140,9 @@ export function labelTransform(drawn: DrawnPath): string {
  * - to a card's uplink: the badge stands over the uplink, on the cable's own
  *   last drop, where only that cable runs;
  * - otherwise: just above the cable's way out, beyond the column the cables
- *   turn in, reaching away from the rack.
+ *   turn in, reaching away from the rack. (The two half-width devices of
+ *   one unit never leave by one seam on one side: the half away from that
+ *   side goes through a tray.)
  */
 function badgeOfExit(leg: Leg, card: OutsideEnd | null): Pick<DrawnPath, 'labelX' | 'labelY' | 'align'> {
   if (card?.position === Position.Top) {
@@ -154,10 +166,12 @@ function badgeOfExit(leg: Leg, card: OutsideEnd | null): Pick<DrawnPath, 'labelX
  *   spot;
  * - a cable with one end in a rack: where the rack and its other cables leave
  *   it clear (`badgeOfExit`);
- * - a cable that stays in one rack: beside the rack at the height of its far
- *   end (`far`: the end that is not pointed at or selected), on the side that
- *   end is on, so the badges of one device's cables each stand at their own
- *   device and can name it.
+ * - a cable that stays in one rack: at its far end (`far`: the end that is
+ *   not pointed at or selected), beside the rack at that device's height or
+ *   over or under the rack at a strip (`RackEndMark`), so the badges of one
+ *   device's cables each stand at their own device and can name it; a cable
+ *   parallel to others between the same two devices (`column`: its place
+ *   among them) stands in a column of its own, further away from the rack.
  * Without a rack route the cable is `outside` alone.
  */
 export function rackCablePath(
@@ -165,17 +179,17 @@ export function rackCablePath(
   outside: DrawnPath | null,
   ends?: { source: OutsideEnd; target: OutsideEnd },
   far: 'source' | 'target' = 'target',
+  column = 0,
 ): DrawnPath {
   if (!route) return outside ?? { path: '', labelX: 0, labelY: 0 };
   if (route.inside) {
-    const { box } = route;
-    const end = route.ends[far];
-    const left = end.x < box.x + box.width / 2;
+    const mark = route.ends[far];
+    const away = column * RACK_BADGE_COLUMN_PX;
     return {
       path: roundedPath(route.points, RACK_CORNER, 'M'),
-      labelX: left ? box.x - BADGE_GAP : box.x + box.width + BADGE_GAP,
-      labelY: end.y,
-      align: left ? 'left' : 'right',
+      labelX: mark.x + (mark.reach === 'left' ? -away : away),
+      labelY: mark.y,
+      align: mark.stand === 'beside' ? mark.reach : `${mark.stand}-${mark.reach}`,
     };
   }
   let path = route.source ? roundedPath(route.source.points, RACK_CORNER, 'M') : '';

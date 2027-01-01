@@ -420,6 +420,66 @@ describe('The rack view on the builder store', () => {
     expect(slotOf(SERVER)).toBe(1);
   });
 
+  it('from the keyboard: an autosave does not send the cursor back to its start', async () => {
+    const user = userEvent.setup();
+    setUp();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    chip.focus();
+    await user.keyboard('{Enter}');
+    elevation().focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    // What an autosave does: the same devices, in a new array of new objects.
+    act(() => useBuilderStore.setState(state => ({ hardwareNodes: state.hardwareNodes.map(node => ({ ...node })) })));
+    await user.keyboard('{Enter}');
+    expect(device(SERVER).parent_id).toBe(RACK);
+    expect(slotOf(SERVER)).toBe(4);
+  });
+
+  it('with a chip armed, a click on a panel says what takes the unit and keeps the chip', () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 'id');
+    setUp();
+    actualSize();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    fireEvent.pointerDown(chip, { button: 0, pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    const panel = screen.getByRole('button', { name: 'Core switch, U12, front' });
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(0) + 18 }, 1);
+    fireEvent.pointerDown(panel, { button: 0, pointerId: 2, ...at });
+    fireEvent.pointerUp(window, { pointerId: 2, ...at });
+    expect(error).toHaveBeenCalledWith('U12 is taken by Core switch: choose a free unit.');
+    expect(useBuilderStore.getState().selectedNodeId).toBeNull();
+    expect(device(SERVER).parent_id).toBeUndefined();
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps a chip armed when its placement is refused', () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 'id');
+    // A 2U server and one free unit: there is no room for it.
+    setUp({ rack_size: 2 });
+    actualSize();
+    const chip = within(screen.getByRole('group', { name: 'Tray' })).getByRole('button', { name: /Spare server/ });
+    fireEvent.pointerDown(chip, { button: 0, pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: TRAY.top + 10 });
+    const at = clientAt({ x: middleOf('front', ['front']), y: unitTop(1) + 18 }, 1);
+    fireEvent.pointerMove(elevation(), at);
+    fireEvent.pointerDown(elevation(), { button: 0, ...at });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(device(SERVER).parent_id).toBeUndefined();
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('gives focus back to "…" when its menu closes', async () => {
+    const user = userEvent.setup();
+    setUp();
+    act(() => useBuilderStore.getState().selectNode(SWITCH));
+    const more = screen.getByRole('button', { name: 'More actions' });
+    more.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menuitem', { name: 'Half width' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+  });
+
   it('scrolls on a finger swipe over a device and picks it up only after a hold', () => {
     vi.useFakeTimers();
     try {

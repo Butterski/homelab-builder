@@ -1,3 +1,4 @@
+import type { Edge } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import type { HardwareType } from '../../../../types';
 import { segmentCutsRect, segmentsOf } from '../layout/geometry';
@@ -18,6 +19,7 @@ import {
   type CableEnd,
   type MountedEnd,
   type Point,
+  type RackCable,
   type RackPlace,
 } from './cables';
 import {
@@ -178,6 +180,33 @@ describe('rackedEnds', () => {
     expect(drawn.data?.[RACK_CABLE_KEY]).toMatchObject({ source: { rackId: 'rack' } });
     // Nothing changed: the same object, so the cable does not render again.
     expect(withRackCables(cables, rackedEnds(devices({})))[0]).toBe(drawn);
+  });
+
+  it('numbers the parallel cables inside a rack between two devices, the same way whichever way they were drawn', () => {
+    const crowd = [
+      { id: 'rack', name: 'Rack', type: 'rack', details: { rack_size: 12 } },
+      { id: 'sw', name: 'Switch', type: 'switch', parent_id: 'rack', details: { rack_position: 0, ports: 24 } },
+      { id: 'srv', name: 'Server', type: 'server', parent_id: 'rack', details: { rack_position: 2, nic_count: 2, bmc: true } },
+      { id: 'nas', name: 'NAS', type: 'nas', parent_id: 'rack', details: { rack_position: 4 } },
+    ];
+    const ends = rackedEnds(crowd);
+    const parallelOf = (edges: Edge[]) =>
+      Object.fromEntries(withRackCables(edges, ends).map(edge => [edge.id, (edge.data?.[RACK_CABLE_KEY] as RackCable).parallel ?? 0]));
+    const three: Edge[] = [
+      { id: 'b', source: 'sw', target: 'srv', sourceHandle: 'eth5', targetHandle: 'bmc' },
+      { id: 'n', source: 'srv', target: 'sw', sourceHandle: 'nic-1', targetHandle: 'eth3' },
+      { id: 'u', source: 'sw', target: 'srv', sourceHandle: 'eth1', targetHandle: 'target-0' },
+      { id: 'lone', source: 'sw', target: 'nas', sourceHandle: 'eth2', targetHandle: 'target-0' },
+    ];
+    // The uplink first, then the second NIC, then the BMC; a lone cable has no place.
+    expect(parallelOf(three)).toEqual({ u: 0, n: 1, b: 2, lone: 0 });
+    // In another order and drawn the other way round: the same places.
+    const turned = three.toReversed().map(edge =>
+      edge.id === 'u'
+        ? { ...edge, source: edge.target, target: edge.source, sourceHandle: edge.targetHandle, targetHandle: edge.sourceHandle }
+        : edge,
+    );
+    expect(parallelOf(turned)).toEqual({ u: 0, n: 1, b: 2, lone: 0 });
   });
 
   it('leaves a classic rack out: a cable from a card in it is an ordinary card cable', () => {

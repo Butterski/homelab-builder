@@ -98,7 +98,7 @@ export function ProposalEdge({
             });
     outside = { path: outsidePath, labelX: outsideX, labelY: outsideY };
   }
-  const cable = rackCablePath(rackRoute, outside, ends);
+  const cable = rackCablePath(rackRoute, outside, ends, 'target', racked?.parallel);
 
   const color = status ? DIFF_COLORS[status] : '#71717a';
   const wireless = connectionType === 'wireless';

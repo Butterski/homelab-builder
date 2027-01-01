@@ -697,3 +697,134 @@ test('the exported SVG leaves out the library and the rack pills', async ({ page
     expect(svg.includes(text), `the export contains "${text}"`).toBe(false);
   }
 });
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 1366, height: 768 },
+]) {
+  test(`the library folded, dragged to the bottom and unfolded stays usable at ${viewport.width}x${viewport.height}, also after a reload`, async ({ page, request }) => {
+    await page.setViewportSize(viewport);
+    const build = await createBuild(request, 'E2E library bottom');
+    const router = randomUUID();
+    await saveTopology(request, build.id, build.revision, [{ id: router, type: 'router', name: 'Router', x: 0, y: 0 }], []);
+    await openBuild(page, build.id, router);
+
+    const library = page.locator('.builder-floating-panel').filter({ has: page.getByRole('heading', { name: 'Library', exact: true }) });
+    const fold = page.getByRole('button', { name: 'Minimize library panel' });
+    const unfold = page.getByRole('button', { name: 'Expand library panel' });
+    const inView = (box: Box) => box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height;
+    // At least 12rem of the open library (its header and the start of its list) shows, and its fold button can be reached.
+    const usable = async (when: string) => {
+      await expect(fold, `${when}: the library is not open`).toBeVisible();
+      const box = await stableBox(library);
+      const shown = Math.min(box.y + box.height, viewport.height) - Math.max(box.y, 0);
+      expect(shown, `${when}: only ${shown} px of the library ${JSON.stringify(box)} shows`).toBeGreaterThanOrEqual(192);
+      expect(inView(await stableBox(fold)), `${when}: the fold button is out of view`).toBe(true);
+    };
+
+    if (await unfold.isVisible()) await unfold.click();
+    await fold.click();
+    await expect(unfold).toBeVisible();
+    const handle = await stableBox(page.getByRole('heading', { name: 'Library', exact: true }));
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2, viewport.height - 2, { steps: 12 });
+    await page.mouse.up();
+    // Folded at the bottom, its button must still be reachable.
+    await unfold.click({ timeout: 5_000 });
+    await usable('unfolded at the bottom');
+
+    await page.reload();
+    await expect(flowNode(page, router)).toBeVisible();
+    if (await unfold.isVisible()) await unfold.click({ timeout: 5_000 });
+    await usable('after a reload');
+  });
+}
+
+test('the keyboard cursor of an armed device survives an autosave, and Enter places at the unit walked to', async ({ page, request }) => {
+  const build = await createBuild(request, 'E2E rack keyboard');
+  const rack = randomUUID();
+  const first = randomUUID();
+  const second = randomUUID();
+  await saveTopology(
+    request,
+    build.id,
+    build.revision,
+    [
+      { id: rack, type: 'rack', name: 'Main rack', x: 0, y: 0, details: { rack_size: 24 } },
+      mounted(rack, randomUUID(), 'switch', 'Core switch', { rack_position: 0 }),
+      { id: first, type: 'switch', name: 'Spare one', x: 700, y: 0 },
+      { id: second, type: 'switch', name: 'Spare two', x: 700, y: 200 },
+    ],
+    [],
+  );
+
+  await openBuild(page, build.id, rack);
+  const area = await openRackView(page, 'Main rack');
+  const chips = page.getByRole('list', { name: 'Not in a rack' });
+
+  // Place the first one by keyboard where the cursor starts (U23): its autosave lands about 2 s later.
+  const autosave = page.waitForResponse(
+    response => response.request().method() === 'PUT' && response.url().endsWith(`/api/builds/${build.id}/topology`) && response.ok(),
+  );
+  await chips.getByRole('button', { name: /^Spare one\b/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(area).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel(area, `Spare one, ${unitsAt(1)}, front`)).toBeVisible();
+
+  // Arm the second, walk three units down from where it starts (U22), then let the autosave land.
+  const chip = chips.getByRole('button', { name: /^Spare two\b/ });
+  await chip.focus();
+  await page.keyboard.press('Enter');
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(area).toBeFocused();
+  for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowDown');
+  await autosave;
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Enter');
+
+  await expect(panel(area, `Spare two, ${unitsAt(5)}, front`), 'Spare two did not land at U19, three units below U22').toBeVisible();
+  await expect
+    .poll(async () => {
+      const nodes = (await getBuild(request, build.id)).nodes;
+      return [first, second].map(id => nodes.find(node => node.id === id)?.details?.rack_position);
+    }, { timeout: 15_000 })
+    .toEqual([1, 5]);
+});
+
+test.describe('on a touch screen, with a chip armed', () => {
+  test.use({ hasTouch: true });
+
+  test('a tap on an occupied panel says who takes the unit and keeps the chip armed', async ({ page, request }) => {
+    const build = await createBuild(request, 'E2E rack tap taken');
+    const rack = randomUUID();
+    const core = randomUUID();
+    await saveTopology(
+      request,
+      build.id,
+      build.revision,
+      [
+        { id: rack, type: 'rack', name: 'Main rack', x: 0, y: 0, details: { rack_size: 24 } },
+        mounted(rack, core, 'switch', 'Core switch', { rack_position: 12 }),
+        { id: randomUUID(), type: 'switch', name: 'Spare switch', x: 700, y: 0 },
+      ],
+      [],
+    );
+
+    await openBuild(page, build.id, rack);
+    const area = await openRackView(page, 'Main rack');
+    const chip = page.getByRole('list', { name: 'Not in a rack' }).getByRole('button', { name: /^Spare switch\b/ });
+    await chip.tap();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+
+    const taken = panel(area, `Core switch, ${unitsAt(12)}, front`);
+    const box = await stableBox(taken);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+
+    await expect.soft(page.getByText(`${unitsAt(12)} is taken by Core switch`, { exact: false }), 'no "taken by" message').toBeVisible();
+    await expect(chip, 'the chip was disarmed').toHaveAttribute('aria-pressed', 'true');
+    await settled(page);
+    expect((await saved(request, build.id, core)).details?.rack_position).toBe(12);
+  });
+});

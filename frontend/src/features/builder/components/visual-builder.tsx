@@ -181,10 +181,13 @@ type NetworkZoneData = {
   accent: string;
   opacity: number;
   path: string;
+  /** Zones whose corners meet (two zones around one rack) put their labels one under another: this one's row. */
+  labelRow: number;
 };
 
 const NETWORK_ZONE_KEYS: Array<keyof NetworkZoneData> = [
   'kind',
+  'labelRow',
   'path',
   'width',
   'height',
@@ -204,6 +207,7 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
           height: data.height,
           '--network-zone-accent': data.accent,
           '--network-zone-opacity': data.opacity,
+          '--zone-label-row': data.labelRow,
         } as React.CSSProperties
       }
     >
@@ -929,6 +933,7 @@ const Flow = React.memo(function Flow() {
           accent,
           opacity: visualPreferences.zoneOpacity,
           path,
+          labelRow: 0,
         },
         selectable: false,
         draggable: false,
@@ -1028,6 +1033,15 @@ const Flow = React.memo(function Flow() {
       });
       zoneNodes.unshift(...siteZones);
     }
+
+    // Labels sit at a zone's top-left corner: of zones whose corners meet, each
+    // later one puts its label a row lower, so none hides another.
+    zoneNodes.forEach((zone, index) => {
+      const row = zoneNodes
+        .slice(0, index)
+        .filter(other => Math.abs(other.position.x - zone.position.x) < 24 && Math.abs(other.position.y - zone.position.y) < 24).length;
+      if (row > 0) zone.data = { ...zone.data, labelRow: row };
+    });
 
     return zoneNodes;
   }, [

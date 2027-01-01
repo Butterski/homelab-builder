@@ -28,7 +28,15 @@ import {
 import { useBuilderStore } from '../store/builder-store';
 import { getEdgeParams } from './floating-edge-utils';
 import { requiredConnectionType } from '../lib/connection-rules';
-import { labelTransform, outsideEnds, rackCableLook, rackCablePath, rackRouteOf, stepCableBusY } from '../lib/cable-path';
+import {
+  labelTransform,
+  outsideEnds,
+  RACK_BADGE_MAX_PX,
+  rackCableLook,
+  rackCablePath,
+  rackRouteOf,
+  stepCableBusY,
+} from '../lib/cable-path';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
 import { useHoveredNode } from '../lib/hovered-node';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
@@ -265,6 +273,7 @@ export function CustomEdge({
     outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },
     { source: { x: sx, y: sy, position: sourcePos }, target: { x: tx, y: ty, position: targetPos } },
     far,
+    racked?.parallel,
   );
   const finalEdgePath = drawn.path;
 
@@ -445,9 +454,19 @@ export function CustomEdge({
           >
             {/* The speed or medium: always on a cable that is not a plain 1 GbE
                 one, on any cable while the pointer is on it */}
+            {/* Inside a rack the badge is 17 px high, so two stand in one 36 px unit
+                (the two halves of a unit, with both faces shown: `endMark`), and at
+                most RACK_BADGE_MAX_PX wide, the pitch of the columns parallel cables
+                stand their badges in. */}
             <div
-              className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-background border"
-              style={isWireless || isVpn ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` } : undefined}
+              className={`px-1.5 rounded text-[9px] font-mono bg-background border ${inRack ? 'py-px leading-[13px] overflow-hidden text-ellipsis whitespace-nowrap' : 'py-0.5'}`}
+              style={
+                isWireless || isVpn
+                  ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` }
+                  : inRack
+                    ? { maxWidth: RACK_BADGE_MAX_PX }
+                    : undefined
+              }
             >
               {isPower ? (
                 <span className="font-semibold" style={{ color: edgeColor }}>Power</span>

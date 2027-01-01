@@ -40,6 +40,7 @@ import {
   placeOf,
   rackPoint,
   sameCursor,
+  takenText,
   thingAt,
   type Carried,
   type ElevationThing,
@@ -156,9 +157,20 @@ export function RackElevation(props: ElevationProps) {
       onPlaceArmed(at, here.half);
       return;
     }
-    const taker = thingAt(things, at);
-    toast.error(`${unitLabel(spec, at.slot, 1)} is taken${taker ? ` by ${taker.name}` : ''}: choose a free unit.`);
+    toast.error(takenText(spec, contents, at));
   };
+  // The point under the pointer, as a unit of the elevation.
+  const cursorOfEvent = (event: { clientX: number; clientY: number }) => {
+    const area = areaRef.current?.getBoundingClientRect();
+    return area ? cursorAt(spec, faces, shown, rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop)) : null;
+  };
+
+  // The cursor's start comes into sight when something is armed from the keyboard.
+  useLayoutEffect(() => {
+    if (armedCursor) scrollToRect(unitsRect(spec, faces, { slot: armedCursor.slot, units: 1, face: armedCursor.face, half: null }));
+    // Only when a new start is given.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [armedCursor]);
 
   const moveCursor = (next: UnitCursor | null) => {
     if (menuOpen || sameCursor(cursor, next)) return;
@@ -255,27 +267,29 @@ export function RackElevation(props: ElevationProps) {
         const target = event.target instanceof Element ? event.target : null;
         // A finger or a pen decide on the click: a press may still become a scroll.
         if (isTouchPointer(event.pointerType)) return;
-        if (event.button !== 0 || locked || target?.closest('.rack-view-thing, .rack-view-plus')) return;
-        // A tray chip waiting for a unit goes to the unit clicked.
-        if (armedName && liveCursor) {
+        if (event.button !== 0 || locked || target?.closest('.rack-view-plus')) return;
+        // A tray chip waiting for a unit goes to the unit clicked; on a panel it says what takes it and stays armed.
+        if (armedName) {
           event.preventDefault();
-          placeAt(liveCursor);
+          const at = cursorOfEvent(event);
+          if (at) placeAt(at);
           return;
         }
+        if (target?.closest('.rack-view-thing')) return;
         // A press on the rack itself (not on a panel) clears the selection.
         onSelect(null);
       }}
       onClick={event => {
         if (!isTouchPointer(pressedWith.current) || locked) return;
         const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest('.rack-view-thing, .rack-view-plus')) return;
-        const area = areaRef.current?.getBoundingClientRect();
-        const at = area ? cursorAt(spec, faces, shown, rackPoint({ x: event.clientX, y: event.clientY }, area, zoom, crop)) : null;
-        // A tap: with something armed it goes to the unit tapped; else a free unit shows its "+".
+        if (target?.closest('.rack-view-plus')) return;
+        const at = cursorOfEvent(event);
+        // A tap: with something armed it goes to the unit tapped (on a panel: what takes it); else a free unit shows its "+".
         if (armedName) {
           if (at) placeAt(at);
           return;
         }
+        if (target?.closest('.rack-view-thing')) return;
         if (at && freeAtCursor(spec, contents, at)) {
           setCursor(at);
           setKeyed(false);
@@ -302,7 +316,8 @@ export function RackElevation(props: ElevationProps) {
             'aria-pressed': isSelected,
             tabIndex: -1,
             onPointerDown: (event: ReactPointerEvent) => {
-              if (locked) return;
+              // With a chip armed, a press on a panel is a try to put the chip there (the area handles it).
+              if (locked || armedName) return;
               areaRef.current?.focus({ preventScroll: true });
               // Held where it was grabbed: the thing keeps its units until the pointer has moved half a
               // unit, and its half or channel until its own middle crosses the rack's.

@@ -168,12 +168,14 @@ function useMakeRoomForPanels() {
 }
 
 /** What waits on a tray chip for a free unit. */
-type Armed = (
+/** A tray chip waiting for a unit, and how it was armed: the strip says "Click", "Tap" or "arrow keys, then Enter". */
+type ArmedChip = (
   | { kind: 'device'; node: HardwareNode }
   | { kind: 'new-item'; itemKind: Extract<Carried, { kind: 'new-item' }>['itemKind'] }
-) & {
-  /** How it was armed: the strip says "Click", "Tap" or "arrow keys, then Enter". */
-  how: ArmedHow;
+) & { how: ArmedHow };
+type Armed = ArmedChip & {
+  /** Armed from the keyboard: where the cursor starts, worked out once (the first unit where it fits). */
+  start: UnitCursor | null;
 };
 
 function RackViewPane({ rackId }: { rackId: string }) {
@@ -301,19 +303,6 @@ function RackViewPane({ rackId }: { rackId: string }) {
         : null,
     [rack, selected, selectedCables, spec, faces, devices],
   );
-  // Armed from the keyboard, the cursor starts at the first unit where the thing fits.
-  const armedCursor = useMemo((): UnitCursor | null => {
-    if (!rack || armed?.how !== 'keyboard') return null;
-    if (armed.kind === 'device') {
-      const place = firstPlaceFor(useBuilderStore.getState().hardwareNodes, armed.node, rack.id);
-      if (!place) return null;
-      const column = place.side ? (`${place.side}-channel` as const) : (place.half ?? 'left');
-      return { face: place.face, slot: place.slot, column };
-    }
-    const want = itemWant({ kind: armed.itemKind, units: RACK_ITEM_KINDS[armed.itemKind].units, face: 'front', half: null });
-    const slot = firstFreeSlot(spec, rackContents(spec, devices).blocks, want, 'top');
-    return slot === null ? null : { face: 'front', slot, column: 'left' };
-  }, [armed, rack, spec, devices]);
   const clashing = useMemo(() => {
     const ids = new Set(view?.clashIds ?? []);
     for (const [id, panel] of drawn?.panels ?? []) if (panel.clash) ids.add(id);
@@ -419,12 +408,31 @@ function RackViewPane({ rackId }: { rackId: string }) {
   };
   const placeArmed = (cursor: UnitCursor, half: RackHalf | null) => {
     if (!armed) return;
-    if (armed.kind === 'device') addAtCursor(rack, devices, cursor, half, { kind: 'tray', device: armed.node });
-    else addAtCursor(rack, devices, cursor, half, { kind: 'item', itemKind: armed.itemKind });
+    const placed =
+      armed.kind === 'device'
+        ? addAtCursor(rack, devices, cursor, half, { kind: 'tray', device: armed.node })
+        : addAtCursor(rack, devices, cursor, half, { kind: 'item', itemKind: armed.itemKind });
+    // Refused, it stays armed: the next tap or Enter tries elsewhere.
+    if (!placed) return;
     setQuietId(useBuilderStore.getState().selectedNodeId);
     setArmed(null);
   };
-  const arm = (next: Armed) => {
+  // Armed from the keyboard, the cursor starts at the first unit where the thing fits, worked out
+  // here once: an autosave that replaces the devices must not send it back.
+  const startOf = (next: ArmedChip): UnitCursor | null => {
+    if (next.how !== 'keyboard') return null;
+    if (next.kind === 'device') {
+      const place = firstPlaceFor(useBuilderStore.getState().hardwareNodes, next.node, rack.id);
+      if (!place) return null;
+      const column = place.side ? (`${place.side}-channel` as const) : (place.half ?? 'left');
+      return { face: place.face, slot: place.slot, column };
+    }
+    const want = itemWant({ kind: next.itemKind, units: RACK_ITEM_KINDS[next.itemKind].units, face: 'front', half: null });
+    const slot = firstFreeSlot(spec, rackContents(spec, devices).blocks, want, 'top');
+    return slot === null ? null : { face: 'front', slot, column: 'left' };
+  };
+  const arm = (chip: ArmedChip) => {
+    const next: Armed = { ...chip, start: startOf(chip) };
     const fromKeyboard = next.how === 'keyboard';
     const same =
       armed &&
@@ -530,7 +538,7 @@ function RackViewPane({ rackId }: { rackId: string }) {
                   carriedId={carriedId}
                   carrying={!!carry}
                   armedName={armedLabel}
-                  armedCursor={armedCursor}
+                  armedCursor={armed?.start ?? null}
                   onBegin={beginCarry}
                   onSelect={select}
                   onPlaceArmed={placeArmed}

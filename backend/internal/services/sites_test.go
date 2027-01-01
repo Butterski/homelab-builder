@@ -51,6 +51,33 @@ func TestSitesOf(t *testing.T) {
 	}
 }
 
+func TestSitesOf_RackIsOneSite(t *testing.T) {
+	rack := wanNode("rack", "Rack", nil)
+	first := wanNode("server_v2", "Server 1", nil)
+	second := wanNode("server_v2", "Server 2", nil)
+	first.ParentID, second.ParentID = &rack.ID, &rack.ID
+	elsewhere := wanNode("server_v2", "Colo", nil)
+	sites := sitesOf([]models.Node{second, rack, elsewhere, first}, nil)
+	if len(sites) != 2 || sites[0].AnchorID != elsewhere.ID.String() || sites[1].AnchorID != first.ID.String() {
+		t.Fatalf("a rack's uncabled servers are one site, the server elsewhere another: %+v", sites)
+	}
+	if len(sites[1].NodeIDs) != 3 {
+		t.Fatalf("the rack's site holds the rack and both servers: %v", sites[1].NodeIDs)
+	}
+
+	// Two networks behind the Internet node, both routers in one rack: one place, one site.
+	build, routerA, routerB := twoSites("", "")
+	build.Nodes = append(build.Nodes, rack)
+	for i := range build.Nodes {
+		if build.Nodes[i].ID == routerA.ID || build.Nodes[i].ID == routerB.ID {
+			build.Nodes[i].ParentID = &rack.ID
+		}
+	}
+	if sites := sitesOf(build.Nodes, build.Edges); len(sites) != 1 {
+		t.Fatalf("routers in one rack make one site, got %+v", sites)
+	}
+}
+
 func TestTraffic_SitesPrefixZonesAndVPNOverlap(t *testing.T) {
 	build, routerA, routerB := twoSites("Home", "Cabin")
 	build.Edges = append(build.Edges, wanEdge(routerA, routerB, "vpn"))
