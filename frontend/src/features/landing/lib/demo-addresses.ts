@@ -2,9 +2,10 @@ import type { PlannedEdge, PlannedNode, PlannedVM } from '../../builder/lib/plan
 
 /**
  * Where each kind of device sits inside a /24, and how many addresses it keeps
- * for its guests. The same zones hlbIPAM uses (see "Node Types and IP Zones" in
- * AGENTS.md). This copy only fills in the demo on the landing page, where no
- * build is saved and so the server never calculates anything.
+ * for its guests. A simpler version of what hlbIPAM does (docs/agents/addresses.md),
+ * which sizes the block of a host by the number of hosts. This copy only fills in
+ * the demo on the landing page, where no build is saved and so the server never
+ * calculates anything.
  */
 const ZONES: Record<string, { base: number; step: number }> = {
   switch: { base: 10, step: 1 },

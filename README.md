@@ -115,7 +115,7 @@ The export is a set of files that run as they are. See [docs/DEPLOYMENT.md](./do
 ---
 
 ## 🏗️ Architecture Overview
-For detailed information on the codebase architecture, folder structure, testing infrastructure, and known pitfalls, please refer to [AGENTS.md](./AGENTS.md).
+[AGENTS.md](./AGENTS.md) names the parts of the codebase, the rules that hold everywhere and the commands to run the tests. It leads to a guide for each area in [docs/agents](./docs/agents).
 
 ---
 
@@ -284,7 +284,7 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 If port 8080 is taken, set `LOCAL_BACKEND_PORT=8082` for the Docker command and `VITE_API_URL=http://127.0.0.1:8082` for `npm run dev`.
 
-Tests run in Docker; the commands are in [AGENTS.md](./AGENTS.md#running-tests) (`make test` runs both suites).
+Tests run in Docker; the commands are in [AGENTS.md](./AGENTS.md#commands) (`make test` runs both suites).
 
 ## 🎨 Credits
 HLBuilder's custom 3-layer structural logo was designed and created by **[Paweł Kręczewski](https://www.linkedin.com/in/pawe%C5%82-kr%C4%99czewski-a2a372242/)**.

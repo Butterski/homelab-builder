@@ -258,5 +258,5 @@ add it to the backend's `environment:` there.
 | Which addresses may be called | `backend/internal/netguard/` |
 | The screens | `frontend/src/features/inventory/`, `frontend/src/features/integrations/` |
 
-To try the import without a cluster, see "Proxmox in a browser, without a cluster" in
-[AGENTS.md](../AGENTS.md#proxmox-in-a-browser-without-a-cluster).
+To try the import without a cluster, see
+[The app in a browser, without a provider key or a cluster](agents/testing.md#the-app-in-a-browser-without-a-provider-key-or-a-cluster).
