@@ -31,13 +31,14 @@ import { requiredConnectionType } from '../lib/connection-rules';
 import {
   labelTransform,
   outsideEnds,
-  RACK_BADGE_MAX_PX,
   rackCableLook,
   rackCablePath,
   rackRouteOf,
   stepCableBusY,
 } from '../lib/cable-path';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
+import { RackBadgeBody, type BadgePart } from './rack-badge-body';
+import { cn } from '../../../lib/utils';
 import { useHoveredNode } from '../lib/hovered-node';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
@@ -333,6 +334,42 @@ export function CustomEdge({
           ? VLAN_MISMATCH_COLOR
           : vlan.color || SPEED_COLORS[speed] || '#f97316';
 
+  // What the badge says: its lead, then the parts after it (the far device's
+  // name goes between them inside a rack).
+  const badgeLeadText = isPower ? 'Power' : isVpn ? 'VPN tunnel' : isWireless ? wirelessStandard : internetLine || speed;
+  const badgeLead = isPower ? (
+    <span className="font-semibold" style={{ color: edgeColor }}>Power</span>
+  ) : isVpn ? (
+    <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
+      <LockKeyhole className="size-2.5" /> VPN tunnel
+    </span>
+  ) : isWireless ? (
+    <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
+      <Wifi className="size-2.5" /> {wirelessStandard}
+    </span>
+  ) : (
+    <span className="text-primary font-semibold">{badgeLeadText}</span>
+  );
+  const badgeTail: BadgePart[] = [
+    ...(vlanLabel
+      ? [
+          {
+            key: 'vlan',
+            text: `· ${vlanLabel}`,
+            className: vlan.mismatch ? 'font-semibold' : 'text-muted-foreground',
+            style: vlan.mismatch ? { color: VLAN_MISMATCH_COLOR } : undefined,
+          },
+        ]
+      : []),
+    ...(!isPower && bond ? [{ key: 'bond', text: `· ${bond}`, className: 'text-muted-foreground' }] : []),
+    ...(!isPower && subnet ? [{ key: 'subnet', text: `(${subnet})`, className: 'text-muted-foreground' }] : []),
+    ...(!isPower && direction !== 'auto' ? [{ key: 'direction', text: `[${direction}]`, className: 'text-muted-foreground' }] : []),
+  ];
+  const badgeStyle =
+    isWireless || isVpn
+      ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` }
+      : undefined;
+
   const updateEdgeData = (patch: Record<string, string>) => {
     // The badge and the racks are drawn from the graph, not stored with the cable.
     const stored = { ...data };
@@ -457,48 +494,27 @@ export function CustomEdge({
             {/* Inside a rack the badge is 17 px high, so two stand in one 36 px unit
                 (the two halves of a unit, with both faces shown: `endMark`), and at
                 most RACK_BADGE_MAX_PX wide, the pitch of the columns parallel cables
-                stand their badges in. */}
-            <div
-              className={`px-1.5 rounded text-[9px] font-mono bg-background border ${inRack ? 'py-px leading-[13px] overflow-hidden text-ellipsis whitespace-nowrap' : 'py-0.5'}`}
-              style={
-                isWireless || isVpn
-                  ? { borderColor: edgeColor, boxShadow: `0 0 10px color-mix(in srgb, ${edgeColor} 32%, transparent)` }
-                  : inRack
-                    ? { maxWidth: RACK_BADGE_MAX_PX }
-                    : undefined
-              }
-            >
-              {isPower ? (
-                <span className="font-semibold" style={{ color: edgeColor }}>Power</span>
-              ) : isVpn ? (
-                <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
-                  <LockKeyhole className="size-2.5" /> VPN tunnel
-                </span>
-              ) : isWireless ? (
-                <span className="font-semibold inline-flex items-center gap-1" style={{ color: edgeColor }}>
-                  <Wifi className="size-2.5" /> {wirelessStandard}
-                </span>
-              ) : internetLine ? (
-                <span className="text-primary font-semibold">{internetLine}</span>
-              ) : (
-                <span className="text-primary font-semibold">{speed}</span>
-              )}
-              {/* Inside a rack the badge stands at the far device: say which. */}
-              {farName && <span className="ml-1">· {farName}</span>}
-              {vlanLabel && (
-                <span
-                  className={vlan.mismatch ? 'ml-1 font-semibold' : 'ml-1 text-muted-foreground'}
-                  style={vlan.mismatch ? { color: VLAN_MISMATCH_COLOR } : undefined}
-                >
-                  · {vlanLabel}
-                </span>
-              )}
-              {!isPower && bond && <span className="ml-1 text-muted-foreground">· {bond}</span>}
-              {!isPower && subnet && <span className="ml-1 text-muted-foreground">({subnet})</span>}
-              {!isPower && direction !== 'auto' && (
-                <span className="ml-1 text-muted-foreground">[{direction}]</span>
-              )}
-            </div>
+                stand their badges in: only the far device's name gives way. */}
+            {inRack ? (
+              <RackBadgeBody
+                className="px-1.5 py-px rounded text-[9px] leading-[13px] font-mono bg-background border"
+                style={badgeStyle}
+                lead={badgeLead}
+                leadText={badgeLeadText}
+                leadIcon={isVpn || isWireless}
+                name={farName}
+                tail={badgeTail}
+              />
+            ) : (
+              <div className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-background border" style={badgeStyle}>
+                {badgeLead}
+                {badgeTail.map(part => (
+                  <span key={part.key} className={cn('ml-1', part.className)} style={part.style}>
+                    {part.text}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {radialOpen && (
               <div className="edge-radial-menu nodrag nopan" onMouseDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>

@@ -17,7 +17,7 @@ vi.mock('./power-usage-panel', () => ({ PowerUsagePanel: () => null }));
 import { HardwareToolbox } from './hardware-toolbox';
 import { useBuilderStore } from '../store/builder-store';
 import { useLibraryPanel } from '../store/library-panel';
-import { LIBRARY_VISIBLE_PX } from '../lib/library-place';
+import { FOLDED_LIBRARY_PX, LIBRARY_VISIBLE_PX } from '../lib/library-place';
 
 // The canvas's size, as a ResizeObserver reports it; `resize` changes it later.
 let observed: { callback: ResizeObserverCallback; target: Element } | null = null;
@@ -87,7 +87,8 @@ describe('the library on the canvas', () => {
     const { place, drag } = library();
     fireEvent.click(screen.getByRole('button', { name: 'Minimize library panel' }));
     drag(0, 5000);
-    expect(place().top).toBeLessThanOrEqual(900 - LIBRARY_VISIBLE_PX);
+    // Folded it is its header alone, and goes down to the canvas's bottom edge.
+    expect(place().top).toBe(900 - FOLDED_LIBRARY_PX.height);
     fireEvent.click(screen.getByRole('button', { name: 'Expand library panel' }));
     expect(place().maxHeight).toBeGreaterThanOrEqual(LIBRARY_VISIBLE_PX);
     expect(inView(place(), 900)).toBeGreaterThanOrEqual(LIBRARY_VISIBLE_PX);

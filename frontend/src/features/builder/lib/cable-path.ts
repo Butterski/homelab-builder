@@ -124,6 +124,30 @@ const BADGE_GAP = 6;
 export const RACK_BADGE_MAX_PX = 132;
 const RACK_BADGE_COLUMN_PX = RACK_BADGE_MAX_PX + BADGE_GAP;
 
+/** One character of the badge's 9 px JetBrains Mono: 600/1000 em. */
+const CHAR_PX = 5.4;
+/** The gap before each part after the lead (`ml-1`). */
+const PART_GAP_PX = 4;
+/** An icon in the lead (size-2.5) and its gap (gap-1). */
+const ICON_PX = 14;
+/** The badge's side padding (px-1.5) and border. */
+const FRAME_PX = 2 * 6 + 2;
+/** The least of the far device's name worth showing: "· " and two characters before the ellipsis. */
+const NAME_MIN_CHARS = 5;
+
+/**
+ * Whether a badge inside a rack has room for the far device's name beside the
+ * parts that are never cut: the lead (`leadIcon`: drawn after an icon) and the
+ * parts after it, each set off by a gap.
+ */
+export function rackBadgeRoomForName(leadText: string, leadIcon: boolean, tail: readonly string[]): boolean {
+  const fixed =
+    (leadIcon ? ICON_PX : 0) +
+    leadText.length * CHAR_PX +
+    tail.reduce((sum, text) => sum + PART_GAP_PX + text.length * CHAR_PX, 0);
+  return fixed + PART_GAP_PX + NAME_MIN_CHARS * CHAR_PX <= RACK_BADGE_MAX_PX - FRAME_PX;
+}
+
 /** The CSS transform that puts a cable's badge at its point, the way `align` says. */
 export function labelTransform(drawn: DrawnPath): string {
   const align = drawn.align ?? '';

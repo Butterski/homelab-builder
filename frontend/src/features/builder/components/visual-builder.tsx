@@ -207,7 +207,6 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
           height: data.height,
           '--network-zone-accent': data.accent,
           '--network-zone-opacity': data.opacity,
-          '--zone-label-row': data.labelRow,
         } as React.CSSProperties
       }
     >
@@ -219,13 +218,35 @@ const NetworkZoneNode = React.memo(function NetworkZoneNode({ data }: { data: Ne
         <path className="network-zone-fill" d={data.path} />
         <path className="network-zone-outline" d={data.path} />
       </svg>
-      <div className="network-zone-node-label">
+    </div>
+  );
+  // The zones are worked out again whenever a card moves; most come out the same.
+}, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
+
+/**
+ * A zone's label, in a layer of its own over the cards and racks, so no rack
+ * hides it at any zoom. The first label of zones whose corners meet sits
+ * inside the outline's top-left corner; each further one is a row above the
+ * outline, so none covers another or what the zone holds.
+ */
+const NetworkZoneLabel = React.memo(function NetworkZoneLabel({ data }: { data: NetworkZoneData }) {
+  return (
+    <div
+      className={`network-zone-node network-zone-${data.kind}`}
+      style={
+        {
+          width: data.width,
+          '--network-zone-accent': data.accent,
+          '--zone-label-row': data.labelRow,
+        } as React.CSSProperties
+      }
+    >
+      <div className={data.labelRow > 0 ? 'network-zone-node-label network-zone-label-above' : 'network-zone-node-label'}>
         <span>{data.label}</span>
         <strong>{data.subLabel}</strong>
       </div>
     </div>
   );
-  // The zones are worked out again whenever a card moves; most come out the same.
 }, (previous, next) => NETWORK_ZONE_KEYS.every(key => previous.data[key] === next.data[key]));
 
 /** What the toolbox and the service list put on a drag. */
@@ -1949,20 +1970,34 @@ const Flow = React.memo(function Flow() {
           >
             <CanvasGrid gap={20} />
             <ViewportPortal>
-              <div className="network-zone-viewport-layer" ref={zoneLayerRef}>
-                {networkZones.map(zone => (
-                  <div
-                    key={zone.id}
-                    className="network-zone-portal-item"
-                    style={{
-                      transform: `translate(${zone.position.x}px, ${zone.position.y}px)`,
-                      width: zone.data?.width as number,
-                      height: zone.data?.height as number,
-                    }}
-                  >
-                    <NetworkZoneNode data={zone.data} />
-                  </div>
-                ))}
+              {/* Carries the zoom (--zone-zoom) to both layers; it makes no stacking context of its own. */}
+              <div ref={zoneLayerRef}>
+                <div className="network-zone-viewport-layer">
+                  {networkZones.map(zone => (
+                    <div
+                      key={zone.id}
+                      className="network-zone-portal-item"
+                      style={{
+                        transform: `translate(${zone.position.x}px, ${zone.position.y}px)`,
+                        width: zone.data?.width as number,
+                        height: zone.data?.height as number,
+                      }}
+                    >
+                      <NetworkZoneNode data={zone.data} />
+                    </div>
+                  ))}
+                </div>
+                <div className="network-zone-viewport-layer network-zone-label-layer">
+                  {networkZones.map(zone => (
+                    <div
+                      key={zone.id}
+                      className="network-zone-portal-item"
+                      style={{ transform: `translate(${zone.position.x}px, ${zone.position.y}px)` }}
+                    >
+                      <NetworkZoneLabel data={zone.data} />
+                    </div>
+                  ))}
+                </div>
               </div>
             </ViewportPortal>
             {/* Fit view leaves room for the header and the panels, as every other move of the camera does. */}

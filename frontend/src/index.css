@@ -644,6 +644,17 @@
   z-index: 0;
 }
 
+/* Zone labels over every card and rack (their z-index is at most 20, 1020 selected): none is hidden. */
+.network-zone-label-layer {
+  z-index: 1100;
+}
+
+/* Of zones whose corners meet, the second label and on stand in rows above the
+   outline (--zone-label-row), each row as tall as a label on screen. */
+.network-zone-node-label.network-zone-label-above {
+  top: calc(var(--zone-label-row) * -22px * max(1, 1 / var(--zone-zoom, 1)));
+}
+
 .network-zone-portal-item {
   position: absolute;
   left: 0;
@@ -721,8 +732,7 @@
 
 .network-zone-node-label {
   position: absolute;
-  /* One row lower per zone whose corner meets this one's (--zone-label-row), rows as tall as a label on screen. */
-  top: calc(8px + var(--zone-label-row, 0) * 22px * max(1, 1 / var(--zone-zoom, 1)));
+  top: 8px;
   left: 12px;
   display: inline-flex;
   align-items: center;

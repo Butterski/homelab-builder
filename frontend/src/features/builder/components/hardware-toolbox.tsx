@@ -762,12 +762,12 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   const [position, setPosition] = useState({ x: 16, y: 80 });
   const panelRef = useRef<HTMLDivElement>(null);
   const canvasSize = useCanvasSize(panelRef);
-  const place = libraryPlace(position, canvasSize, headerBottom);
-  // The drag reads the latest size and header from here: its listeners are set once.
-  const placeRef = useRef({ canvasSize, headerBottom });
+  const place = libraryPlace(position, canvasSize, headerBottom, isMinimized);
+  // The drag reads the latest size, header and fold from here: its listeners are set once.
+  const placeRef = useRef({ canvasSize, headerBottom, isMinimized });
   useLayoutEffect(() => {
-    placeRef.current = { canvasSize, headerBottom };
-  }, [canvasSize, headerBottom]);
+    placeRef.current = { canvasSize, headerBottom, isMinimized };
+  }, [canvasSize, headerBottom, isMinimized]);
   const [isDragging, setIsDragging] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
@@ -865,11 +865,12 @@ export const HardwareToolbox = React.memo(function HardwareToolbox({
   React.useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      const { canvasSize: canvas, headerBottom: header } = placeRef.current;
+      const { canvasSize: canvas, headerBottom: header, isMinimized: folded } = placeRef.current;
       const next = libraryPlace(
         { x: e.clientX - dragOffset.current.x, y: e.clientY - dragOffset.current.y },
         canvas,
         header,
+        folded,
       );
       setPosition({ x: next.x, y: next.y });
     };
