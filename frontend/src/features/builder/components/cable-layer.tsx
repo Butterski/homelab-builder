@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
 import { EdgeToolbar, useEdgesStore, useOptionsStore, useReactFlow, useReactFlowStoreApi, useViewportStore, ViewportPortal } from '@xyflow/react';
 import { RotateCcw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '../../../components/ui/button';
 import { useCableBending } from '../hooks/use-cable-bending';
-import { useCableState, useCanvasCables, type DrawnCable, type DrawnEnd, type Trace } from '../lib/cables/canvas-cables';
+import { useCableState, useCanvasCables, type DrawnCable, type DrawnEnd, type LitLine, type Trace } from '../lib/cables/canvas-cables';
 import { middleOf } from '../lib/cables/drawing';
 import { cableFacts } from '../lib/cables/look';
 import { useCableMode } from '../lib/cables/mode';
@@ -78,6 +78,8 @@ function useCableTracing() {
       if (cable?.dataset.cable) return { cable: cable.dataset.cable };
       const edge = target.closest<SVGElement>('.react-flow__edge');
       const drawn = edge && canvas.store.getState().cables.get(edge.dataset.id ?? '');
+      const bundle = drawn?.bundles[Number(target.closest<SVGElement>('[data-bundle]')?.dataset.bundle)];
+      if (bundle) return { cables: bundle.cables };
       if (drawn) return { cable: drawn.key };
       const card = target.closest<HTMLElement>('.react-flow__node');
       return card?.dataset.id ? { device: card.dataset.id } : null;
@@ -139,18 +141,22 @@ function ShownCables() {
       return list;
     }),
   );
+  const canvas = useCanvasCables();
   const selected = useSelectedCable();
+  const isBundled = useCableMode() === 'bundles';
+  const lines = canvas.linesOf(shown);
+  const halo = ({ key, d, look }: LitLine) => <path key={`${key}-halo`} className="cable cable-halo" d={d} strokeWidth={look.width + 6} />;
   return (
     <svg className="cable-overlay" data-hide-export="true">
-      {shown.map(({ id, whole, look, ends }) => (
-        <g key={id}>
-          <path className="cable cable-halo" d={whole} strokeWidth={look.width + 6} />
-          <path className="cable" d={whole} style={strokeOf(look, 1.25)} />
-          {ends.map(end => (
-            <LitPort key={end.port} end={end} color={look.color} />
-          ))}
-        </g>
+      {/* A halo sets a cable off from those it crosses, but not from the bundle it comes out of. */}
+      {isBundled && lines.map(halo)}
+      {lines.map(line => (
+        <Fragment key={line.key}>
+          {!isBundled && halo(line)}
+          <path className="cable" d={line.d} style={strokeOf(line.look, 1.25)} />
+        </Fragment>
       ))}
+      {shown.flatMap(({ id, look, ends }) => ends.map(end => <LitPort key={`${id} ${end.port}`} end={end} color={look.color} />))}
       {selected && <Grips cable={selected} />}
     </svg>
   );
@@ -254,16 +260,19 @@ function Tag({ tag, isOn }: { tag: PortTag; isOn?: boolean }) {
 
 /**
  * Where a traced cable leads: both ends of one cable or of the cable in one
- * port, and for a card the far ends of its cables. Kept readable when zoomed
- * out, unless there are many.
+ * port, and for a card or a bundle the far ends of its cables. Kept readable
+ * when zoomed out, unless there are many.
  */
 function TracedTags() {
   const device = useCableState(({ trace }) => (trace && 'device' in trace ? trace.device : null));
+  const isBundle = useCableState(({ trace }) => !!trace && 'cables' in trace);
   const traced = useCableState(useShallow(({ cables, traced: ids }) => [...ids].flatMap(id => cables.get(id) ?? [])));
   const zoom = useViewportStore(state => state.transform[2]);
   const isOne = traced.length === 1;
   if (traced.length === 0 || (!isOne && zoom < FAR_ZOOM)) return null;
-  const tags = tagsOf(traced, (cable, end) => isOne || (end.device !== device && !cable.look.power));
+  // The cables of a bundle have one card or rack in common: that end says nothing new.
+  const hub = isBundle ? traced[0].ends.find(({ box }) => traced.every(({ ends }) => ends.some(end => end.box === box)))?.box : undefined;
+  const tags = tagsOf(traced, (cable, end) => isOne || (isBundle ? end.box !== hub : end.device !== device && !cable.look.power));
   return (
     <div className="cable-tags" data-hide-export="true" style={{ '--tag-scale': isOne ? Math.max(1, 1 / zoom) : 1 } as CSSProperties}>
       {tags.map(tag => (

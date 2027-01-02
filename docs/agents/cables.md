@@ -2,11 +2,12 @@
 
 How a cable looks and where it runs on a canvas. What a cable may join and carry is in `devices-and-cables.md`, its run inside a rack in `racks.md`, and the room Polish leaves for it in `layout-engine.md`.
 
-`edgePreferences.cables` (the View menu, saved with the account) picks one of three ways:
+`edgePreferences.cables` (the View menu, saved with the account) picks one of four ways:
 
 | | Drawn by | |
 |---|---|---|
 | `lanes` (default) | `lane-edge.tsx` | Every cable has a line of its own and goes around the cards. |
+| `bundles` | `lane-edge.tsx` | The same, but the cables of one device are one thick cable where they run together. |
 | `direct` | `direct-edge.tsx` | Each cable on its own, from port to port, curved, in right angles or straight. |
 | `tags` | `cable-layer.tsx` | A tag at each port says where its cable leads. The line shows while it is traced or selected. |
 
@@ -26,9 +27,21 @@ All cables of a canvas are worked out together, by one `CanvasCables` (`lib/cabl
 - **Look** (`look.ts`): width is speed, colour is the VLAN, dashes are the kind. Everything else is neutral. Words stand only on a cable that is not a plain 1 GbE one.
 - **Ports of one radio:** the clients of an access point share its port, so they run on one line and branch off it. They share a tag as well.
 
+## Bundles
+
+Lanes with one difference: `bundleIds` (`lib/cables/bundles.ts`) says which cables are tied together, and `lanes.ts` gives those of one bundle that share a line one lane, as wide as the bundle is thick.
+
+- A cable belongs to the card or rack at the end where more cables come together. Power and data never share a bundle. A tunnel and a radio link are in none, and neither is a cable with bends: pulling one aside takes it out.
+- `bundlesOf` takes the routes of a bundle apart into pieces with the same cables in them, and what each cable has alone. Nothing may get lost there: `bundles.test.ts` finds every cable along its whole way.
+- A piece is drawn by the first of its cables in the order of the edges, so it lies under the others, which are drawn a little way into it. It ends flat for the same reason: a round end would cover the cables that turn off there.
+- Its thickness is how many cables it holds (`bundleWidth`), and its colour that of the cables when they all have one.
+- Pointing at a piece traces all cables in it, and a click selects them all. One cable is picked at its own ends.
+
+While a proposal is reviewed every cable has a lane, so that each shows what happens to it.
+
 ## Tracing
 
-One listener on the canvas follows the pointer and the keyboard (`useCableTracing`). Over a port, a cable or a card it shows where the cables lead and dims the others; a card waits 150 ms, so crossing the canvas does not flicker. Selecting only highlights. Nothing is traced during a drag or while connecting, and a finger selects instead.
+One listener on the canvas follows the pointer and the keyboard (`useCableTracing`). Over a port, a cable, a bundle or a card it shows where the cables lead and dims the others; a card waits 150 ms, so crossing the canvas does not flicker. Selecting only highlights. Nothing is traced during a drag or while connecting, and a finger selects instead.
 
 A cable or card never listens by itself, and nothing about tracing is in React state of the canvas.
 

@@ -1,5 +1,5 @@
-import { memo, type MouseEvent, type PointerEvent } from 'react';
-import { useReactFlow } from '@xyflow/react';
+import { Fragment, memo, type MouseEvent, type PointerEvent } from 'react';
+import { useReactFlow, useReactFlowStoreApi } from '@xyflow/react';
 import { useCableBending } from '../hooks/use-cable-bending';
 import { useCableState, useCanvasCables } from '../lib/cables/canvas-cables';
 import { runAt } from '../lib/cables/drawing';
@@ -14,8 +14,9 @@ const TEXT_LOW = 3;
 const GRAB = 7;
 
 /**
- * A cable in its lane, or with tags only the part of it inside a rack. Where it
- * runs is worked out for the whole canvas at once (lib/cables/canvas-cables.ts);
+ * A cable in its lane, or with tags only the part of it inside a rack. In a
+ * bundle it is what runs outside of it, and the first cable of a bundle draws
+ * the bundle. Where it runs is worked out for the whole canvas at once (lib/cables/canvas-cables.ts);
  * what is shown over it, for the one that is traced or selected, is the cable
  * layer's.
  */
@@ -24,6 +25,7 @@ export const LaneEdge = memo(function LaneEdge({ id }: { id: string }) {
   const mode = useCableMode();
   const canvas = useCanvasCables();
   const { screenToFlowPosition } = useReactFlow();
+  const { optionsStore } = useReactFlowStoreApi();
   const bend = useCableBending();
   if (!cable) return null;
   const { key, look, points } = cable;
@@ -43,6 +45,23 @@ export const LaneEdge = memo(function LaneEdge({ id }: { id: string }) {
 
   return (
     <>
+      {cable.bundles.map(({ path, whole, width, color, cables }, i) => (
+        <Fragment key={cables.join()}>
+          <path className="cable" d={path} style={{ stroke: color, strokeWidth: width }} />
+          <path
+            className="cable-hit"
+            data-bundle={i}
+            d={whole}
+            style={{ strokeWidth: Math.max(9, width) }}
+            onClick={event => {
+              // All of it is one thing to point at, so a click selects every cable in it.
+              event.stopPropagation();
+              const { elementsSelectable, addSelectedEdges } = optionsStore.getState();
+              if (elementsSelectable) addSelectedEdges(canvas.idsOf(cables));
+            }}
+          />
+        </Fragment>
+      ))}
       <path className="cable" d={isTagged ? cable.legs : cable.path} style={strokeOf(look)} />
       {look.text && leaf && !isTagged && (
         <text className="cable-text" data-warn={look.mismatch || undefined} x={leaf.x + 5} y={leaf.y - textUp}>
@@ -52,7 +71,7 @@ export const LaneEdge = memo(function LaneEdge({ id }: { id: string }) {
       <path
         className="cable-hit"
         data-cable={key}
-        d={isTagged ? cable.legs : cable.whole}
+        d={isTagged ? cable.legs : cable.hit}
         onPointerDown={grab}
         onClick={event => canvas.press(key, positionOf(event))}
         onDoubleClick={() => cable.bent && canvas.onBend?.(id, null)}

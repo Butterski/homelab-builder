@@ -71,19 +71,52 @@ test('a cable pulled out of the way stays there, and finds its own way again whe
   await expect.poll(shape).toBe(straight);
 });
 
+/** Draws cables another way, and waits until the account knows. */
+async function choose(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name: /^View/ }).click();
+  const kept = page.waitForResponse(response => response.url().endsWith('/auth/preferences') && response.ok());
+  await page.getByRole('menuitemradio', { name }).click();
+  await kept;
+  await page.keyboard.press('Escape');
+}
+
+test('cables of a switch are tied together, and a click takes the whole bundle', async ({ page }) => {
+  const core = randomUUID();
+  const desks = [0, 1, 2].map(i => ({ id: randomUUID(), type: 'pc', name: `Desk ${i}`, x: 700 + i * 300, y: 400 }));
+  const build = await createBuild(page.request, 'E2E bundles');
+  await saveTopology(
+    page.request,
+    build.id,
+    build.revision,
+    [{ id: core, type: 'switch', name: 'Core', x: 0, y: 0 }, ...desks],
+    desks.map(({ id }, i) => ({ source: core, source_handle: `eth${i}`, target: id, target_handle: 'target-0', type: 'ethernet' })),
+  );
+  await page.goto(`/builder/${build.id}`);
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  const bundle = page.locator('[data-bundle]');
+  await expect(bundle).toHaveCount(0);
+  await choose(page, 'Tied together in bundles');
+  await expect.poll(() => bundle.count()).toBeGreaterThan(0);
+  await page.waitForTimeout(800);
+  // The longest piece holds all three as far as the first desk.
+  const at = await bundle.evaluateAll(paths => {
+    const path = (paths as SVGPathElement[]).reduce((a, b) => (b.getTotalLength() > a.getTotalLength() ? b : a));
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    const { a, d, e, f } = path.getScreenCTM()!;
+    return { x: point.x * a + e, y: point.y * d + f };
+  });
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator('.react-flow__edge.selected')).toHaveCount(3);
+  await choose(page, 'Side by side, in lanes');
+  await expect(bundle).toHaveCount(0);
+});
+
 test('tags take the place of cables, for the account', async ({ page }) => {
   await openNetwork(page);
-  const choose = async (name: string) => {
-    await page.getByRole('button', { name: /^View/ }).click();
-    const kept = page.waitForResponse(response => response.url().endsWith('/auth/preferences') && response.ok());
-    await page.getByRole('menuitemradio', { name }).click();
-    await kept;
-    await page.keyboard.press('Escape');
-  };
-  await choose('Tags on the ports');
+  await choose(page, 'Tags on the ports');
   await expect(page.locator('.cable-tag', { hasText: 'Core eth1' })).toBeVisible();
   await page.reload();
   await expect(page.locator('.cable-tag', { hasText: 'Desk NIC 1' })).toBeVisible();
-  await choose('Side by side, in lanes');
+  await choose(page, 'Side by side, in lanes');
   await expect(page.locator('.cable-tag')).toHaveCount(0);
 });

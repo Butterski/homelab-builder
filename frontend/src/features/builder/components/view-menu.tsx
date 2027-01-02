@@ -24,6 +24,7 @@ const ZONE_TOGGLES = [
 
 const CABLES = [
   ['lanes', 'Side by side, in lanes'],
+  ['bundles', 'Tied together in bundles'],
   ['direct', 'Direct, port to port'],
   ['tags', 'Tags on the ports'],
 ] as const;

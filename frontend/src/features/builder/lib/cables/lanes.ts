@@ -1,6 +1,6 @@
 import type { Point } from '../layout/types';
 import type { Box, BoxGrid } from './box-grid';
-import { CLEAR, PITCH, STUB } from './distances';
+import { bundleWidth, CLEAR, PITCH, STUB } from './distances';
 
 // Cables that share a way are put side by side, each in a lane of its own, in
 // the order that makes them cross least. One pass handles the runs along one
@@ -18,6 +18,8 @@ const END_GAP = 4;
 const CHANNEL_LANES = 3;
 /** How near its end another cable may turn without counting as a full crossing. */
 const CORNER = 2;
+/** Two runs cross no more often than this; two bundles count as if. */
+const MOST_CROSSINGS = 6;
 /** Outweighs every crossing two runs can have. */
 const SETTLED = 9;
 
@@ -27,6 +29,7 @@ interface Run {
   /** The corner it ends at: it joins `points[index - 1]` and `points[index]`. */
   index: number;
   trunk: string | null;
+  bundle: string | null;
   at: number;
   from: number;
   to: number;
@@ -40,6 +43,9 @@ interface Run {
   placed: number;
   /** The runs it was last placed with. */
   channel: readonly Run[] | null;
+  /** In a run that stands for a bundle: the runs in it, and half its thickness. */
+  mates?: readonly Run[];
+  half?: number;
 }
 
 /** A cable as a pass takes it: its corners, and whether they may be moved. */
@@ -49,14 +55,54 @@ export interface LaneCable {
   held: boolean;
   /** A port it shares with other cables: the radio of an access point. They run on one line and branch off it. */
   trunk: string | null;
+  /** Runs of one bundle that share a line stay on one line. Null to give every cable a lane. */
+  bundle: string | null;
 }
 
 const isFixed = (run: Run) => run.min === run.max;
-const meet = (a: Run, b: Run) =>
-  a.from < b.to + END_GAP && b.from < a.to + END_GAP && (a.trunk === null || a.trunk !== b.trunk);
+const overlap = (a: Run, b: Run) => a.from < b.to + END_GAP && b.from < a.to + END_GAP;
+const meet = (a: Run, b: Run) => overlap(a, b) && (a.trunk === null || a.trunk !== b.trunk);
+/** Two runs of one bundle on one line. */
+const areMates = (a: Run, b: Run) => a.bundle !== null && a.bundle === b.bundle && Math.abs(a.at - b.at) < 0.01 && overlap(a, b);
+
+/**
+ * Puts one run in the place of those that share a line and a bundle. Takes and
+ * returns runs sorted by `at`, then by `from`.
+ */
+function asBundles(runs: readonly Run[]): readonly Run[] {
+  if (runs.every(run => run.bundle === null)) return runs;
+  const groups: Run[][] = [];
+  for (const run of runs) {
+    const own = groups.find(group => group.some(mate => areMates(mate, run)));
+    if (own) own.push(run);
+    else groups.push([run]);
+  }
+  return groups.map(mates => {
+    if (mates.length === 1) return mates[0];
+    const min = Math.max(...mates.map(run => run.min));
+    const max = Math.min(...mates.map(run => run.max));
+    const half = bundleWidth(mates.length) / 2;
+    // A bundle keeps its edge, not its middle, clear of what its cables keep clear of.
+    const middle = (min + max) / 2;
+    return {
+      ...mates[0],
+      from: Math.min(...mates.map(run => run.from)),
+      to: Math.max(...mates.map(run => run.to)),
+      min: min === max ? min : Math.min(min + half, middle),
+      max: min === max ? max : Math.max(max - half, middle),
+      mates,
+      half,
+    };
+  });
+}
 
 /** What it costs, in crossings, to put `a` on the smaller side of `b`. */
 function costBefore(a: Run, b: Run): number {
+  if (a.mates || b.mates) {
+    let sum = 0;
+    for (const own of a.mates ?? [a]) for (const other of b.mates ?? [b]) sum += costBefore(own, other);
+    return sum;
+  }
   let cost = 0;
   /** A cable that turns towards `other` at `x` crosses it, or ends on its end. */
   const turning = (x: number, other: Run) => {
@@ -98,7 +144,7 @@ function orderOf(runs: readonly Run[], early: ReadonlySet<number>): { order: num
       const [a, b] = [runs[i], runs[j]];
       if (!meet(a, b)) continue;
       // Above zero: `a` comes first.
-      let better = costBefore(b, a) - costBefore(a, b);
+      let better = Math.max(-MOST_CROSSINGS, Math.min(MOST_CROSSINGS, costBefore(b, a) - costBefore(a, b)));
       if (early.has(i) !== early.has(j)) better = early.has(i) ? SETTLED : -SETTLED;
       better = settledOrder(a, b) ?? better;
       // The runs are sorted, so equal ones keep their order.
@@ -131,9 +177,11 @@ function orderOf(runs: readonly Run[], early: ReadonlySet<number>): { order: num
 }
 
 /** Gives each run of a channel its lane, `pitch` apart or as far as there is room. */
-function placeChannel(runs: readonly Run[], pitch: number): void {
-  for (const run of runs) run.placed = run.at;
-  if (runs.length < 2) return;
+function placeChannel(channel: readonly Run[], pitch: number): void {
+  for (const run of channel) run.placed = run.at;
+  if (channel.length < 2) return;
+  const runs = asBundles(channel);
+  const halfOf = (i: number) => runs[i].half ?? 0;
   const first = Math.min(...runs.map(run => run.at));
   const early = new Set<number>();
   let { order, before } = orderOf(runs, early);
@@ -145,7 +193,7 @@ function placeChannel(runs: readonly Run[], pitch: number): void {
       place[i] = run.at;
       if (isFixed(run)) continue;
       place[i] = Math.max(run.min, first, Math.min(run.at, run.max));
-      for (const ahead of before[i]) place[i] = Math.max(place[i], place[ahead] + gap);
+      for (const ahead of before[i]) place[i] = Math.max(place[i], place[ahead] + gap + halfOf(ahead) + halfOf(i));
       if (place[i] > run.max && !early.has(i)) late.push(i);
     }
     // And back: a run that would leave its room pushes those ahead of it.
@@ -154,7 +202,7 @@ function placeChannel(runs: readonly Run[], pitch: number): void {
     for (const i of order.toReversed()) {
       place[i] = Math.min(place[i], limit[i]);
       if (place[i] < runs[i].min - 0.01) fits = false;
-      for (const ahead of before[i]) limit[ahead] = Math.min(limit[ahead], place[i] - gap);
+      for (const ahead of before[i]) limit[ahead] = Math.min(limit[ahead], place[i] - gap - halfOf(ahead) - halfOf(i));
     }
     if (!fits && gap >= MIN_PITCH) {
       if (gap > pitch * CROWDED || late.length === 0) {
@@ -170,7 +218,9 @@ function placeChannel(runs: readonly Run[], pitch: number): void {
       continue;
     }
     runs.forEach((run, i) => {
-      if (!isFixed(run)) run.placed = Math.min(run.max, Math.max(run.min, place[i]));
+      if (isFixed(run)) return;
+      const placed = Math.min(run.max, Math.max(run.min, place[i]));
+      for (const mate of run.mates ?? [run]) mate.placed = placed;
     });
     return;
   }
@@ -211,6 +261,7 @@ export class LanePass {
         last.cable.points === cable.points &&
         last.cable.held === cable.held &&
         last.cable.trunk === cable.trunk &&
+        last.cable.bundle === cable.bundle &&
         !last.runs.some(run => this.isTouched(run, moved));
       const laned = same
         ? last
@@ -238,7 +289,7 @@ export class LanePass {
   }
 
   /** The runs of a cable along this axis, with the room each has between the cards. */
-  private runsOf({ key, points, held, trunk }: LaneCable, boxes: BoxGrid): Run[] {
+  private runsOf({ key, points, held, trunk, bundle }: LaneCable, boxes: BoxGrid): Run[] {
     const { along, across } = this;
     const runs: Run[] = [];
     for (let index = 1; index < points.length; index++) {
@@ -252,6 +303,7 @@ export class LanePass {
         cable: key,
         index,
         trunk,
+        bundle: held ? null : bundle,
         at,
         from: Math.min(p[along], q[along]),
         to: Math.max(p[along], q[along]),
@@ -317,7 +369,7 @@ export class LanePass {
     };
     for (let i = 0; i < runs.length; i++) {
       for (let j = i + 1; j < runs.length && runs[j].at - runs[i].at < CHANNEL_LANES * this.pitch; j++) {
-        if (meet(runs[i], runs[j])) group[rootOf(j)] = rootOf(i);
+        if (meet(runs[i], runs[j]) || areMates(runs[i], runs[j])) group[rootOf(j)] = rootOf(i);
       }
     }
     const channels = new Map<number, Run[]>();

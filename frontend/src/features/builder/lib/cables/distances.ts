@@ -11,3 +11,7 @@ export const BESIDE = 16;
 export const PITCH = 6;
 /** How far apart cables leave a rack at one height. */
 export const EXIT_PITCH = 5;
+/** The thickest a bundle gets. */
+const THICKEST_BUNDLE = 16;
+/** How thick a bundle of so many cables is. */
+export const bundleWidth = (cables: number) => Math.min(THICKEST_BUNDLE, 3 + cables * 1.15);

@@ -11,8 +11,8 @@ import { spreadExits, type CableWithLegs } from './exits';
 import { laneCrossings, routableCanvas, type RoutableCanvas } from './measure';
 import { CableRouter, type RouterCable } from './router';
 
-const arranged = (graph: LayoutGraph, style: LayoutStyle = 'hierarchy') =>
-  routableCanvas(withPositions(graph, computeLayout(graph, { style, cables: 'lanes' }).positions));
+const arranged = (graph: LayoutGraph, style: LayoutStyle = 'hierarchy', cables: 'lanes' | 'bundles' = 'lanes') =>
+  routableCanvas(withPositions(graph, computeLayout(graph, { style, cables }).positions), cables);
 
 const routesOf = ({ cables, boxes }: RoutableCanvas) => new CableRouter().route(cables, boxes);
 
@@ -134,9 +134,9 @@ describe('cables in lanes', () => {
   });
 });
 
-describe('while a card is dragged', () => {
+describe.each(['lanes', 'bundles'] as const)('in %s, while a card is dragged', mode => {
   const graph = randomNetwork(11, 60);
-  const canvas = arranged(graph);
+  const canvas = arranged(graph, 'hierarchy', mode);
   const shifted = (id: string, dx: number, dy: number): RoutableCanvas => {
     const move = (end: CableEnd) => (end.box === id ? { ...end, x: end.x + dx, y: end.y + dy } : end);
     return {

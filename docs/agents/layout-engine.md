@@ -14,7 +14,7 @@
 - Adding one device does not reshuffle the rest.
 - 300 devices are placed within the test's time budget.
 
-The engine leaves room for the way cables are drawn (`LayoutOptions.cables`, `cable-room.ts`): for lanes as many as a hub has cables going one way, for tags as long as the longest name. The cables themselves are then the router's (`cables.md`). `cables.test.ts` checks the promises about cables in lanes on the same random networks (`testing/networks.ts`).
+The engine leaves room for the way cables are drawn (`LayoutOptions.cables`, `cable-room.ts`): for lanes as many as a hub has cables going one way, for a bundle as thick as it gets, for tags as long as the longest name. The cables themselves are then the router's (`cables.md`). `cables.test.ts` checks the promises about cables in lanes on the same random networks (`testing/networks.ts`).
 
 It does not promise this for a secondary link (a UPS feeding several rows, a second uplink, the cable that closes a loop), for cables inside one rack, or for a cable between two ports. Those are counted apart (`otherCrossings`, `otherCableHits`, `wrappedCables`). With direct cables drawn curved or straight the promise about cables does not hold; the others do.
 

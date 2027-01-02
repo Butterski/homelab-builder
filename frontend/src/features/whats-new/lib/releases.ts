@@ -23,6 +23,19 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.7.2',
+    title: "What's new in 1.7.2",
+    lead: 'Many cables, one thick one.',
+    entries: [
+      {
+        id: 'cable-bundles',
+        title: 'Cables tied together',
+        body: 'Choose Tied together in bundles under View, and the cables of a device run as one thick cable and come out of it one by one. The more cables, the thicker it is; power stays apart from data. Point at a bundle to see where its cables lead, click it to select them all, or pull one cable out by hand.',
+        show: { kind: 'canvas', types: ['switch'] },
+      },
+    ],
+  },
+  {
     version: '1.7.1',
     title: "What's new in 1.7.1",
     lead: 'Cables you can follow from end to end, and devices drawn as their front panels.',

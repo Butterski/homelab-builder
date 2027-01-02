@@ -10,8 +10,8 @@ import { laneCrossings } from './measure';
 export function describeCables(graph: LayoutGraph, metrics: LayoutMetrics, cables: CableMode): string {
   if (cables === 'tags') return '';
   // Lanes are kept clear of every card, and cross elsewhere than direct cables do.
-  const crossings = cables === 'lanes' ? laneCrossings(graph) : metrics.treeCrossings + metrics.otherCrossings;
-  const hits = cables === 'lanes' ? 0 : metrics.treeCableHits + metrics.otherCableHits;
+  const crossings = cables === 'direct' ? metrics.treeCrossings + metrics.otherCrossings : laneCrossings(graph, cables);
+  const hits = cables === 'direct' ? metrics.treeCableHits + metrics.otherCableHits : 0;
   const parts = [crossings === 0 ? 'No crossings' : plural(crossings, 'crossing')];
   if (hits > 0) parts.push(plural(hits, 'cable over a card', 'cables over a card'));
   return parts.join(', ');

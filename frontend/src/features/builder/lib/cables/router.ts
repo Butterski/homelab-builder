@@ -15,6 +15,8 @@ export interface RouterCable {
   b: CableEnd;
   /** Corners the user set, where they are on the canvas. */
   corners?: readonly Point[];
+  /** The bundle it may join (`bundleIds`). Without one it has a lane of its own. */
+  bundle?: string;
 }
 
 /** The key of the cable between two ports. */
@@ -65,7 +67,7 @@ export class CableRouter {
       const last = this.known.get(cable.key);
       const own = last && last.trunk === trunk && this.stillHolds(last, cable, moved, moving) ? last : this.wayOf(cable, trunk, last);
       known.set(cable.key, own);
-      return { key: cable.key, points: own.points, held: own.held, trunk };
+      return { key: cable.key, points: own.points, held: own.held, trunk, bundle: cable.bundle ?? null };
     });
     this.known = known;
     for (const pass of this.passes) laned = pass.apply(laned, this.grid, moved);

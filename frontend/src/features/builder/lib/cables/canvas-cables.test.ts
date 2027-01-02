@@ -120,6 +120,31 @@ describe('the cables of a canvas', () => {
     expect(scene.cableOf('new').key).not.toBe(scene.cableOf('2').key);
   });
 
+  it('are tied together in bundles: the first of them draws the thick part, and a bundle is traced as one', () => {
+    const wide = [...cards, { id: 'd', x: 900, y: 300, data: { name: 'Doorbell', type: 'iot' } }];
+    scene = canvasOf(wide, [...edges, edge('4', 'sw', 3, 'd')]);
+    scene.canvas.follow('bundles');
+    const [first, last] = [scene.cableOf('3'), scene.cableOf('4')];
+    expect(first.bundles).toHaveLength(1);
+    expect(first.bundles[0].cables).toEqual([first.key, last.key]);
+    expect(first.bundles[0].width).toBeGreaterThan(first.look.width);
+    expect(last.bundles).toEqual([]);
+    expect(last.path).not.toBe(last.whole);
+    scene.canvas.trace({ cables: first.bundles[0].cables });
+    expect([...scene.canvas.store.getState().traced]).toEqual(['3', '4']);
+    expect(scene.canvas.idsOf(first.bundles[0].cables)).toEqual(['3', '4']);
+    // Shown over the others they are a bundle too; one alone is a cable from end to end.
+    expect(scene.canvas.linesOf([first, last]).map(({ look }) => look.width)).toEqual([first.bundles[0].width, 1.75, 1.75]);
+    expect(scene.canvas.linesOf([last])).toEqual([{ key: '4', d: last.whole, look: last.look }]);
+    // A cable nothing happened to is not drawn again.
+    scene.setCards(wide.map(card => (card.id === 'a' ? { ...card, x: -40, dragging: true } : card)));
+    expect(scene.cableOf('4')).toBe(last);
+    // Pulled aside by hand it leaves the bundle.
+    scene.setEdges([...edges, edge('4', 'sw', 3, 'd', { bends: [{ x: 0, y: 90 }, { x: 614, y: 90 }] })]);
+    expect(scene.cableOf('3').bundles).toEqual([]);
+    expect(scene.cableOf('4').hit).toBe(scene.cableOf('4').whole);
+  });
+
   it('go through the corners stored with them, and through those being pulled', () => {
     scene.setEdges([edge('1', 'sw', 0, 'a', { bends: [{ x: 0, y: 90 }, { x: -226, y: 90 }] }), edges[1], edges[2]]);
     const bent = scene.cableOf('1');

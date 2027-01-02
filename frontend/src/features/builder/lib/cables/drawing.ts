@@ -24,13 +24,13 @@ export interface Cut {
 const isLevel = (p: Point, q: Point) => Math.abs(p.y - q.y) < 0.01;
 
 /** An SVG path with rounded corners and the given holes. */
-export function pathOf(points: readonly Point[], cuts: readonly Cut[] = []): string {
+export function pathOf(points: readonly Point[], cuts: readonly Cut[] = [], roundness = RADIUS): string {
   if (points.length === 0) return '';
   const radiusAt = (i: number) => {
     if (i <= 0 || i >= points.length - 1) return 0;
     const before = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
     const after = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
-    const radius = Math.min(RADIUS, before / 2, after / 2);
+    const radius = Math.min(roundness, before / 2, after / 2);
     return radius < 0.5 ? 0 : radius;
   };
   let path = `M${round(points[0].x)} ${round(points[0].y)}`;
@@ -85,7 +85,8 @@ export interface LaidCable {
   width: number;
   /** Lies under every cable that is not one of these: a power cable. */
   low: boolean;
-  ports: readonly [string, string];
+  /** The ports it starts and ends at; none for a bundle. */
+  ports: readonly string[];
 }
 
 /** One cable, or two that start at one port (Wi-Fi clients of one radio): where they meet they branch, they do not cross. */

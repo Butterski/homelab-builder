@@ -68,10 +68,11 @@ export interface LayoutGraph {
 
 /**
  * How the canvas draws cables, as far as the layout has to leave room for it:
- * `lanes` side by side, `tags` as labels that hang from both ports, `direct`
- * as lines that may share their way.
+ * `lanes` side by side, `bundles` as one thick cable where they run together,
+ * `tags` as labels that hang from both ports, `direct` as lines that may share
+ * their way.
  */
-export type CableMode = 'lanes' | 'direct' | 'tags';
+export type CableMode = 'lanes' | 'bundles' | 'direct' | 'tags';
 
 export interface LayoutOptions {
   style: LayoutStyle;

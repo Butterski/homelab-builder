@@ -1,4 +1,4 @@
-import { EXIT_PITCH, PITCH, STUB } from '../cables/distances';
+import { bundleWidth, EXIT_PITCH, PITCH, STUB } from '../cables/distances';
 import { TAG_MAX_PX, tagLength } from '../cables/tags';
 import type { CableMode } from './types';
 import type { Link, LinkEnd, UnitGraph } from './units';
@@ -52,6 +52,16 @@ export function roomFor(graph: UnitGraph, mode: CableMode): CableRoom {
           ),
         ),
       beside: () => SIDE_DROP + TAG_MAX_PX,
+    };
+  }
+  if (mode === 'bundles') {
+    // All of its cables may turn up in one bundle, and one more cable beside it.
+    const room = (cables: number) => LANES_MARGIN + bundleWidth(cables) + PITCH;
+    return {
+      under: unit => room(links.get(unit)?.length ?? 0),
+      oneWay: unit => room(links.get(unit)?.length ?? 0),
+      beside: cables => SIDE_DROP + bundleWidth(cables) / 2,
+      spread: cables => bundleWidth(cables) / 2,
     };
   }
   const reachedBy = (unit: string) => new Set((links.get(unit) ?? []).map(({ from, to }) => (from.unit === unit ? to.unit : from.unit))).size;
