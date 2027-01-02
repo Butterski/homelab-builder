@@ -89,8 +89,15 @@ export interface GameInstance {
   port_offset: number;
 }
 
-/** How cables and network zones are drawn. Saved to the account, not with the build. */
+/** A part of a card on the canvas that can be left out. */
+export type CardRow = 'address' | 'model' | 'load' | 'notes' | 'guests' | 'ports';
+
+/** How the canvas is drawn. Saved to the account, not with the build. */
 export interface EdgePreferences {
+  /** A device as its front panel, or as the card of versions before 1.8. */
+  cards: 'panel' | 'classic';
+  /** What front panels leave out. */
+  hiddenCardRows: CardRow[];
   /** Side by side in lanes, each on its own from port to port, or named by tags at both ends. */
   cables: 'lanes' | 'direct' | 'tags';
   /** Where a direct cable ends: at the nearest side of a card, or at its port. */

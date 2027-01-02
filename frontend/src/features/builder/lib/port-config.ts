@@ -220,3 +220,19 @@ export function cableVlan(
   }
   return { vlans, mismatch: false };
 }
+
+/** What is set on a port of a router, firewall or switch: "LAN · 192.168.10.1/24 · VLAN 20". Empty when nothing is. */
+export function describePort(type: unknown, details: unknown, handle: string): string {
+  if (type !== 'router' && type !== 'firewall' && type !== 'switch') return '';
+  const settings = readPortConfig(details)[handle];
+  if (!settings) return '';
+  return [
+    type === 'switch' ? '' : (settings.role ?? defaultRole(handle)).toUpperCase(),
+    settings.address,
+    settings.untagged_vlan === undefined ? '' : `VLAN ${settings.untagged_vlan}`,
+    settings.tagged_vlans?.length ? `tagged ${settings.tagged_vlans.join(', ')}` : '',
+    settings.comment,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
 import type { EdgePreferences } from '../../../types';
+import { CARD_ROWS } from '../lib/panel-card';
 
 /** The zone overlays the View menu switches on and off. */
 const ZONE_TOGGLES = [
@@ -85,7 +86,7 @@ type ViewMenuProps = {
   onFullInterfaceChange: (full: boolean) => void;
 };
 
-/** The canvas header's View menu: which overlays show and how cables are drawn. */
+/** The canvas header's View menu: which overlays show, what the cards say and how cables are drawn. */
 export function ViewMenu({ preferences, onChange, fullInterface, onFullInterfaceChange }: ViewMenuProps) {
   return (
     <DropdownMenu>
@@ -128,6 +129,27 @@ export function ViewMenu({ preferences, onChange, fullInterface, onFullInterface
             className="w-full accent-primary"
           />
         </label>
+
+        {preferences.cards === 'panel' && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className={GROUP_LABEL}>On the cards</DropdownMenuLabel>
+            {CARD_ROWS.map(([row, label]) => (
+              <CheckItem
+                key={row}
+                checked={!preferences.hiddenCardRows.includes(row)}
+                onCheckedChange={checked =>
+                  onChange(
+                    'hiddenCardRows',
+                    CARD_ROWS.map(([id]) => id).filter(id => (id === row ? checked !== true : preferences.hiddenCardRows.includes(id))),
+                  )
+                }
+              >
+                {label}
+              </CheckItem>
+            ))}
+          </>
+        )}
 
         <DropdownMenuSeparator />
         <DropdownMenuLabel className={GROUP_LABEL}>Cables</DropdownMenuLabel>

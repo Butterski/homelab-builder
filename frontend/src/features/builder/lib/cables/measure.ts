@@ -49,10 +49,15 @@ export function routableCanvas(graph: LayoutGraph): RoutableCanvas {
   };
 }
 
-/** How often cables in lanes cross in an arranged graph. None of them runs over a card. */
+/**
+ * How often network cables in lanes cross in an arranged graph. Power cables
+ * run under all of them, and no cable runs over a card.
+ */
 export function laneCrossings(graph: LayoutGraph): number {
   const { cables, boxes } = routableCanvas(graph);
   const routes = new CableRouter().route(cables, boxes);
-  const laid = cables.map(({ key, ports }) => ({ key, ports, points: routes.get(key) ?? [], width: 0, low: false }));
+  const laid = cables
+    .filter(({ ports }) => !ports.some(port => port.includes(':pwr-')))
+    .map(({ key, ports }) => ({ key, ports, points: routes.get(key) ?? [], width: 0, low: false }));
   return [...cutsOf(laid).values()].reduce((sum, cuts) => sum + cuts.length, 0);
 }

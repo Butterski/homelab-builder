@@ -121,11 +121,15 @@ export function rackCanvas(hardware: readonly HardwareNode[], ignored: ReadonlyS
   return { racks, panels, classicCards };
 }
 
+const cabledBefore = new WeakMap<readonly Edge[], Map<string, string>>();
+
 /**
  * The handles of each device that carry a cable, as one sorted string per
  * device ("eth0,eth3,pwr-out-1"), built once per array of cables.
  */
 export function cabledHandles(edges: readonly Edge[]): Map<string, string> {
+  const before = cabledBefore.get(edges);
+  if (before) return before;
   const sets = new Map<string, Set<string>>();
   const add = (node: string, handle: string | null | undefined) => {
     if (!handle) return;
@@ -139,6 +143,7 @@ export function cabledHandles(edges: readonly Edge[]): Map<string, string> {
   }
   const joined = new Map<string, string>();
   for (const [node, set] of sets) joined.set(node, [...set].sort().join(','));
+  cabledBefore.set(edges, joined);
   return joined;
 }
 

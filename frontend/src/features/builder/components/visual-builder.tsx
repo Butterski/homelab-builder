@@ -1361,15 +1361,7 @@ const Flow = React.memo(function Flow() {
   const handlePrefChange = <K extends keyof EdgePreferences>(key: K, val: EdgePreferences[K]) => {
     setEdgePreferences({ [key]: val });
     void updatePreferences({
-      edgePreferences: {
-        cables: edgePreferences.cables,
-        showPowerCables: edgePreferences.showPowerCables,
-        connectionStyle: edgePreferences.connectionStyle,
-        lineStyle: edgePreferences.lineStyle,
-        ignoreNetworkLoops: edgePreferences.ignoreNetworkLoops,
-        ...visualPreferences,
-        [key]: val,
-      },
+      edgePreferences: { ...edgePreferences, ...visualPreferences, [key]: val },
     });
   };
 

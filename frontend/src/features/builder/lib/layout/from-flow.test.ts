@@ -1,7 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import type { HardwareNode, HardwareType } from '../../../../types';
-import { buildLayoutGraph, estimateNodeSize, layoutGraphFromFlow } from './from-flow';
+import { buildLayoutGraph, classicCardSize, estimateNodeSize, guessCardsAs, layoutGraphFromFlow } from './from-flow';
 import { mountRect, rackBox, rackSpecOf } from '../rack/geometry';
 
 function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {}): HardwareNode {
@@ -18,20 +18,29 @@ function device(id: string, type: HardwareType, extra: Partial<HardwareNode> = {
   } as HardwareNode;
 }
 
-describe('estimateNodeSize', () => {
+describe('the size of a card not measured yet', () => {
+  it('is that of the cards this account draws', () => {
+    const host = device('host', 'server_v2', { details: { cpu: 8, ram: 32 } });
+    const panel = estimateNodeSize(host);
+    guessCardsAs('classic');
+    expect(estimateNodeSize(host)).toEqual(classicCardSize(host));
+    guessCardsAs('panel');
+    expect(estimateNodeSize(host)).toEqual(panel);
+  });
+
   it('sizes a rack by its height in units', () => {
     const details = { rack_size: 12 };
     expect(estimateNodeSize(device('rack', 'rack', { details }))).toEqual(rackBox(rackSpecOf(details), ['front']));
   });
 
   it('widens a hub with many ports and a card that shows its guests', () => {
-    const small = estimateNodeSize(device('sw', 'switch', { details: { ports: 8 } }));
-    const large = estimateNodeSize(device('sw', 'switch', { details: { ports: 24 } }));
+    const small = classicCardSize(device('sw', 'switch', { details: { ports: 8 } }));
+    const large = classicCardSize(device('sw', 'switch', { details: { ports: 24 } }));
     expect(small.width).toBe(220);
     expect(large.width).toBe(24 * 16);
 
-    const empty = estimateNodeSize(device('srv', 'server_v2'));
-    const busy = estimateNodeSize(
+    const empty = classicCardSize(device('srv', 'server_v2'));
+    const busy = classicCardSize(
       device('srv', 'server_v2', {
         vms: [
           { id: 'a', name: 'Jellyfin' },
@@ -44,17 +53,17 @@ describe('estimateNodeSize', () => {
   });
 
   it('errs on the tall side: a bare switch is still a card', () => {
-    expect(estimateNodeSize(device('sw', 'switch')).height).toBeGreaterThanOrEqual(60);
+    expect(classicCardSize(device('sw', 'switch')).height).toBeGreaterThanOrEqual(60);
   });
 
   it('widens a power source with many sockets and leaves room for its load', () => {
-    const pdu = estimateNodeSize(device('pdu', 'pdu', { details: { outlets: 24 } }));
+    const pdu = classicCardSize(device('pdu', 'pdu', { details: { outlets: 24 } }));
     expect(pdu.width).toBe(24 * 16);
-    expect(estimateNodeSize(device('ups', 'ups')).height).toBeGreaterThanOrEqual(58 + 24 + 52);
+    expect(classicCardSize(device('ups', 'ups')).height).toBeGreaterThanOrEqual(58 + 24 + 52);
   });
 
   it('lists the services of a router without the parts of a compute host', () => {
-    const router = estimateNodeSize(
+    const router = classicCardSize(
       device('gw', 'router', {
         vms: [
           { id: 'a', name: 'WireGuard' },
@@ -67,8 +76,8 @@ describe('estimateNodeSize', () => {
   });
 
   it('leaves room for the address row of a device that has no address', () => {
-    const bare = estimateNodeSize(device('sw', 'switch'));
-    const unmanaged = estimateNodeSize(device('sw', 'switch', { details: { address_mode: 'none' } }));
+    const bare = classicCardSize(device('sw', 'switch'));
+    const unmanaged = classicCardSize(device('sw', 'switch', { details: { address_mode: 'none' } }));
     expect(unmanaged.height).toBeGreaterThan(bare.height);
   });
 });

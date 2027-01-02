@@ -19,8 +19,8 @@ export interface CableRoom {
 
 /** Just enough for one cable to leave a rack and bend down into a card. */
 const SIDE_DROP = 44;
-/** Free space above and below the lanes of a hub, its stubs included. */
-const LANES_MARGIN = 2 * STUB + 16;
+/** Free space around the lanes of a hub: the stubs, and the word a cable has beside its port. */
+const LANES_MARGIN = 2 * STUB + 28;
 /** Free space between the tags of two ports that face each other. */
 const TAG_GAP = 24;
 

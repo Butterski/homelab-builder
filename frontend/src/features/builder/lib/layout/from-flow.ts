@@ -7,7 +7,8 @@ import {
   nodeHasDynamicPorts,
 } from '../../../../lib/hardware-config';
 import { addressModeLabel, addressModeOf } from '../../../../lib/address-mode';
-import type { HardwareNode } from '../../../../types';
+import type { EdgePreferences, HardwareNode } from '../../../../types';
+import { panelCard } from '../panel-card';
 import { getNodePortCount } from '../port-count';
 import {
   classicMountRect,
@@ -56,11 +57,18 @@ function portCount(node: HardwareNode): number {
   return Math.max(1, getNodePortCount(node.type, node.details?.ports));
 }
 
+let cardStyle: EdgePreferences['cards'] = 'panel';
+
+/** Tells the guesses below which cards this account draws. The builder store calls it with its preferences. */
+export function guessCardsAs(style: EdgePreferences['cards']): void {
+  cardStyle = style;
+}
+
 /**
  * The size a card will have, for when React Flow has not measured it: a plan
- * that is not on screen yet, or the moment before the first paint. It follows
- * the blocks `hardware-node.tsx` renders and errs on the tall side, because a
- * guess that is too small makes cards overlap.
+ * that is not on screen yet, or the moment before the first paint. A front
+ * panel says everything in the fewest rows when none is hidden, so that is
+ * what a guess assumes.
  */
 export function estimateNodeSize(node: HardwareNode): { width: number; height: number } {
   if (node.type === 'rack') {
@@ -68,7 +76,17 @@ export function estimateNodeSize(node: HardwareNode): { width: number; height: n
     const spec = rackSpecOf(node.details);
     return rackBox(spec, rackFaces(spec, false));
   }
+  if (cardStyle === 'classic') return classicCardSize(node);
+  const { width, height } = panelCard(node, { isLine: true });
+  return { width, height };
+}
 
+/**
+ * The size of a classic card. It follows the blocks `classic-card.tsx` renders
+ * and errs on the tall side, because a guess that is too small makes cards
+ * overlap.
+ */
+export function classicCardSize(node: HardwareNode): { width: number; height: number } {
   const details = node.details ?? {};
   const guests = node.vms?.length ?? 0;
   const components = node.internal_components?.length ?? 0;

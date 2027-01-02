@@ -31,6 +31,8 @@ export interface DrawnEnd {
   device: string;
   /** The port it is on, as `device:handle`. */
   port: string;
+  /** Width of the port; 0 where the cable comes out of a rack. */
+  width: number;
   x: number;
   y: number;
   side: Side;
@@ -429,6 +431,7 @@ export class CanvasCables {
     ): DrawnEnd => ({
       device,
       port: `${device}:${handle}`,
+      width: end.width ?? 0,
       x: end.x,
       y: end.y,
       side: end.side,

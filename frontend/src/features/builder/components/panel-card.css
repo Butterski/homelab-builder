@@ -1,0 +1,325 @@
+/*
+ * A device on the canvas as its front panel (panel-card.tsx). Theme tokens
+ * only. Heights are those lib/panel-card.ts counts with: change them together.
+ */
+
+.panel-card {
+  position: relative;
+  box-sizing: border-box;
+  padding: 16px 12px 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 15%, var(--background));
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.panel-card.names-inlets {
+  padding-top: 26px;
+}
+
+.react-flow__node:hover > .panel-card {
+  border-color: color-mix(in srgb, var(--foreground) 34%, var(--background));
+}
+
+.panel-card.is-warning {
+  border-color: color-mix(in srgb, var(--status-warn) 60%, var(--background));
+}
+
+.panel-card.is-error {
+  border-color: var(--destructive);
+}
+
+.panel-card.is-selected {
+  border-color: var(--foreground);
+  outline: 1px solid var(--foreground);
+}
+
+.panel-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+}
+
+.panel-card-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.panel-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-card-mark {
+  width: 13px;
+  height: 13px;
+  color: var(--muted-foreground);
+}
+
+.panel-card-mark.is-issue {
+  color: var(--status-warn);
+}
+
+.is-error .panel-card-mark.is-issue {
+  color: var(--destructive);
+}
+
+/* Shown where the pointer, the keyboard or a finger is: on every host at once it would be noise. */
+.panel-card-network {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  opacity: 0;
+}
+
+.react-flow__node:hover .panel-card-network,
+.is-selected .panel-card-network,
+.panel-card-network:focus-visible {
+  opacity: 1;
+}
+
+.panel-card-network:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.panel-card-network:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+/* ─── Text under the name, in line with it ───────────────────────────────── */
+
+.panel-card-line {
+  display: flex;
+  gap: 10px;
+  height: 16px;
+  padding-left: 24px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.panel-card-line > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-card-line > .panel-card-address {
+  flex: none;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+}
+
+.panel-card-notes {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  margin-left: 24px;
+  color: var(--muted-foreground);
+  line-height: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+}
+
+.panel-card-tags {
+  display: flex;
+  gap: 10px;
+  height: 16px;
+  overflow: hidden;
+  padding-left: 24px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.panel-card-tags i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+
+.panel-card-meters {
+  display: grid;
+  gap: 2px;
+  padding: 8px 0 0 24px;
+}
+
+.panel-card-meter {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  height: 16px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.panel-card-meter > span:last-child {
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.panel-card-meter > div {
+  height: 3px;
+  background: color-mix(in srgb, var(--foreground) 14%, var(--card));
+}
+
+.panel-card-meter > div > div {
+  height: 100%;
+  background: color-mix(in srgb, var(--foreground) 62%, var(--card));
+}
+
+.panel-card-meter[data-level='high'] > div > div {
+  background: var(--status-warn);
+}
+
+.panel-card-meter[data-level='over'] > div > div {
+  background: var(--destructive);
+}
+
+.panel-card-guests {
+  margin-top: 8px;
+  padding: 6px 0 0 24px;
+  border-top: 1px solid var(--border);
+}
+
+.panel-card-guests li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16px;
+}
+
+.panel-card-guests li > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-card-guests li > span:nth-child(3),
+.panel-card-guests .is-more {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.panel-card-guests .is-idle {
+  color: var(--muted-foreground);
+}
+
+/* ─── Ports: jacks along the edge, as the rack draws them ─────────────────── */
+
+.panel-port.react-flow__handle {
+  --port: var(--muted-foreground);
+  width: 12px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, var(--card));
+  border-radius: 2px;
+  background: var(--background);
+}
+
+.panel-port.react-flow__handle-bottom {
+  bottom: -1px;
+  transform: translate(-50%, 0);
+  border-bottom-width: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.panel-port.react-flow__handle-top {
+  top: -1px;
+  transform: translate(-50%, 0);
+  border-top-width: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* The pointer finds a port a few pixels around it. */
+.panel-port::after {
+  content: '';
+  position: absolute;
+  inset: -5px -2px;
+}
+
+.panel-port.is-cabled {
+  border-color: var(--port);
+  background: color-mix(in srgb, var(--port) 42%, var(--background));
+}
+
+.panel-port.react-flow__handle.is-power {
+  --port: var(--cable-power);
+  width: 9px;
+  height: 7px;
+}
+
+.panel-port:hover,
+.panel-port.connectingfrom,
+.panel-port.connectingto {
+  border-color: var(--foreground);
+  background: var(--foreground);
+}
+
+.panel-port.connectingto.valid {
+  border-color: var(--status-ok);
+  background: var(--status-ok);
+}
+
+/* A device at the end of a cable has one more port, which shows when it can be used. */
+.is-leaf > .panel-port.react-flow__handle-bottom:not(.is-cabled, .is-power, .connectingto, .connectingfrom) {
+  opacity: 0;
+}
+
+.react-flow__node:hover > .is-leaf > .panel-port.react-flow__handle-bottom.react-flow__handle,
+.is-leaf.is-selected > .panel-port.react-flow__handle-bottom.react-flow__handle {
+  opacity: 1;
+}
+
+.panel-port i {
+  position: absolute;
+  left: 50%;
+  color: var(--muted-foreground);
+  font: 400 8px/8px var(--font-mono);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.react-flow__handle-bottom.panel-port i {
+  bottom: 11px;
+}
+
+.react-flow__handle-top.panel-port i {
+  top: 11px;
+}
+
+/* ─── From far away: the name, large ─────────────────────────────────────── */
+
+.panel-card-far {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 14px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.05;
+}

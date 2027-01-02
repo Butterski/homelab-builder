@@ -50,7 +50,7 @@ import { fetchServices as loadServices } from '../../catalog/api/use-services';
 import { ApiError } from '../../../lib/api';
 import { WORKSPACE_STORAGE_KEY, workspaceStorage } from './workspace-storage';
 import { computeLayout, withPositions, type LayoutResult, type LayoutStyle, type Point } from '../lib/layout';
-import { layoutGraphFromFlow } from '../lib/layout/from-flow';
+import { guessCardsAs, layoutGraphFromFlow } from '../lib/layout/from-flow';
 import type { LayoutGraph } from '../lib/layout/types';
 import {
   devicesByRack,
@@ -876,6 +876,8 @@ export const useBuilderStore = create<BuilderState>()(
       historyPast: [],
       historyFuture: [],
       edgePreferences: {
+        cards: 'panel',
+        hiddenCardRows: [],
         cables: 'lanes',
         connectionStyle: 'strict',
         lineStyle: 'step',
@@ -898,9 +900,11 @@ export const useBuilderStore = create<BuilderState>()(
       },
 
       setEdgePreferences: prefs =>
-        set(state => ({
-          edgePreferences: { ...state.edgePreferences, ...prefs },
-        })),
+        set(state => {
+          const edgePreferences = { ...state.edgePreferences, ...prefs };
+          guessCardsAs(edgePreferences.cards);
+          return { edgePreferences };
+        }),
 
       projectName: 'My Homelab',
       currentBuildId: null,

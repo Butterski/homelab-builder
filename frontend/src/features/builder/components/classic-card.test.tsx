@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { HardwareNode } from './hardware-node';
+import { ClassicCard } from './classic-card';
 
 // What React Flow's store tells a card: where the view is and what it measured.
 const flow = vi.hoisted(() => ({
@@ -47,10 +47,10 @@ vi.mock('../store/builder-store', () => ({
     }),
 }));
 
-describe('HardwareNode IP and pool display', () => {
+describe('ClassicCard IP and pool display', () => {
   it('shows assigned IP for IoT node without model and hides pool row', () => {
     render(
-      <HardwareNode
+      <ClassicCard
         id="iot-1"
         selected={false}
         data={{
@@ -80,7 +80,7 @@ describe('HardwareNode IP and pool display', () => {
 
   it('shows pool row for computer node types', () => {
     render(
-      <HardwareNode
+      <ClassicCard
         id="pc-1"
         selected={false}
         data={{
@@ -110,9 +110,9 @@ describe('HardwareNode IP and pool display', () => {
   });
 });
 
-describe('HardwareNode gaming cards', () => {
+describe('ClassicCard gaming cards', () => {
   const card = (data: Record<string, unknown>) => (
-    <HardwareNode
+    <ClassicCard
       id="node-1"
       selected={false}
       data={{ vms: [], internal_components: [], ...data } as never}
@@ -172,9 +172,9 @@ describe('HardwareNode gaming cards', () => {
   });
 });
 
-describe('HardwareNode address modes and router services', () => {
+describe('ClassicCard address modes and router services', () => {
   const card = (data: Record<string, unknown>) => (
-    <HardwareNode
+    <ClassicCard
       id="node-1"
       selected={false}
       data={{ vms: [], internal_components: [], onOpenVirtualNetwork: () => {}, ...data } as never}
@@ -267,9 +267,9 @@ describe('HardwareNode address modes and router services', () => {
   });
 });
 
-describe('HardwareNode handles', () => {
+describe('ClassicCard handles', () => {
   const card = (data: Record<string, unknown>) => (
-    <HardwareNode
+    <ClassicCard
       id="node-1"
       selected={false}
       data={{ vms: [], internal_components: [], ...data } as never}
@@ -354,9 +354,9 @@ describe('HardwareNode handles', () => {
   });
 });
 
-describe('HardwareNode zoomed out', () => {
+describe('ClassicCard zoomed out', () => {
   const card = (data: Record<string, unknown>) => (
-    <HardwareNode
+    <ClassicCard
       id="sw-1"
       selected={false}
       data={{ vms: [], internal_components: [], ...data } as never}
@@ -401,9 +401,9 @@ describe('HardwareNode zoomed out', () => {
   });
 });
 
-describe('HardwareNode power telemetry', () => {
+describe('ClassicCard power telemetry', () => {
   const card = (data: Record<string, unknown>) => (
-    <HardwareNode
+    <ClassicCard
       id="node-1"
       selected={false}
       data={{ vms: [], internal_components: [], ...data } as never}

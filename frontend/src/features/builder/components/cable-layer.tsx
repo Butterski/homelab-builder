@@ -132,15 +132,25 @@ function ShownCables() {
   const selected = useSelectedCable();
   return (
     <svg className="cable-overlay">
-      {shown.map(({ id, whole, look }) => (
+      {shown.map(({ id, whole, look, ends }) => (
         <g key={id}>
           <path className="cable cable-halo" d={whole} strokeWidth={look.width + 6} />
           <path className="cable" d={whole} style={strokeOf(look, 1.25)} />
+          {ends.map(end => (
+            <LitPort key={end.port} end={end} color={look.color} />
+          ))}
         </g>
       ))}
       {selected && <Grips cable={selected} />}
     </svg>
   );
+}
+
+/** The jack a shown cable is in, filled. Beside a rack there is none to fill. */
+function LitPort({ end: { x, y, side, width }, color }: { end: DrawnEnd; color: string }) {
+  if (width === 0 || side === 'left' || side === 'right') return null;
+  const height = width * 0.75;
+  return <rect x={x - width / 2} y={side === 'top' ? y : y - height} width={width} height={height} rx={1.5} style={{ fill: color }} />;
 }
 
 /** The one selected cable, when it is the only thing selected. */

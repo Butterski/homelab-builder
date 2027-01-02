@@ -6,6 +6,8 @@ import { runAt } from '../lib/cables/drawing';
 import { useCableMode } from '../lib/cables/mode';
 import { strokeOf } from './cable-stroke';
 
+/** The word beside a cable stands this far over its port, clear of the power cables that come in there. */
+const TEXT_UP = 23;
 /** How near a run the pointer has to be, in canvas pixels: about half of `.cable-hit`. */
 const GRAB = 7;
 
@@ -39,7 +41,7 @@ export const LaneEdge = memo(function LaneEdge({ id }: { id: string }) {
     <>
       <path className="cable" d={isTagged ? cable.legs : cable.path} style={strokeOf(look)} />
       {look.text && leaf && !isTagged && (
-        <text className="cable-text" data-warn={look.mismatch || undefined} x={leaf.x + 5} y={leaf.y - 6}>
+        <text className="cable-text" data-warn={look.mismatch || undefined} x={leaf.x + 5} y={leaf.y - TEXT_UP}>
           {look.text}
         </text>
       )}
