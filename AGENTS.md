@@ -18,8 +18,9 @@ Find your change in the table and read that guide first. To find where a functio
 | cables, ports, VLANs, extra NICs, power, PoE, the Internet node, storage pools; a new device type | `docs/agents/devices-and-cables.md` |
 | racks and the rack view | `docs/agents/racks.md` |
 | loading, saving, undo, reviewing a proposal, the camera (`features/builder/store/`) | `docs/agents/builder-store.md` |
-| what is drawn on or over the canvas, and any CSS that reaches it | `docs/agents/canvas.md` |
-| Polish, the route of a cable, where the planners put devices (`features/builder/lib/layout/`) | `docs/agents/layout-engine.md` |
+| what is drawn on or over the canvas, its cards, and any CSS that reaches it | `docs/agents/canvas.md` |
+| how a cable looks and where it runs: lanes, tags, tracing, bends (`features/builder/lib/cables/`) | `docs/agents/cables.md` |
+| Polish, where the planners put devices (`features/builder/lib/layout/`) | `docs/agents/layout-engine.md` |
 | LLM tools, proposals, the chat, `/mcp`, provider keys | `docs/agents/assistant.md` |
 | the inventory, Proxmox, pasted imports, any request to an address a user typed | `docs/agents/inventory-and-imports.md` |
 | exported files, the service registry, traffic, backups, readiness, single points of failure | `docs/agents/deployment.md` |

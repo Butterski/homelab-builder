@@ -2,7 +2,7 @@
 
 Read this after the root `AGENTS.md`. A feature is a folder in `src/features/` with `api/`, `components/`, `hooks/`, `lib/` (pure logic), `pages/`, `store/` and `testing/` (fixtures) as it needs them. Requests go through `src/lib/api.ts`.
 
-The canvas has guides of its own: `docs/agents/builder-store.md` for state, `canvas.md` for drawing, `layout-engine.md` for placing. Every other screen follows `DESIGN.md` for its look; `docs/agents/pages.md` and `landing-page.md` say how they work.
+The canvas has guides of its own: `docs/agents/builder-store.md` for state, `canvas.md` for drawing, `cables.md` for cables, `layout-engine.md` for placing. Every other screen follows `DESIGN.md` for its look; `docs/agents/pages.md` and `landing-page.md` say how they work.
 
 - `useAuth` reads one state shared by every caller, so `/auth/me` is asked once per page load and a change is seen everywhere.
 - The list of builds is one query (`features/builder/api/use-builds.ts`, key `['builds']`), shared by the Projects page, the project switcher, Settings and the profile. A rename or delete in one place is then right in the others. The Config Generator fetches its own list each time it opens.

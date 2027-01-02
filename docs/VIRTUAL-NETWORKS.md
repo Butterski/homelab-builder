@@ -1,6 +1,6 @@
 # Virtual networks
 
-Open a project. Select **Virtual network** on a host card.
+Open a project. Point at a host's card, or select it, and press the network sign beside its name (**Virtual network**).
 
 - The canvas shows the VMs and containers from that host.
 - Add virtual switches. Drag between ports to make connections.

@@ -32,7 +32,7 @@ A device is in the store twice: in `nodes` for React Flow and in `hardwareNodes`
 
 ## Polish
 
-`applyLayout` writes the final positions in one update: one undo step, and none when nothing moves. The glide is only drawn, so a save never sees a position half way.
+`applyLayout` writes the final positions in one update: one undo step, and none when nothing moves. In the same step cables bent by hand lose their bends, which fitted the old places. The glide is only drawn, so a save never sees a position half way.
 
 ## Pitfalls
 

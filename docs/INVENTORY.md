@@ -46,7 +46,7 @@ and a filter by state. *Planned in* names every project that uses an item, and a
 
 - **A device.** Drag it from *My inventory* onto the canvas, or click it. It becomes a device
   that is that machine, with its processor, memory, storage, ports and MAC address, and it is
-  marked *Owned*. One machine is one device on a canvas: clicking it again shows where it is.
+  marked with a box. One machine is one device on a canvas: clicking it again shows where it is.
 - **A component.** Drag memory, a disk or a card onto a server, PC, mini PC or NAS, or select the
   machine and click the component. Memory changes what the host has: a kit at least as large as
   what is fitted takes its place, a smaller one is added.

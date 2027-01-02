@@ -22,9 +22,9 @@ A type is known in many places, and a missing one shows up late:
 - **Backend services:** `build_service.go` (known types), `ip_service.go` (`nonNetworkTypes` if it has no address), `topology_ops.go` (types an LLM may add, default names), `taxonomy.go`, and the stub in `testutil/pgtest.go`.
 - **Assistant:** `instructions.go`, `tools_proposals.go`.
 - **Frontend, in `src/`:** `types/index.ts`, `lib/hardware-config.ts`, `lib/hardware-taxonomy.ts`.
-- **Builder, in `src/features/builder/`:** `components/hardware-node.tsx`, `components/hardware-toolbox.tsx`, `lib/layout/structure.ts` (`UPSTREAM_RANK`, `TYPE_ORDER`), and `lib/layout/from-flow.ts` (`estimateNodeSize`) if its card is built differently.
+- **Builder, in `src/features/builder/`:** `components/device-look.ts`, `components/hardware-toolbox.tsx`, `lib/layout/structure.ts` (`UPSTREAM_RANK`, `TYPE_ORDER`), and, if its card says something no other does, `lib/panel-card.ts` and `components/classic-card.tsx` with its size in `lib/layout/from-flow.ts`.
 - **If it fits a rack:** its height and depth in `lib/rack/geometry.ts` and `backend/internal/rack`, and new test vectors (`racks.md`). If it does not, it counts as rackable until it is in `floorTypes` (`rack.go`), `floorNodeTypes` (`topology_gaming.go`) and `FLOOR_TYPES` (`lib/hardware-config.ts`).
-- **Nothing complains when these are missing:** its colour in `components/device-look.ts` and `share_preview.go`, favourites and CSV import in `lib/toolbox-nodes.ts`, and `SPOF_TYPES` in `lib/resilience/blast-radius.ts`.
+- **Nothing complains when these are missing:** its colour in `share_preview.go`, favourites and CSV import in `lib/toolbox-nodes.ts`, and `SPOF_TYPES` in `lib/resilience/blast-radius.ts`.
 
 ## Power
 
@@ -64,14 +64,15 @@ A type is known in many places, and a missing one shows up late:
 
 | Rule | Backend | Frontend |
 |---|---|---|
-| Power handles, and which way a power cable runs | `wiring/power.go`, `build_service.go` (`validateEdgeEndpoints`), `topology_ops_connections.go` | `lib/power-ports.ts`, `connection-rules.ts`, `hardware-node.tsx`, `lib/layout/units.ts` |
+| Power handles, and which way a power cable runs | `wiring/power.go`, `build_service.go` (`validateEdgeEndpoints`), `topology_ops_connections.go` | `lib/power-ports.ts`, `connection-rules.ts`, `panel-card.tsx`, `classic-card.tsx`, `lib/layout/units.ts` |
 | Port settings, VLANs of a port, the colour of a cable | `wiring/ports.go`, `wiring/checks.go` (`CableVLAN`) | `lib/port-config.ts` |
 | PoE: what feeds, port classes, which port feeds a device | `wiring/poe.go`, `wiring/checks.go` | `lib/poe-feeds.ts`, `lib/power-ports.ts` |
-| Extra interfaces: types, handles, NIC count | `host_interfaces.go` (`multiNICNodeTypes`), `topology_ports.go` (`ValidHandles`) | `lib/host-interfaces.ts`, `hardware-node.tsx`, `lib/layout/units.ts` |
+| Extra interfaces: types, handles, NIC count | `host_interfaces.go` (`multiNICNodeTypes`), `topology_ports.go` (`ValidHandles`) | `lib/interface-handles.ts`, `lib/host-interfaces.ts`, `panel-card.tsx`, `classic-card.tsx`, `lib/layout/units.ts` |
 | What may connect to the Internet node | `internet_node.go` (`internetLinkIssue`), `build_service.go`, `topology_ops_connections.go` | `lib/connection-rules.ts` |
 | Which devices are the WAN devices | `wan.go` (`wanLines`) | `lib/wan.ts` (`wanDevices`) |
 | Pools: capacity strings (`"2x 2TB"`), layouts, usable size, tolerance | `storage.go` | `lib/storage.ts`, `lib/pool-layouts.ts` |
-| Speeds of the path finder | - | `lib/path.ts` and the keys of `SPEED_COLORS` (`lib/link-speeds.ts`) |
+| Cable speeds and Wi-Fi standards | - | `lib/link-speeds.ts`, the widths in `lib/cables/look.ts`, `lib/path.ts` |
+| How many bends a cable may have | `build_service.go` (`maxCableBends`) | `lib/cables/bends.ts` (`MAX_BENDS`) |
 
 Paths in the last column are in `frontend/src/features/builder/`, those of the backend in `backend/internal/` or its `services/`.
 

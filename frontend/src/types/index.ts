@@ -94,7 +94,7 @@ export type CardRow = 'address' | 'model' | 'load' | 'notes' | 'guests' | 'ports
 
 /** How the canvas is drawn. Saved to the account, not with the build. */
 export interface EdgePreferences {
-  /** A device as its front panel, or as the card of versions before 1.8. */
+  /** A device as its front panel, or as the larger card of the versions up to 1.7. */
   cards: 'panel' | 'classic';
   /** What front panels leave out. */
   hiddenCardRows: CardRow[];

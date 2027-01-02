@@ -52,8 +52,8 @@ The look comes from the content: a table where things are compared, a numbered l
 is an order, a sentence where there is something to say. Nothing is added to make a page look
 designed.
 
-This file covers every screen outside the canvas. The canvas keeps the look it has until it is
-redesigned (`builder-*`, `hardware-node-*`, `rack-node-*` in `src/index.css`).
+This file covers every screen outside the canvas. The canvas draws devices as front panels and
+cables in lanes (`docs/agents/canvas.md`, `cables.md`), from the same tokens.
 
 ## Colors
 

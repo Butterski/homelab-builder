@@ -503,7 +503,7 @@ const TOUR_STEPS: Step[] = [
   {
     target: '.react-flow__pane',
     content:
-      'Hover over a device to reveal its network ports. Drag a cable from one port to another to connect them.',
+      'Every device shows its network ports along its edges. Drag a cable from one port to another to connect them, and point at a port to see where its cable leads.',
   },
   {
     target: '.tour-toolbox-services',

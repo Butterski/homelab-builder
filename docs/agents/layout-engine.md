@@ -14,7 +14,9 @@
 - Adding one device does not reshuffle the rest.
 - 300 devices are placed within the test's time budget.
 
-It does not promise this for a secondary link (a UPS feeding several rows, a second uplink, the cable that closes a loop), for cables inside one rack, or for a cable between two ports. Those are counted apart (`otherCrossings`, `otherCableHits`, `wrappedCables`). With bezier or straight lines the promise about cables does not hold; the others do.
+The engine leaves room for the way cables are drawn (`LayoutOptions.cables`, `cable-room.ts`): for lanes as many as a hub has cables going one way, for tags as long as the longest name. The cables themselves are then the router's (`cables.md`). `cables.test.ts` checks the promises about cables in lanes on the same random networks (`testing/networks.ts`).
+
+It does not promise this for a secondary link (a UPS feeding several rows, a second uplink, the cable that closes a loop), for cables inside one rack, or for a cable between two ports. Those are counted apart (`otherCrossings`, `otherCableHits`, `wrappedCables`). With direct cables drawn curved or straight the promise about cables does not hold; the others do.
 
 ## Worth knowing
 
@@ -22,7 +24,7 @@ It does not promise this for a secondary link (a UPS feeding several rows, a sec
 - A row that gets too wide folds: every second branch moves to a lower tier. `chooseFoldWidth` takes the first width whose drawing fits a screen well enough.
 - `hierarchy` and `compact` are the same tree with other spacing (`SPACING`).
 - A rack is one unit at the size of `rackBox`. The cables of mounted devices use `lib/rack/cables.ts`, the function the canvas uses.
-- The planners arrange with estimated card sizes (`estimateNodeSize`), because nothing is measured yet.
+- The planners arrange with the sizes of `estimateNodeSize`, because nothing is measured yet. For a front panel that is its real size; for a classic card a guess on the tall side. `guessCardsAs` tells it which of the two the account draws.
 - `pictureOf` draws thumbnails without the metrics, which are most of the cost.
 - `clearance` in `place.ts` is the hot loop. It walks the placed items newest first and skips those that cannot matter. After changing it, compare the drawings before and after.
 
@@ -40,4 +42,4 @@ Delete the HTML file afterwards.
 
 ### Pitfall 22: The engine routes cables like the canvas, or its promises are worth nothing
 
-"No crossings" is computed from `cableRoute`, which is true only while the canvas draws the same line. The bend of a step cable therefore comes from one function, `stepBusY` in `route.ts`, used by the engine and, through `lib/cable-path.ts`, by `custom-edge.tsx` and `proposal-edge.tsx`. Do not change the path in an edge component alone. `route.test.ts` compares the engine's points with React Flow's own, so an upgrade that changes its routing fails there.
+What the engine says about a direct cable is computed from `cableRoute`, which is true only while the canvas draws the same line. The bend of a step cable therefore comes from one function, `stepBusY` in `route.ts`, used by the engine and, through `lib/cable-path.ts`, by `direct-edge.tsx` and `proposal-edge.tsx`. Do not change the path in an edge component alone. Lanes do not follow that route: what Polish tells the user about them is counted with the router itself (`describeCables`). `route.test.ts` compares the engine's points with React Flow's own, so an upgrade that changes its routing fails there.

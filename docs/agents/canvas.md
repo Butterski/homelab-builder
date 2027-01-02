@@ -2,7 +2,7 @@
 
 The canvas is the one screen that can keep a processor busy for as long as its tab is open, and people plan builds of 1000 devices. These rules keep it cheap. `features/builder/canvas-idle.test.ts` checks in the source what can be checked there.
 
-Main sources in `frontend/src/features/builder/`: `components/visual-builder.tsx` (`Flow`), `hardware-node.tsx`, `custom-edge.tsx`, `canvas-grid.tsx`, `hooks/use-canvas-moving.ts`, `lib/node-internals.ts`, `lib/flow-changes.ts`, `lib/cable-badges.ts`.
+Main sources in `frontend/src/features/builder/`: `components/visual-builder.tsx` (`Flow`), `hardware-node.tsx`, `panel-card.tsx`, `canvas-grid.tsx`, `hooks/use-canvas-moving.ts`, `lib/panel-card.ts`, `lib/node-internals.ts`, `lib/flow-changes.ts`, `lib/cable-badges.ts`. Cables have a guide of their own (`cables.md`).
 
 ## Rules
 
@@ -12,11 +12,21 @@ Main sources in `frontend/src/features/builder/`: `components/visual-builder.tsx
 - **Panels over the canvas are solid.** A `backdrop-filter` is worked out again for each frame the canvas moves.
 - **Cards far away are drawn far.** Below `FAR_ZOOM`, or well off the screen, a card is only its frame and name, at the size React Flow measured and with all its handles, so cables keep their ends and nothing is measured again. A build of more than `FAR_START_CARDS` cards starts that way.
 - **Worked out once per graph.** The badges of lines and bonds, what each rack shows, simple mode and the outlines of the sites are computed in `Flow` and reach cards and cables in their data. A card or cable does not read the store for them. The number of cables at a card comes from `connectionCount` (`lib/node-internals.ts`), which counts once per array of cables.
-- **The store does not import React Flow.** The sidebar reads the store on every page, and `@xyflow/react` would bring about 250 KB into the entry script. `lib/flow-changes.ts` is a copy of the three functions the store needs, tested against the installed library. The canvas hands the store plain arrays of changes, not React Flow's changesets.
+- **The store does not import React Flow.** The sidebar reads the store on every page, and `@xyflow/react` would bring about 250 KB into the entry script. For the same reason what the store or the layout engine needs of the cables and cards is in leaves (`lib/cables/distances.ts`, `lib/cables/bend-data.ts`), not beside the router. `lib/flow-changes.ts` is a copy of the three functions the store needs, tested against the installed library. The canvas hands the store plain arrays of changes, not React Flow's changesets.
 - **Our styles win over React Flow's.** Its stylesheet sits in the cascade layer `xyflow`, between Tailwind's `base` and `components` (the first line of `index.css` sets the order). Any utility class on a handle therefore takes effect, also a size.
 - **A dialog loads when it opens.** The large dialogs over the canvas are `React.lazy` and mounted only while their store says open. Those of the library (Proxmox, inventory) are not. `useCloseDialogsOnLeave` closes them when the builder unmounts. A panel does not close itself in an unmount effect, because StrictMode mounts it twice and it would close as it opens.
 - **What floats over the canvas follows the canvas, not the window.** The rack view can leave the canvas 360 px wide, so the header, the library and the shortcut bar use container queries and the header's measured height. What floats carries `data-hide-export="true"`, or it ends up in an exported diagram.
 - **The canvas header** holds only what is used while editing: the project menu, Addresses, Traffic, Table, Polish and View. Everything else goes into the project menu, because the header has to fit beside the resource dashboard with the assistant panel open on a Full HD screen.
+
+## Cards
+
+A device is drawn as its front panel (`panel-card.tsx`), or as the classic card when `edgePreferences.cards` says so. Settings offers the classic one; a classic rack always holds classic cards.
+
+- **What a panel says and how large it is come from one function**, `panelCard` in `lib/panel-card.ts`. It counts with the line heights of `panel-card.css`, and the card gets its height from it. A plan that was never drawn and a card that is far away are therefore known to the pixel. Change the two files together.
+- The View menu hides rows (`hiddenCardRows`). Hidden and not shown is what is stored, so a new row appears for everyone.
+- A port is called what the rest of the app calls it (`handleName`): `eth0` prints 0 under its jack, not 1.
+- State is the colour of the border and a sign with the reason. There is no light that says all is well.
+- Something only the card can say goes into `panelCard`, with its height. Everything else is in the device's properties.
 
 ## What it costs
 
