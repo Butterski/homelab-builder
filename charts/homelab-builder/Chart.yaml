@@ -2,7 +2,7 @@ apiVersion: v2
 name: homelab-builder
 description: HLBuilder - plan, size and address your homelab (web app, API, IPAM service and PostgreSQL)
 type: application
-version: 0.3.0
+version: 0.3.1
 # The images default to the tag `sha-<appVersion>`, which the publish workflow gives
 # to the images built from that commit. When CI publishes the chart it sets
 # appVersion to the commit being released; the value here is what an install from
