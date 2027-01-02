@@ -9,6 +9,7 @@ const (
 	ProviderOllama           = "ollama"
 	ProviderOpenCodeGo       = "opencode_go"
 	ProviderAIAPINetwork     = "aiapi_network"
+	ProviderMartLLM          = "martllm"
 	ProviderOpenAICompatible = "openai_compatible"
 )
 
@@ -64,6 +65,12 @@ var Presets = []Preset{
 		BaseURL: "https://api.aiapi.network/v1", KeyRequired: true,
 		KeyHelpURL: "https://aiapi.network/keys",
 		Note:       "Pick a chat model that supports tool calling. The list also has image, video and audio models.",
+	},
+	{
+		ID: ProviderMartLLM, Label: "MartLLM", DefaultModel: "deepseek/deepseek-v4.1-flash",
+		BaseURL: "https://api.martllm.com/v1", KeyRequired: true,
+		KeyHelpURL: "https://martllm.com/signup?ref=agent:homelab-builder&next=/dashboard/keys",
+		Note:       "Prepaid balance, no subscription. Pick a chat model that supports tool calling.",
 	},
 	{
 		ID: ProviderOllama, Label: "Ollama (local models)",

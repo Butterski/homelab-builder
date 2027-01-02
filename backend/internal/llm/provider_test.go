@@ -727,3 +727,43 @@ func TestAIAPINetwork_PresetAndRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestMartLLM_PresetAndRequests(t *testing.T) {
+	preset, ok := PresetByID(ProviderMartLLM)
+	if !ok || preset.CustomBaseURL || preset.BaseURL != "https://api.martllm.com/v1" || !preset.KeyRequired || preset.DefaultModel == "" {
+		t.Fatalf("unexpected preset: %+v", preset)
+	}
+
+	// Credentials of another service on the server must not reach this one.
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+	t.Setenv("OPENAI_ORG_ID", "openai-org")
+	t.Setenv("OPENAI_PROJECT_ID", "openai-project")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Other-Service: secret")
+
+	log := &recorded{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen/qwen3.6-plus","object":"model"},{"id":"deepseek/deepseek-v4.1-flash","object":"model"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	// The preset's address is fixed, so the stand-in server is wired in directly.
+	provider := newOpenAICompatible(Config{
+		Provider: ProviderMartLLM, Model: preset.DefaultModel, APIKey: "mart-key", BaseURL: server.URL + "/v1",
+		HTTPClient: SafeHTTPClient(true),
+	}, preset)
+	ids, err := provider.ListModels(context.Background())
+	if err != nil || strings.Join(ids, ",") != "deepseek/deepseek-v4.1-flash,qwen/qwen3.6-plus" {
+		t.Fatalf("list models: %v, %v", ids, err)
+	}
+	header := log.last(t).Header
+	if got := header.Get("Authorization"); got != "Bearer mart-key" {
+		t.Errorf("authorization %q", got)
+	}
+	for _, name := range []string{"OpenAI-Organization", "OpenAI-Project", "X-Other-Service"} {
+		if got := header.Get(name); got != "" {
+			t.Errorf("header %s leaked: %q", name, got)
+		}
+	}
+}
