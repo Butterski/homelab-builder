@@ -91,8 +91,14 @@ export interface GameInstance {
 
 /** How cables and network zones are drawn. Saved to the account, not with the build. */
 export interface EdgePreferences {
+  /** Side by side in lanes, each on its own from port to port, or named by tags at both ends. */
+  cables: 'lanes' | 'direct' | 'tags';
+  /** Where a direct cable ends: at the nearest side of a card, or at its port. */
   connectionStyle: 'floating' | 'strict';
+  /** The line of a direct cable. */
   lineStyle: 'bezier' | 'step' | 'straight';
+  /** In the simple interface power cables are never drawn. */
+  showPowerCables: boolean;
   ignoreNetworkLoops: boolean;
   showNetworkZones: boolean;
   showLanZones: boolean;

@@ -14,6 +14,8 @@ import { buildApi, type Build, type BuildNodeInput } from '../api/builds';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { Button } from '../../../components/ui/button';
 import { SeoMeta } from '../../../components/seo/seo-meta';
+import { withBends } from '../lib/cables/bend-data';
+import type { Point } from '../lib/layout';
 import { isPowerHandle, normalizePowerConnection } from '../lib/power-ports';
 import type { HardwareNode as HardwareNodeType } from '../../../types';
 import { SharedCanvas } from '../components/read-only-canvas';
@@ -25,6 +27,11 @@ export default function SharedBuildPage() {
   const [build, setBuild] = useState<Build | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const onBend = useCallback(
+    (id: string, bends: Point[] | null) =>
+      setEdges(current => current.map(edge => (edge.id === id ? withBends(edge, bends) : edge))),
+    [setEdges],
+  );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -98,6 +105,7 @@ export default function SharedBuildPage() {
           subnet: data.subnet || '',
           wireless_standard: data.wireless_standard || '',
           direction: data.direction || 'auto',
+          bends: e.data?.bends as Point[] | undefined,
         };
       });
 
@@ -179,6 +187,7 @@ export default function SharedBuildPage() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onBend={editable ? onBend : undefined}
       />
 
       <footer className="px-4 py-2 border-t text-xs text-muted-foreground text-center shrink-0">

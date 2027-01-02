@@ -8,6 +8,8 @@ import { handleName } from '../interface-handles';
 const CHAR_PX = 5.4;
 /** A tag ends in an ellipsis beyond this (`.cable-tag` in cables.css). */
 export const TAG_MAX_PX = 150;
+/** How far apart tags stand beside a rack: their height and a gap. */
+export const TAG_PITCH = 15;
 /** Its padding, and the gap to the port. */
 const TAG_FRAME_PX = 13;
 

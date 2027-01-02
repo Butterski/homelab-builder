@@ -323,7 +323,15 @@ type Edge struct {
 	Subnet           string    `gorm:"default:''" json:"subnet"`
 	WirelessStandard string    `gorm:"default:''" json:"wireless_standard"`
 	Direction        string    `gorm:"default:'auto'" json:"direction"`
-	CreatedAt        time.Time `json:"created_at"`
+	// Corners the owner gave the cable on the canvas, relative to its source port; none when it finds its own way.
+	Bends     []CableBend `gorm:"type:jsonb;serializer:json" json:"bends,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
+// CableBend is one corner of a cable bent by hand, in canvas pixels.
+type CableBend struct {
+	X int `json:"x"`
+	Y int `json:"y"`
 }
 
 func (Edge) TableName() string { return "edges" }

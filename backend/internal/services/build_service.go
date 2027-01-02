@@ -373,6 +373,7 @@ func (s *BuildService) syncGraph(tx *gorm.DB, buildID uuid.UUID, input SyncGraph
 			Subnet:           le.Subnet,
 			WirelessStandard: le.WirelessStandard,
 			Direction:        defaultString(le.Direction, "auto"),
+			Bends:            le.Bends,
 			CreatedAt:        clock.next(),
 		}
 		edges = append(edges, edge)
@@ -574,6 +575,9 @@ func validateEdgeEndpoints(nodes []NodeDTO, edges []EdgeDTO) error {
 		if edge.Source == edge.Target {
 			issues = append(issues, fmt.Sprintf("self connection on %s", nameOf(edge.Source)))
 			continue
+		}
+		if len(edge.Bends) > maxCableBends {
+			issues = append(issues, fmt.Sprintf("%s->%s has more than %d bends", nameOf(edge.Source), nameOf(edge.Target), maxCableBends))
 		}
 		if !allowedEdgeTypes[edge.Type] {
 			issues = append(issues, fmt.Sprintf("%s->%s uses unsupported connection type %q", nameOf(edge.Source), nameOf(edge.Target), edge.Type))
@@ -845,6 +849,9 @@ type ServiceDTO struct {
 	Name string `json:"name"`
 }
 
+// maxCableBends is more corners than a cable gets by hand (MAX_BENDS in the canvas's lib/cables/bends.ts).
+const maxCableBends = 16
+
 type EdgeDTO struct {
 	Source           string `json:"source"`
 	SourceHandle     string `json:"source_handle"`
@@ -855,6 +862,8 @@ type EdgeDTO struct {
 	Subnet           string `json:"subnet"`
 	WirelessStandard string `json:"wireless_standard"`
 	Direction        string `json:"direction"`
+	// Corners set by hand on the canvas. Drawing data: no rule reads them, and no LLM sets them.
+	Bends []models.CableBend `json:"bends,omitempty"`
 }
 
 func defaultString(value, fallback string) string {
@@ -1206,6 +1215,7 @@ func (s *BuildService) Duplicate(buildID uuid.UUID, userID uuid.UUID) (*models.B
 					Subnet:           edge.Subnet,
 					WirelessStandard: edge.WirelessStandard,
 					Direction:        edge.Direction,
+					Bends:            edge.Bends,
 				}
 				if err := tx.Create(&newEdge).Error; err != nil {
 					return err

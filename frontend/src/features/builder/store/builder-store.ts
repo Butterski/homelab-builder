@@ -36,6 +36,7 @@ import {
   type SubsetPreview,
 } from '../api/proposals';
 import { mapBuildToFlow, parseDetails } from '../lib/build-mapper';
+import { bendsOfEdge, withBends } from '../lib/cables/bend-data';
 import { requiredConnectionType } from '../lib/connection-rules';
 import { isPowerHandle, normalizePowerConnection } from '../lib/power-ports';
 import { newTableDetails } from '../../gaming/lib/table';
@@ -48,8 +49,9 @@ import {
 import { fetchServices as loadServices } from '../../catalog/api/use-services';
 import { ApiError } from '../../../lib/api';
 import { WORKSPACE_STORAGE_KEY, workspaceStorage } from './workspace-storage';
-import { computeLayout, type LayoutResult, type LayoutStyle } from '../lib/layout';
+import { computeLayout, withPositions, type LayoutResult, type LayoutStyle, type Point } from '../lib/layout';
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
+import type { LayoutGraph } from '../lib/layout/types';
 import {
   devicesByRack,
   flowNodeOf,
@@ -533,6 +535,8 @@ interface BuilderState {
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
   updateEdge: (id: string, updates: Partial<Edge>) => void;
+  /** Keeps the corners a user gave a cable, relative to its source port; null lets it find its own way again. */
+  bendCable: (id: string, bends: Point[] | null) => void;
   onConnect: OnConnect;
 
   // Selection
@@ -663,8 +667,8 @@ interface BuilderState {
    * are one undo step; the glide to them is only drawn. Returns what was done,
    * or null when nothing may be moved now (no build open, a proposal in review).
    */
-  polishLayout: (style: LayoutStyle) => (LayoutResult & { moved: number }) | null;
-  /** Moves top-level nodes to the given places. Returns how many moved. */
+  polishLayout: (style: LayoutStyle) => (LayoutResult & { arranged: LayoutGraph; moved: number }) | null;
+  /** Moves top-level nodes to the given places and lets cables bent by hand find their own way. Returns how many of both changed. */
   applyLayout: (positions: LayoutResult['positions']) => number;
   /** Counts arrangements, so the canvas can animate each one once. */
   layoutMotion: number;
@@ -872,8 +876,10 @@ export const useBuilderStore = create<BuilderState>()(
       historyPast: [],
       historyFuture: [],
       edgePreferences: {
+        cables: 'lanes',
         connectionStyle: 'strict',
         lineStyle: 'step',
+        showPowerCables: true,
         ignoreNetworkLoops: false,
         showNetworkZones: true,
         showLanZones: false,
@@ -946,11 +952,9 @@ export const useBuilderStore = create<BuilderState>()(
       polishLayout: style => {
         const state = get();
         if (state.proposalPreview || state.buildStatus !== 'ready') return null;
-        const result = computeLayout(
-          layoutGraphFromFlow(state.nodes, state.edges, state.hardwareNodes),
-          { style },
-        );
-        return { ...result, moved: get().applyLayout(result.positions) };
+        const graph = layoutGraphFromFlow(state.nodes, state.edges, state.hardwareNodes);
+        const result = computeLayout(graph, { style, cables: state.edgePreferences.cables });
+        return { ...result, arranged: withPositions(graph, result.positions), moved: get().applyLayout(result.positions) };
       },
       applyLayout: positions => {
         const state = get();
@@ -969,11 +973,18 @@ export const useBuilderStore = create<BuilderState>()(
           moved += 1;
           return { ...node, position: { x: to.x, y: to.y } };
         });
+        // Corners set by hand fitted the old places.
+        const edges = state.edges.map(edge => {
+          if (!bendsOfEdge(edge)) return edge;
+          moved += 1;
+          return withBends(edge, null);
+        });
         if (moved === 0) return 0;
 
         set({
           ...recordEdit(state),
           nodes,
+          edges,
           hardwareNodes: withNodePositions(state.hardwareNodes, nodes),
           layoutMotion: state.layoutMotion + 1,
         });
@@ -1061,6 +1072,11 @@ export const useBuilderStore = create<BuilderState>()(
           set({ edges: applyEdgeChanges(changes, get().edges) });
         }
       },
+      bendCable: (id, bends) =>
+        set(state => ({
+          ...recordEdit(state),
+          edges: state.edges.map(edge => (edge.id === id ? withBends(edge, bends) : edge)),
+        })),
       updateEdge: (id, updates) => {
         set(state => {
           const types = new Map(state.hardwareNodes.map(node => [node.id, node.type]));
@@ -2071,6 +2087,7 @@ export const useBuilderStore = create<BuilderState>()(
             subnet: power ? '' : (e.data?.subnet as string) || '',
             wireless_standard: power ? '' : (e.data?.wireless_standard as string) || '',
             direction: power ? 'auto' : (e.data?.direction as string) || 'auto',
+            bends: [...(bendsOfEdge(e) ?? [])],
           };
         });
 

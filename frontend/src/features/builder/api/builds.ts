@@ -8,6 +8,7 @@ import type {
   HardwareSpec,
   VirtualMachine,
 } from '../../../types';
+import type { Point } from '../lib/layout';
 import type { ValidationReport } from './proposals';
 import type { TrafficRule } from '../../traffic/api/traffic';
 import type { BackupJob } from '../../backups/api/backups';
@@ -80,6 +81,8 @@ export type BuildEdge = {
   subnet?: string;
   wireless_standard?: string;
   direction?: string;
+  /** Corners set by hand, relative to the source port. */
+  bends?: Point[];
 };
 
 export interface Build {
@@ -130,6 +133,8 @@ export type BuildEdgeInput = {
   subnet?: string;
   wireless_standard?: string;
   direction?: string;
+  /** Corners set by hand, relative to the source port. */
+  bends?: Point[];
 };
 
 export type CreateBuildParams = {

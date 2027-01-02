@@ -12,15 +12,14 @@ import {
   type LayoutStyle,
 } from '../lib/layout';
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
-import { lastPolishStyle, polishCanvas } from '../lib/polish';
-import { plural } from '../../../lib/format';
+import { describeCables, lastPolishStyle, polishCanvas } from '../lib/polish';
 import { useBuilderStore } from '../store/builder-store';
 import { LayoutThumbnail } from './layout-thumbnail';
 
 interface Preview {
   style: (typeof LAYOUT_STYLES)[number];
   picture: LayoutPicture;
-  metrics: LayoutMetrics;
+  summary: string;
 }
 
 /** "About twice as wide as tall": the shape of a layout, in words instead of canvas pixels. */
@@ -34,25 +33,18 @@ function layoutShape(width: number, height: number): string {
 }
 
 /** "No crossings. About twice as wide as tall." */
-function layoutSummary(metrics: LayoutMetrics): string {
-  const crossings = metrics.treeCrossings + metrics.otherCrossings;
-  const hits = metrics.treeCableHits + metrics.otherCableHits;
-  const parts = [crossings === 0 ? 'No crossings' : plural(crossings, 'crossing')];
-  if (hits > 0) parts.push(plural(hits, 'cable over a card', 'cables over a card'));
-  return `${parts.join(', ')}. ${layoutShape(metrics.bounds.width, metrics.bounds.height)}`.trim();
-}
+const layoutSummary = (cables: string, { bounds }: LayoutMetrics): string =>
+  [cables && `${cables}.`, layoutShape(bounds.width, bounds.height)].filter(Boolean).join(' ');
 
 /** This canvas arranged in every style, without touching it. */
 function previewStyles(): Preview[] {
-  const { nodes, edges, hardwareNodes } = useBuilderStore.getState();
+  const { nodes, edges, hardwareNodes, edgePreferences } = useBuilderStore.getState();
+  const { cables } = edgePreferences;
   const graph = layoutGraphFromFlow(nodes, edges, hardwareNodes);
   return LAYOUT_STYLES.map(style => {
-    const result = computeLayout(graph, { style: style.id });
-    return {
-      style,
-      picture: pictureOf(withPositions(graph, result.positions)),
-      metrics: result.metrics,
-    };
+    const { positions, metrics } = computeLayout(graph, { style: style.id, cables });
+    const arranged = withPositions(graph, positions);
+    return { style, picture: pictureOf(arranged), summary: layoutSummary(describeCables(arranged, metrics, cables), metrics) };
   });
 }
 
@@ -111,7 +103,7 @@ export const PolishMenu = memo(function PolishMenu() {
           </p>
           {previews.some(preview => preview.picture.cards.length > 0) ? (
             <div className="mt-3 grid gap-2">
-              {previews.map(({ style, picture, metrics }) => (
+              {previews.map(({ style, picture, summary }) => (
                 <button
                   key={style.id}
                   type="button"
@@ -132,7 +124,7 @@ export const PolishMenu = memo(function PolishMenu() {
                   <span className="mt-0.5 block text-xs text-muted-foreground">
                     {style.description}
                   </span>
-                  <span className="mt-1 block text-xs text-muted-foreground">{layoutSummary(metrics)}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">{summary}</span>
                 </button>
               ))}
             </div>

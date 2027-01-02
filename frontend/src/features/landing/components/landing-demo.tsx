@@ -10,6 +10,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/style.css';
 import { cn } from '../../../lib/utils';
+import { CableLayer } from '../../builder/components/cable-layer';
 import { CanvasGrid } from '../../builder/components/canvas-grid';
 import { useCanvasMoving } from '../../builder/hooks/use-canvas-moving';
 import { CustomEdge } from '../../builder/components/custom-edge';
@@ -66,7 +67,7 @@ function DemoCanvas({ plan, onKeep }: DemoCanvasProps) {
   const arranged = (current: Node[], layoutStyle: LayoutStyle) => {
     const graph = layoutGraphFromFlow(current, plan.edges, plan.hardwareNodes);
     const target = new Map(
-      computeLayout(graph, { style: layoutStyle }).positions.map(position => [
+      computeLayout(graph, { style: layoutStyle, cables: 'lanes' }).positions.map(position => [
         position.id,
         position,
       ]),
@@ -172,6 +173,7 @@ function DemoCanvas({ plan, onKeep }: DemoCanvasProps) {
           className={cn('builder-flow-canvas', arranging && 'is-arranging')}
         >
           <CanvasGrid gap={20} opacity={0.16} />
+          <CableLayer />
         </ReactFlow>
       </div>
 

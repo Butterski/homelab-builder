@@ -14,7 +14,7 @@ import type {
 } from './types';
 import { buildUnits, type UnitGraph } from './units';
 
-export type { CableMode, LayoutMetrics, LayoutResult, LayoutStyle } from './types';
+export type { CableMode, LayoutMetrics, LayoutResult, LayoutStyle, Point } from './types';
 
 export const LAYOUT_STYLES: Array<{ id: LayoutStyle; label: string; description: string }> = [
   {

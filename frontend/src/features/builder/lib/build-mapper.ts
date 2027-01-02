@@ -63,8 +63,8 @@ export function mapBuildToFlow(build: Build, options: { repair?: boolean } = {})
     target: String(e.target_node_id),
     targetHandle: e.target_handle || undefined,
     type: 'custom',
-    data:
-      e.type === 'power'
+    data: {
+      ...(e.type === 'power'
         ? { connection_type: 'power' }
         : {
             connection_type: e.type || 'ethernet',
@@ -72,7 +72,9 @@ export function mapBuildToFlow(build: Build, options: { repair?: boolean } = {})
             subnet: e.subnet || '',
             wireless_standard: e.wireless_standard || 'Wi-Fi 6',
             direction: e.direction || 'auto',
-          },
+          }),
+      ...(e.bends?.length ? { bends: e.bends } : {}),
+    },
   }));
 
   return { hardwareNodes, nodes, edges };

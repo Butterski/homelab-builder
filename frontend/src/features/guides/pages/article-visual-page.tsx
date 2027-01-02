@@ -5,6 +5,7 @@ import '@xyflow/react/style.css';
 import { SeoMeta } from '../../../components/seo/seo-meta';
 import { HardwareNode } from '../../builder/components/hardware-node';
 import { RackNode } from '../../builder/components/rack-node';
+import { CableLayer } from '../../builder/components/cable-layer';
 import { CustomEdge } from '../../builder/components/custom-edge';
 import { VISUALS, toReactFlowEdges, toReactFlowNodes, type VisualSpec } from '../lib/article-visuals';
 
@@ -42,6 +43,7 @@ function ArticleVisualCanvas({ spec }: { spec: VisualSpec }) {
         className="article-real-builder-flow"
       >
         <Background gap={22} size={1} color="#64748b" style={{ opacity: 0.18 }} />
+        <CableLayer />
       </ReactFlow>
     </ReactFlowProvider>
   );

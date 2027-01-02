@@ -11,7 +11,8 @@ vi.mock('../store/builder-store', () => ({
 import { toast } from 'sonner';
 import { useBuilderStore } from '../store/builder-store';
 import type { LayoutMetrics } from './layout';
-import { lastPolishStyle, polishCanvas } from './polish';
+import type { LayoutGraph } from './layout/types';
+import { describeCables, lastPolishStyle, polishCanvas } from './polish';
 
 const metrics = (extra: Partial<LayoutMetrics> = {}): LayoutMetrics => ({
   overlaps: 0,
@@ -25,8 +26,10 @@ const metrics = (extra: Partial<LayoutMetrics> = {}): LayoutMetrics => ({
   ...extra,
 });
 
+const NOTHING: LayoutGraph = { nodes: [], edges: [] };
+
 function storeWith(state: Record<string, unknown>) {
-  vi.mocked(useBuilderStore.getState).mockReturnValue(state as never);
+  vi.mocked(useBuilderStore.getState).mockReturnValue({ edgePreferences: { cables: 'lanes' }, ...state } as never);
 }
 
 describe('polishCanvas', () => {
@@ -40,6 +43,7 @@ describe('polishCanvas', () => {
     const polishLayout = vi.fn().mockReturnValue({
       positions: [{ id: 'a', x: 0, y: 0 }],
       metrics: metrics(),
+      arranged: NOTHING,
       usedEstimates: false,
       moved: 3,
     });
@@ -68,7 +72,7 @@ describe('polishCanvas', () => {
   it('says so when nothing had to move, without an Undo that would undo something else', () => {
     storeWith({
       proposalPreview: null,
-      polishLayout: () => ({ positions: [{ id: 'a', x: 0, y: 0 }], metrics: metrics(), usedEstimates: false, moved: 0 }),
+      polishLayout: () => ({ positions: [{ id: 'a', x: 0, y: 0 }], metrics: metrics(), arranged: NOTHING, usedEstimates: false, moved: 0 }),
     });
     polishCanvas('hierarchy');
     expect(toast.success).toHaveBeenCalledWith('Already tidy (Hierarchy)', { description: 'No crossings' });
@@ -77,7 +81,7 @@ describe('polishCanvas', () => {
   it('explains why nothing happens on an empty canvas, during a review, or without a project', () => {
     storeWith({
       proposalPreview: null,
-      polishLayout: () => ({ positions: [], metrics: metrics(), usedEstimates: false, moved: 0 }),
+      polishLayout: () => ({ positions: [], metrics: metrics(), arranged: NOTHING, usedEstimates: false, moved: 0 }),
     });
     polishCanvas('hierarchy');
     expect(toast.info).toHaveBeenLastCalledWith('Add hardware before polishing the layout.');
@@ -91,6 +95,14 @@ describe('polishCanvas', () => {
     storeWith({ proposalPreview: null, polishLayout: () => null });
     polishCanvas('hierarchy');
     expect(toast.error).toHaveBeenCalledWith('Open a project before polishing its layout.');
+  });
+
+  it('speaks of the cables as they are drawn', () => {
+    const measured = metrics({ treeCrossings: 1, otherCrossings: 2, otherCableHits: 1 });
+    expect(describeCables(NOTHING, measured, 'direct')).toBe('3 crossings, 1 cable over a card');
+    // Lanes cross elsewhere than direct cables, and never run over a card. With tags there is nothing to cross.
+    expect(describeCables(NOTHING, measured, 'lanes')).toBe('No crossings');
+    expect(describeCables(NOTHING, measured, 'tags')).toBe('');
   });
 
   it('falls back to the default style when the stored one is unknown', () => {

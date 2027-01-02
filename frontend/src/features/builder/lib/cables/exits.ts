@@ -29,13 +29,13 @@ interface Cluster {
 }
 
 /** Joins exits that would get in each other's way once they are spread. */
-function clustersOf(exits: Exit[]): Cluster[] {
+function clustersOf(exits: Exit[], pitch: number): Cluster[] {
   const clusters: Cluster[] = [];
   for (const exit of exits.toSorted((a, b) => a.end.y - b.end.y)) {
     let cluster: Cluster = { y: exit.end.y, exits: [exit] };
     for (;;) {
       const above = clusters[clusters.length - 1];
-      if (!above || cluster.y - above.y >= ((above.exits.length + cluster.exits.length) / 2) * EXIT_PITCH) break;
+      if (!above || cluster.y - above.y >= ((above.exits.length + cluster.exits.length) / 2) * pitch) break;
       clusters.pop();
       const count = above.exits.length + cluster.exits.length;
       cluster = {
@@ -54,7 +54,7 @@ function clustersOf(exits: Exit[]): Cluster[] {
  * crosses another: going up, the one that turns off first is highest; going
  * down, it is lowest. Changes the cables in place.
  */
-export function spreadExits(cables: readonly CableWithLegs[]): void {
+export function spreadExits(cables: readonly CableWithLegs[], pitch = EXIT_PITCH): void {
   const sides = new Map<string, Exit[]>();
   for (const { a, b, from, to } of cables) {
     for (const exit of [
@@ -70,7 +70,7 @@ export function spreadExits(cables: readonly CableWithLegs[]): void {
   }
   // One that goes to the side of another rack turns off right away.
   const away = ({ end, far }: Exit) => (isUpright(far.side) ? Math.abs(far.x - end.x) + 1 : 0.5);
-  for (const { y, exits } of [...sides.values()].flatMap(clustersOf)) {
+  for (const { y, exits } of [...sides.values()].flatMap(side => clustersOf(side, pitch))) {
     if (exits.length < 2) continue;
     const goesUp = ({ far }: Exit) => far.y < y;
     exits.sort((m, n) => {
@@ -79,7 +79,7 @@ export function spreadExits(cables: readonly CableWithLegs[]): void {
     });
     exits.forEach(({ end, leg, outward }, i) => {
       const height = end.y;
-      end.y = y + (i - (exits.length - 1) / 2) * EXIT_PITCH;
+      end.y = y + (i - (exits.length - 1) / 2) * pitch;
       // The run that leads out of the rack moves along.
       for (const point of outward ? leg.toReversed() : leg) {
         if (Math.abs(point.y - height) > 0.5) break;

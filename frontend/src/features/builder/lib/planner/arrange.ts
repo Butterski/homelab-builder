@@ -8,8 +8,8 @@ const ORIGIN = 80;
 
 /**
  * Gives a plan the positions the Polish button would give it, so a new build
- * opens tidy. Nothing has been drawn yet, so card sizes are estimated; devices
- * in a rack keep the slot the planner chose.
+ * opens tidy, with room for its cables in lanes. Nothing has been drawn yet, so
+ * card sizes are estimated; devices in a rack keep the slot the planner chose.
  */
 export function arrangePlan(plan: Plan): Plan {
   const { nodes, edges } = plan;
@@ -29,7 +29,7 @@ export function arrangePlan(plan: Plan): Plan {
       type: edge.type,
     })),
   );
-  const { positions } = computeLayout(graph, { style: 'hierarchy' });
+  const { positions } = computeLayout(graph, { style: 'hierarchy', cables: 'lanes' });
   if (positions.length === 0) return plan;
 
   // The layout keeps the first root where the planner put it; the canvas as a

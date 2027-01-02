@@ -3,6 +3,7 @@ import type { HardwareComponent, HardwareNode, HardwareSpec, HardwareType, Virtu
 import { isComputeNode } from '../../../lib/hardware-config';
 import { getHostLoad } from '../lib/resource-usage';
 import { defaultRole, readPortConfig, readVlans, type PortSettings } from '../lib/port-config';
+import { FAR_ZOOM } from '../lib/far-zoom';
 import { handleName } from '../lib/interface-handles';
 import { POWER_IN_PREFIX, POWER_OUT_PREFIX } from '../lib/power-ports';
 import {
@@ -235,14 +236,12 @@ export function portInfoOf(nodes: readonly HardwareNode[], edges: readonly Edge[
  */
 export type PanelDetail = 'far' | 'normal' | 'large';
 
-/** Below this zoom faces are drawn far: the same zoom below which cards are (FAR_ZOOM, hardware-node.tsx). */
-export const FAR_FACE_ZOOM = 0.45;
 /** From this zoom on a face shows its large detail. */
 export const LARGE_FACE_ZOOM = 1.6;
 
 /** The detail of a face drawn at `zoom` screen px per rack px. */
 export function detailForZoom(zoom: number): PanelDetail {
-  return zoom < FAR_FACE_ZOOM ? 'far' : zoom >= LARGE_FACE_ZOOM ? 'large' : 'normal';
+  return zoom < FAR_ZOOM ? 'far' : zoom >= LARGE_FACE_ZOOM ? 'large' : 'normal';
 }
 
 // ─── Shelves ────────────────────────────────────────────────────────────────

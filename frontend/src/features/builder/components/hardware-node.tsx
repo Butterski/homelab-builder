@@ -56,6 +56,7 @@ import {
 } from '../lib/power-ports';
 import { defaultRole, readPortConfig, readVlans } from '../lib/port-config';
 import { secondaryHandles } from '../lib/host-interfaces';
+import { FAR_ZOOM } from '../lib/far-zoom';
 import { interfaceName, topHandleLeft } from '../lib/interface-handles';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { plural } from '../../../lib/format';
@@ -243,12 +244,6 @@ const POOL_HINT_NODE_TYPES: HardwareType[] = [
   'nas',
 ];
 
-/**
- * Below this zoom a card is drawn as its frame and name only: its details
- * cannot be read, and on a canvas of a thousand devices the full cards are
- * most of what the browser has to lay out and paint.
- */
-export const FAR_ZOOM = 0.45;
 /** A build with more cards than this opens with every card drawn far until it is shown whole. */
 export const FAR_START_CARDS = 150;
 /** How far outside the screen, in screen pixels, a card is still drawn in full. */

@@ -194,6 +194,7 @@ func BuildToSyncInput(build *models.Build) (SyncGraphInput, error) {
 			Subnet:           edge.Subnet,
 			WirelessStandard: edge.WirelessStandard,
 			Direction:        edge.Direction,
+			Bends:            edge.Bends,
 		})
 	}
 	return input, nil
@@ -302,6 +303,7 @@ func SyncInputAsBuild(base *models.Build, input SyncGraphInput) (*models.Build, 
 			TargetNodeID: target, TargetHandle: dto.TargetHandle,
 			Type: defaultString(dto.Type, "ethernet"), Speed: dto.Speed, Subnet: dto.Subnet,
 			WirelessStandard: dto.WirelessStandard, Direction: defaultString(dto.Direction, "auto"),
+			Bends:     dto.Bends,
 			CreatedAt: at(i),
 		})
 	}

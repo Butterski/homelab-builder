@@ -1,0 +1,217 @@
+/*
+ * Cables in lanes, tags and what is traced (lane-edge.tsx, cable-layer.tsx).
+ * Theme tokens only; the colours of VLANs are the owner's. A traced cable is
+ * shown by dimming the others, never by motion (pitfall 41).
+ */
+
+.react-flow {
+  --cable: color-mix(in srgb, var(--foreground) 46%, var(--background));
+  --cable-wireless: color-mix(in srgb, var(--foreground) 62%, var(--background));
+  --cable-power: color-mix(in srgb, #ef4444 62%, var(--background));
+  --cable-vpn: #14b8a6;
+}
+
+.cable {
+  fill: none;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.react-flow__edge:focus-visible {
+  outline: none;
+}
+
+.cable-text {
+  fill: var(--muted-foreground);
+  stroke: var(--background);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font: 500 9px var(--font-mono);
+  pointer-events: none;
+}
+
+.cable-text[data-warn] {
+  fill: var(--status-warn);
+}
+
+/* Lanes are 6 px apart: wider than this, a cable would take the pointer from the next one. */
+.cable-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 9;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+/* ─── Tracing ────────────────────────────────────────────────────────────── */
+
+/* Each cable by itself: one opacity on all of them would make a layer of its
+   own, and the cables over the panels of a rack would drop under the rack. */
+.react-flow__edges > svg {
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.react-flow[data-tracing] .react-flow__edges > svg {
+  opacity: 0.22;
+}
+
+.cable-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2400;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.cable-halo {
+  stroke: var(--background);
+}
+
+.cable-grip {
+  cursor: ew-resize;
+  pointer-events: all;
+  touch-action: none;
+}
+
+.cable-grip[data-level] {
+  cursor: ns-resize;
+}
+
+.cable-grip-area {
+  fill: transparent;
+}
+
+.cable-grip rect {
+  fill: var(--background);
+  stroke: var(--foreground);
+  stroke-width: 1.25;
+}
+
+.cable-grip:hover rect {
+  fill: var(--foreground);
+}
+
+/* ─── Tags: where the other end is ───────────────────────────────────────── */
+
+.cable-tags {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2600;
+  pointer-events: none;
+}
+
+.cable-tag {
+  position: absolute;
+  padding: 1px 6px;
+  border: 1px solid var(--tag);
+  border-radius: 3px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font: 400 10px/15px var(--font-mono);
+  white-space: nowrap;
+}
+
+.cable-tag b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.cable-tag i {
+  color: var(--foreground);
+  font-style: normal;
+}
+
+/* Kept readable when zoomed out, growing away from its port. */
+.cable-tag[data-side='bottom'] {
+  transform: translate(-50%, 0) scale(var(--tag-scale, 1)) translateY(10px);
+  transform-origin: top;
+}
+
+.cable-tag[data-side='top'] {
+  transform: translate(-50%, -100%) scale(var(--tag-scale, 1)) translateY(-10px);
+  transform-origin: bottom;
+}
+
+.cable-tag[data-side='left'] {
+  transform: translate(-100%, -50%) scale(var(--tag-scale, 1)) translateX(-10px);
+  transform-origin: right;
+}
+
+.cable-tag[data-side='right'] {
+  transform: translate(0, -50%) scale(var(--tag-scale, 1)) translateX(10px);
+  transform-origin: left;
+}
+
+/* Tags instead of cables: they hang from the ports like the flags on real cables. */
+.is-every .cable-tag {
+  height: 13px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--tag) 20%, var(--background));
+  font-size: 9px;
+  line-height: 13px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* The name gives way at this length, which the layout counts on (TAG_MAX_PX in lib/cables/tags.ts). */
+.is-every .cable-tag > span {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.is-every .cable-tag i {
+  display: none;
+}
+
+.is-every .cable-tag[data-side='bottom'],
+.is-every .cable-tag[data-side='top'] {
+  width: 13px;
+  height: auto;
+  padding: 5px 0;
+}
+
+.is-every .cable-tag[data-side='bottom'] > span,
+.is-every .cable-tag[data-side='top'] > span {
+  max-width: none;
+  max-height: 150px;
+  writing-mode: vertical-rl;
+}
+
+.is-every .cable-tag[data-side='bottom'] {
+  transform: translate(-50%, 3px);
+}
+
+.is-every .cable-tag[data-side='top'] {
+  transform: translate(-50%, calc(-100% - 3px)) rotate(180deg);
+  transform-origin: center;
+}
+
+.is-every .cable-tag[data-side='left'] {
+  transform: translate(calc(-100% - 3px), -50%);
+}
+
+.is-every .cable-tag[data-side='right'] {
+  transform: translate(3px, -50%);
+}
+
+.react-flow[data-tracing] .is-every .cable-tag {
+  opacity: 0.35;
+}
+
+.react-flow .is-every .cable-tag[data-on] {
+  background: var(--tag);
+  color: var(--background);
+  opacity: 1;
+}
+
+.is-every .cable-tag[data-on] b {
+  color: var(--background);
+}

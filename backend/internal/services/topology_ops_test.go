@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -215,7 +216,7 @@ func TestApplyOps_RefsAutoHandlesAndLayout(t *testing.T) {
 	if replayedNAS.X != nas.X || replayedNAS.Y != nas.Y {
 		t.Fatalf("replay moved the node: %v,%v vs %v,%v", replayedNAS.X, replayedNAS.Y, nas.X, nas.Y)
 	}
-	if got := findEdge(t, replayed.Input, f.sw, nasID); got != edge {
+	if got := findEdge(t, replayed.Input, f.sw, nasID); !reflect.DeepEqual(got, edge) {
 		t.Fatalf("replay changed the cable: %+v vs %+v", got, edge)
 	}
 

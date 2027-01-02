@@ -1,60 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { card, cable, randomNetwork } from '../../testing/networks';
 import { computeLayout, withPositions } from '../layout';
-import { placeLink } from '../layout/metrics';
-import { buildForest } from '../layout/structure';
 import type { LayoutGraph, LayoutStyle, Point } from '../layout/types';
-import { buildUnits } from '../layout/units';
 import { CLEAR, type CableEnd } from './around';
 import { bendsOf, bentRoute, cornersOf, withRunMoved } from './bends';
 import type { Box } from './box-grid';
 import { cutsOf, middleOf, pathOf, runAt, type LaidCable } from './drawing';
 import { spreadExits, type CableWithLegs } from './exits';
-import { CableRouter, cableKey, type RouterCable } from './router';
-
-// ─── A canvas as the router sees it ──────────────────────────────────────────
-
-interface Canvas {
-  boxes: Box[];
-  cables: RouterCable[];
-  /** Cables of the tree: the layout keeps those from crossing. */
-  tree: Set<string>;
-}
-
-/** The cards and cables of a graph where they stand, as `plan.ts` reads them from the canvas. */
-function canvasOf(graph: LayoutGraph): Canvas {
-  const units = buildUnits(graph);
-  const { tree } = buildForest(units);
-  const at = new Map(units.order.map(id => [id, { x: units.units.get(id)!.x, y: units.units.get(id)!.y }]));
-  const legged: Array<CableWithLegs & Pick<RouterCable, 'key' | 'ports'> & { id: string }> = units.links.map(link => {
-    const { from, to } = placeLink(link, at);
-    const end = (placed: typeof from, unit: string): CableEnd => ({ ...placed.point, side: placed.side, box: unit, width: 12 });
-    const ports = [`${link.from.node}:${link.from.handle}`, `${link.to.node}:${link.to.handle}`] as const;
-    return {
-      id: link.id,
-      key: cableKey(ports),
-      ports,
-      a: end(from, link.from.unit),
-      b: end(to, link.to.unit),
-      from: from.leg,
-      to: to.leg.toReversed(),
-    };
-  });
-  spreadExits(legged);
-  return {
-    boxes: units.order.map(id => {
-      const { width, height } = units.units.get(id)!;
-      return { id, ...at.get(id)!, width, height };
-    }),
-    cables: legged.map(({ key, ports, a, b }) => ({ key, ports, a, b })),
-    tree: new Set(legged.filter(link => tree.has(link.id)).map(link => link.key)),
-  };
-}
+import { laneCrossings, routableCanvas, type RoutableCanvas } from './measure';
+import { CableRouter, type RouterCable } from './router';
 
 const arranged = (graph: LayoutGraph, style: LayoutStyle = 'hierarchy') =>
-  canvasOf(withPositions(graph, computeLayout(graph, { style, cables: 'lanes' }).positions));
+  routableCanvas(withPositions(graph, computeLayout(graph, { style, cables: 'lanes' }).positions));
 
-const routesOf = ({ cables, boxes }: Canvas) => new CableRouter().route(cables, boxes);
+const routesOf = ({ cables, boxes }: RoutableCanvas) => new CableRouter().route(cables, boxes);
 
 interface Run {
   key: string;
@@ -93,7 +52,7 @@ function onOneLine(runs: Run[]): Array<[Run, Run]> {
 }
 
 /** Cards a cable runs through or closer to than it should. */
-function throughCards(runs: Run[], { boxes, cables }: Canvas): string[] {
+function throughCards(runs: Run[], { boxes, cables }: RoutableCanvas): string[] {
   const own = new Map(cables.map(({ key, a, b }) => [key, [a.box, b.box]]));
   return runs.flatMap(run =>
     boxes
@@ -143,6 +102,7 @@ describe('cables in lanes', () => {
       expect(onOneLine(runs)).toEqual([]);
       expect(crossings(runs)).toEqual([]);
       expect(throughCards(runs, canvas)).toEqual([]);
+      expect(laneCrossings(withPositions(graph, computeLayout(graph, { style, cables: 'lanes' }).positions))).toBe(0);
       // Lanes of one direction keep their distance.
       const lanes = runs.filter(run => run.level).toSorted((a, b) => a.at - b.at);
       for (const [i, a] of lanes.entries()) {
@@ -176,7 +136,7 @@ describe('cables in lanes', () => {
 describe('while a card is dragged', () => {
   const graph = randomNetwork(11, 60);
   const canvas = arranged(graph);
-  const shifted = (id: string, dx: number, dy: number): Canvas => {
+  const shifted = (id: string, dx: number, dy: number): RoutableCanvas => {
     const move = (end: CableEnd) => (end.box === id ? { ...end, x: end.x + dx, y: end.y + dy } : end);
     return {
       ...canvas,

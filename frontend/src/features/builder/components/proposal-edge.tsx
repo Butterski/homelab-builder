@@ -10,6 +10,9 @@ import {
 } from '@xyflow/react';
 import { useBuilderStore } from '../store/builder-store';
 import { labelTransform, outsideEnds, rackCablePath, rackRouteOf, stepCableBusY, type DrawnPath } from '../lib/cable-path';
+import { useCableState, type DrawnCable } from '../lib/cables/canvas-cables';
+import { middleOf } from '../lib/cables/drawing';
+import { useCableMode } from '../lib/cables/mode';
 import { RACK_CABLE_KEY, type RackCable } from '../lib/rack/cables';
 import type { DiffStatus } from '../lib/proposal-preview';
 
@@ -33,6 +36,12 @@ type ProposalEdgeData = {
   /** What it needs of the racks its ends are in, handed over once per graph. */
   [RACK_CABLE_KEY]?: RackCable;
 };
+
+/** A cable in its lane, without the holes other cables make in it: a new one draws itself in one stroke. */
+function lanePath({ whole, points }: DrawnCable): DrawnPath {
+  const label = middleOf(points);
+  return { path: whole, labelX: label.x, labelY: label.y };
+}
 
 /**
  * A cable while a proposal is reviewed, coloured by what the proposal does to
@@ -98,7 +107,12 @@ export function ProposalEdge({
             });
     outside = { path: outsidePath, labelX: outsideX, labelY: outsideY };
   }
-  const cable = rackCablePath(rackRoute, outside, ends, 'target', racked?.parallel);
+  const isDirect = useCableMode() === 'direct';
+  const lane = useCableState(state => state.cables.get(id));
+  const cable =
+    isDirect || !lane || lane.inside
+      ? rackCablePath(rackRoute, outside, ends, 'target', racked?.parallel)
+      : lanePath(lane);
 
   const color = status ? DIFF_COLORS[status] : '#71717a';
   const wireless = connectionType === 'wireless';

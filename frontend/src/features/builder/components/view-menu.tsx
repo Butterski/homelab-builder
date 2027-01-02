@@ -21,6 +21,23 @@ const ZONE_TOGGLES = [
   ['showSiteZones', 'Site outlines'],
 ] as const;
 
+const CABLES = [
+  ['lanes', 'Side by side, in lanes'],
+  ['direct', 'Direct, port to port'],
+  ['tags', 'Tags on the ports'],
+] as const;
+
+const LINES = [
+  ['bezier', 'Curved'],
+  ['step', 'Right angles'],
+  ['straight', 'Straight'],
+] as const;
+
+const ENDS = [
+  ['strict', 'The port'],
+  ['floating', 'The nearest side'],
+] as const;
+
 const GROUP_LABEL = 'text-xs font-normal text-muted-foreground';
 
 /** A ticked item, its tick at the left where the radio items have their dot; the menu stays open. */
@@ -38,6 +55,25 @@ function CheckItem({ children, ...props }: ComponentProps<typeof DropdownMenuPri
       </span>
       {children}
     </DropdownMenuPrimitive.CheckboxItem>
+  );
+}
+
+type ChoiceProps<T extends string> = {
+  value: T;
+  options: ReadonlyArray<readonly [T, string]>;
+  onChange: (value: T) => void;
+};
+
+/** One of several; the menu stays open, so the canvas shows what each does. */
+function Choice<T extends string>({ value, options, onChange }: ChoiceProps<T>) {
+  return (
+    <DropdownMenuRadioGroup value={value} onValueChange={next => onChange(next as T)}>
+      {options.map(([option, label]) => (
+        <DropdownMenuRadioItem key={option} value={option} onSelect={event => event.preventDefault()}>
+          {label}
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
   );
 }
 
@@ -94,37 +130,24 @@ export function ViewMenu({ preferences, onChange, fullInterface, onFullInterface
         </label>
 
         <DropdownMenuSeparator />
-        <DropdownMenuLabel className={GROUP_LABEL}>Connection pins</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={preferences.connectionStyle}
-          onValueChange={value => onChange('connectionStyle', value as EdgePreferences['connectionStyle'])}
-        >
-          <DropdownMenuRadioItem value="floating" onSelect={event => event.preventDefault()}>
-            Floating (chassis)
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="strict" onSelect={event => event.preventDefault()}>
-            Strict (RJ45 port)
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className={GROUP_LABEL}>Line style</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={preferences.lineStyle}
-          onValueChange={value => onChange('lineStyle', value as EdgePreferences['lineStyle'])}
-        >
-          <DropdownMenuRadioItem value="bezier" onSelect={event => event.preventDefault()}>
-            Curved
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="step" onSelect={event => event.preventDefault()}>
-            Right angles
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="straight" onSelect={event => event.preventDefault()}>
-            Straight
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-
-        <DropdownMenuSeparator />
+        <DropdownMenuLabel className={GROUP_LABEL}>Cables</DropdownMenuLabel>
+        <Choice value={preferences.cables} options={CABLES} onChange={value => onChange('cables', value)} />
+        {preferences.cables === 'direct' && (
+          <>
+            <DropdownMenuLabel className={GROUP_LABEL}>Line</DropdownMenuLabel>
+            <Choice value={preferences.lineStyle} options={LINES} onChange={value => onChange('lineStyle', value)} />
+            <DropdownMenuLabel className={GROUP_LABEL}>Ends at</DropdownMenuLabel>
+            <Choice value={preferences.connectionStyle} options={ENDS} onChange={value => onChange('connectionStyle', value)} />
+          </>
+        )}
+        {fullInterface && (
+          <CheckItem
+            checked={preferences.showPowerCables}
+            onCheckedChange={checked => onChange('showPowerCables', checked === true)}
+          >
+            Power cables
+          </CheckItem>
+        )}
         <CheckItem
           checked={preferences.ignoreNetworkLoops}
           onCheckedChange={checked => onChange('ignoreNetworkLoops', checked === true)}

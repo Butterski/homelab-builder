@@ -19,9 +19,11 @@ import '@xyflow/react/style.css';
 import type { Build } from '../api/builds';
 import { HardwareNode } from './hardware-node';
 import { RackCardNode } from './classic-rack-node';
+import { CableLayer } from './cable-layer';
 import { CanvasGrid } from './canvas-grid';
 import { CustomEdge } from './custom-edge';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
+import type { Point } from '../lib/layout';
 import { flowOfBuild } from '../lib/shared-flow';
 
 const nodeTypes = { hardware: HardwareNode, rack: RackCardNode };
@@ -85,10 +87,12 @@ type SharedCanvasProps = {
   onNodesChange?: OnNodesChange<Node>;
   onEdgesChange?: OnEdgesChange<Edge>;
   onConnect?: (connection: Connection) => void;
+  /** Keeps the corners given to a cable by hand. */
+  onBend?: (id: string, bends: Point[] | null) => void;
 };
 
 /** The canvas of a page outside the builder: a shared link, a gallery entry. */
-export function SharedCanvas({ nodes, edges, editable, onNodesChange, onEdgesChange, onConnect }: SharedCanvasProps) {
+export function SharedCanvas({ nodes, edges, editable, onNodesChange, onEdgesChange, onConnect, onBend }: SharedCanvasProps) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const canvasMoving = useCanvasMoving(canvasRef);
   const wide = useSyncExternalStore(
@@ -124,6 +128,7 @@ export function SharedCanvas({ nodes, edges, editable, onNodesChange, onEdgesCha
       >
         {fitting && <FitWhenMeasured />}
         <CanvasGrid color="#91919a" opacity={1} />
+        <CableLayer onBend={onBend} />
         <Controls showInteractive={false} />
         {wide && (
           <MiniMap

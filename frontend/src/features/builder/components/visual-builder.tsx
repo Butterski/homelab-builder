@@ -29,7 +29,8 @@ import { saveErrorMessage } from '../lib/save-state';
 import { ProjectMenu } from './project-menu';
 import { LoadingScreen } from '../../../components/ui/loading-screen';
 import { HardwareToolbox } from './hardware-toolbox';
-import { FAR_ZOOM, HardwareNode as HardwareNodeComponent } from './hardware-node';
+import { FAR_ZOOM } from '../lib/far-zoom';
+import { HardwareNode as HardwareNodeComponent } from './hardware-node';
 import { RackCardNode } from './classic-rack-node';
 import { CanvasSideColumn } from './canvas-side-column';
 import { useFullInterface, useSetInterfaceMode } from '../../../lib/interface-mode';
@@ -64,6 +65,7 @@ import { useAuth } from '../../auth/hooks/use-auth';
 
 import { CanvasGrid } from './canvas-grid';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
+import { CableLayer } from './cable-layer';
 import { CustomEdge } from './custom-edge';
 import { isGamingKind } from '../../gaming/lib/kind';
 import { PolishMenu } from './polish-menu';
@@ -725,13 +727,14 @@ const Flow = React.memo(function Flow() {
   // graph here: a drag changes neither, and no cable or card scans the graph.
   const badges = useMemo(() => cableBadges(canvasHardware, canvasEdges), [canvasHardware, canvasEdges]);
   const racked = useMemo(() => rackedEnds(canvasHardware), [canvasHardware]);
+  const powerHidden = simpleMode || !edgePreferences.showPowerCables;
   const drawnEdges = useMemo(
     () =>
       withRackCables(
-        withCableBadges(simpleMode ? withPowerCablesHidden(canvasEdges) : canvasEdges, badges),
+        withCableBadges(powerHidden ? withPowerCablesHidden(canvasEdges) : canvasEdges, badges),
         racked,
       ),
-    [canvasEdges, simpleMode, badges, racked],
+    [canvasEdges, powerHidden, badges, racked],
   );
   // What rack cards and the panels in them show, once per graph; cabled ports once per array of cables.
   // A device a proposal removes stands as a ghost: drawn, but not counted in its rack.
@@ -1296,6 +1299,7 @@ const Flow = React.memo(function Flow() {
   }, [buildReady, cards, focusPending, id]);
 
   const updateNodeInternals = useBatchedNodeInternals();
+  const bendCable = useBuilderStore(state => state.bendCable);
 
   const prevPortsRef = useRef<Map<string, string>>(new Map());
   // Cards whose power handles changed since Effect 2 last ran.
@@ -1358,6 +1362,8 @@ const Flow = React.memo(function Flow() {
     setEdgePreferences({ [key]: val });
     void updatePreferences({
       edgePreferences: {
+        cables: edgePreferences.cables,
+        showPowerCables: edgePreferences.showPowerCables,
         connectionStyle: edgePreferences.connectionStyle,
         lineStyle: edgePreferences.lineStyle,
         ignoreNetworkLoops: edgePreferences.ignoreNetworkLoops,
@@ -1972,6 +1978,7 @@ const Flow = React.memo(function Flow() {
             snapGrid={SNAP_GRID}
           >
             <CanvasGrid gap={20} />
+            <CableLayer onBend={bendCable} />
             <ViewportPortal>
               {/* Carries the zoom (--zone-zoom) to both layers; it makes no stacking context of its own. */}
               <div ref={zoneLayerRef}>

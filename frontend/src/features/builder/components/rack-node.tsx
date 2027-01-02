@@ -33,7 +33,8 @@ import { itemWant, nearestFreeSlot, rackContents } from '../lib/rack/occupancy';
 import type { RackDrop } from '../lib/rack/drop';
 import type { RackView } from '../lib/rack/view';
 import { RackBackdrop, RackDropArt, RackFigures, RackIcon, RackItemPlate } from './rack-art';
-import { FAR_FACE_ZOOM, rackFigures } from './rack-art-data';
+import { FAR_ZOOM } from '../lib/far-zoom';
+import { rackFigures } from './rack-art-data';
 
 // A rack as an elevation drawn to scale: a header with its figures, then each
 // face (the front, and the rear beside it when it is shown) with its side
@@ -54,7 +55,7 @@ type RackNodeData = {
 };
 
 const selectDraggable = (state: ReactFlowState) => state.nodesDraggable;
-const selectFar = (state: ViewportStore) => state.transform[2] < FAR_FACE_ZOOM;
+const selectFar = (state: ViewportStore) => state.transform[2] < FAR_ZOOM;
 
 /** The header's padding and border: the figures have the rest of the card's width. */
 const HEADER_INSET_PX = 26;
