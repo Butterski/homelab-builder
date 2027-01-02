@@ -1,5 +1,5 @@
 import { memo, useEffect } from 'react';
-import { Handle, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import { Handle, Position, useViewportStore, type NodeProps, type ViewportStore } from '@xyflow/react';
 import type { HardwareComponent, HardwareSpec, HardwareType, VirtualMachine } from '../../../types';
 import { cn } from '../../../lib/utils';
 import { useBatchedNodeInternals } from '../lib/node-internals';
@@ -46,7 +46,7 @@ const SIDES: Record<HandleSide, Position> = {
 };
 
 /** Seen far below this zoom (the canvas zoomed out): a face draws its name large and no ports. */
-const selectDetail = (state: ReactFlowState) => (detailForZoom(state.transform[2]) === 'far' ? 'far' : 'normal');
+const selectDetail = (state: ViewportStore) => (detailForZoom(state.transform[2]) === 'far' ? 'far' : 'normal');
 
 /**
  * A handle is the hit area over the port or inlet the face draws: as wide as
@@ -105,7 +105,7 @@ const RackPanel = memo(
     const geometry = panelGeometry(panel.type, panel.details, panel.rackWidth ?? 19, panel.simpleMode);
     const handleKey = geometry.handles.map(handle => `${handle.id}@${handle.x},${handle.y}`).join();
     const lit = new Set(panel.cabled ? panel.cabled.split(',') : []);
-    const detail = useStore(selectDetail);
+    const detail = useViewportStore(selectDetail);
     const portInfo = panel.portInfo?.labels;
 
     // Handles moved (another height, width or rack): React Flow measures them again.

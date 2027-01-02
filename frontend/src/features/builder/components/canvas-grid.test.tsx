@@ -1,15 +1,15 @@
 import { useEffect } from 'react';
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+import { ReactFlowProvider, useReactFlowStoreApi } from '@xyflow/react';
 import { CanvasGrid } from './canvas-grid';
 
 /** Puts the view of the surrounding React Flow store where a test wants it. */
 function View({ x, y, zoom }: { x: number; y: number; zoom: number }) {
-  const store = useStoreApi();
+  const { viewportStore } = useReactFlowStoreApi();
   useEffect(() => {
-    store.setState({ transform: [x, y, zoom] });
-  }, [store, x, y, zoom]);
+    viewportStore.setState({ transform: [x, y, zoom] });
+  }, [viewportStore, x, y, zoom]);
   return null;
 }
 

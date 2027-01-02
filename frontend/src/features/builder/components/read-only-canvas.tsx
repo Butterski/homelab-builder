@@ -4,16 +4,18 @@ import {
   Controls,
   MiniMap,
   useNodesState,
+  useNodesStore,
   useReactFlow,
-  useStore,
+  useViewportStore,
   type Node,
   type Edge,
   type Connection,
   type OnNodesChange,
   type OnEdgesChange,
-  type ReactFlowState,
+  type NodesStore,
+  type ViewportStore,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 import type { Build } from '../api/builds';
 import { HardwareNode } from './hardware-node';
 import { RackCardNode } from './classic-rack-node';
@@ -25,8 +27,8 @@ import { flowOfBuild } from '../lib/shared-flow';
 const nodeTypes = { hardware: HardwareNode, rack: RackCardNode };
 const edgeTypes = { custom: CustomEdge };
 
-/** Room left around the build when it is fitted into view, as a share of the view. */
-const FIT_PADDING = 0.06;
+/** Room left around the build when it is fitted into view. */
+const FIT_PADDING = '3%';
 
 /** The minimap takes too much of a phone's canvas; it is shown from this width on. */
 const WIDE_QUERY = '(min-width: 768px)';
@@ -38,10 +40,10 @@ function subscribeWide(onChange: () => void) {
 }
 
 /**
- * Where the measured cards and the canvas stand, as one string that changes
- * when either does; empty while a card is still unmeasured.
+ * Where the measured cards stand, as one string that changes when they do;
+ * empty while a card is still unmeasured.
  */
-function measuredExtent(state: ReactFlowState): string {
+function measuredExtent(state: NodesStore): string {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -56,8 +58,10 @@ function measuredExtent(state: ReactFlowState): string {
     bottom = Math.max(bottom, y + height);
   }
   if (left === Infinity) return '';
-  return `${left},${top},${right},${bottom},${state.width},${state.height}`;
+  return `${left},${top},${right},${bottom}`;
 }
+
+const canvasSize = (state: ViewportStore) => `${state.width},${state.height}`;
 
 /**
  * Fits the whole build into view once every card has its real size, and again
@@ -66,10 +70,11 @@ function measuredExtent(state: ReactFlowState): string {
  */
 function FitWhenMeasured() {
   const { fitView } = useReactFlow();
-  const extent = useStore(measuredExtent);
+  const extent = useNodesStore(measuredExtent);
+  const size = useViewportStore(canvasSize);
   useEffect(() => {
     if (extent) void fitView({ padding: FIT_PADDING });
-  }, [extent, fitView]);
+  }, [extent, size, fitView]);
   return null;
 }
 

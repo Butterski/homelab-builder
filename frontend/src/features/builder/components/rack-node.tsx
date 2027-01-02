@@ -1,5 +1,16 @@
 import { memo, useCallback, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { NodeToolbar, Position, useReactFlow, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import {
+  NodeToolbar,
+  Position,
+  useNodesStore,
+  useOptionsStore,
+  useReactFlow,
+  useViewportStore,
+  type NodeProps,
+  type NodesStore,
+  type ReactFlowState,
+  type ViewportStore,
+} from '@xyflow/react';
 import { Maximize2 } from 'lucide-react';
 import type { HardwareSpec } from '../../../types';
 import { cn } from '../../../lib/utils';
@@ -43,7 +54,7 @@ type RackNodeData = {
 };
 
 const selectDraggable = (state: ReactFlowState) => state.nodesDraggable;
-const selectFar = (state: ReactFlowState) => state.transform[2] < FAR_FACE_ZOOM;
+const selectFar = (state: ViewportStore) => state.transform[2] < FAR_FACE_ZOOM;
 
 /** The header's padding and border: the figures have the rest of the card's width. */
 const HEADER_INSET_PX = 26;
@@ -57,19 +68,19 @@ const RackNode = memo(
     const box = rackBox(spec, faces);
     const used = view?.used ?? { front: 0, rear: 0 };
     const showsRear = faces.includes('rear');
-    const draggable = useStore(selectDraggable) && !rack.fixedItems;
+    const draggable = useOptionsStore(selectDraggable) && !rack.fixedItems;
     // The card reads the store only for itself: its drop preview and its picked accessory.
     const drop = useBuilderStore(state => (state.rackDrop?.rackId === id ? state.rackDrop : null));
     const pickedItem = useBuilderStore(state =>
       state.selectedRackItem?.rackId === id ? state.selectedRackItem.itemId : null,
     );
     const flow = useReactFlow();
-    const far = useStore(selectFar);
+    const far = useViewportStore(selectFar);
     // The open button shows while the rack or one of its devices is selected or pointed at.
     const selectedNodeId = useBuilderStore(state => state.selectedNodeId ?? null);
-    const deviceSelected = useStore(
+    const deviceSelected = useNodesStore(
       useCallback(
-        (state: ReactFlowState) => selectedNodeId !== null && state.nodeLookup.get(selectedNodeId)?.parentId === id,
+        (state: NodesStore) => selectedNodeId !== null && state.nodeLookup.get(selectedNodeId)?.parentId === id,
         [selectedNodeId, id],
       ),
     );

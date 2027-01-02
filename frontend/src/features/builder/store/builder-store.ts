@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Node, Edge, OnNodesChange, OnEdgesChange, OnConnect, Connection } from '@xyflow/react';
+import type { Node, Edge, NodeChange, EdgeChange, OnConnect, Connection } from '@xyflow/react';
 import { toast } from 'sonner';
 import { addEdge, applyEdgeChanges, applyNodeChanges } from '../lib/flow-changes';
 import type {
@@ -530,8 +530,8 @@ interface BuilderState {
   // Visual Logic (React Flow Source of Truth)
   nodes: Node[];
   edges: Edge[];
-  onNodesChange: OnNodesChange;
-  onEdgesChange: OnEdgesChange;
+  onNodesChange: (changes: NodeChange[]) => void;
+  onEdgesChange: (changes: EdgeChange[]) => void;
   updateEdge: (id: string, updates: Partial<Edge>) => void;
   onConnect: OnConnect;
 
@@ -706,7 +706,7 @@ interface BuilderState {
    * still has to store what it measures for the cards it draws; nothing else
    * about a preview can change.
    */
-  applyPreviewNodeChanges: OnNodesChange;
+  applyPreviewNodeChanges: (changes: NodeChange[]) => void;
   applyProposal: (proposalId: string, options?: { exclude?: number[]; auto?: boolean }) => Promise<void>;
   /** Shows a comparison of two versions on the canvas, read-only, like a proposal under review. */
   startVersionComparison: (comparison: VersionComparison) => void;
@@ -872,7 +872,6 @@ export const useBuilderStore = create<BuilderState>()(
       historyPast: [],
       historyFuture: [],
       edgePreferences: {
-        routingEngine: 'direct',
         connectionStyle: 'strict',
         lineStyle: 'step',
         ignoreNetworkLoops: false,

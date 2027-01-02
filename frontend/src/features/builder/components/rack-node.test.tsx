@@ -32,8 +32,9 @@ afterEach(() => {
 
 // The toolbar is shown only while React Flow is told to show it.
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) =>
-    selector({ nodesDraggable: true, transform: [0, 0, flow.zoom], nodeLookup: new Map() }),
+  useOptionsStore: (selector: (state: unknown) => unknown) => selector({ nodesDraggable: true }),
+  useViewportStore: (selector: (state: unknown) => unknown) => selector({ transform: [0, 0, flow.zoom] }),
+  useNodesStore: (selector: (state: unknown) => unknown) => selector({ nodeLookup: new Map() }),
   useReactFlow: () => ({ getInternalNode: () => undefined, screenToFlowPosition: (point: unknown) => point }),
   NodeToolbar: ({ children, isVisible }: { children: React.ReactNode; isVisible?: boolean }) =>
     isVisible ? <div data-testid="toolbar">{children}</div> : null,

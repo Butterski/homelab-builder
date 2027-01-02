@@ -91,7 +91,6 @@ export interface GameInstance {
 
 /** How cables and network zones are drawn. Saved to the account, not with the build. */
 export interface EdgePreferences {
-  routingEngine: 'smart' | 'direct';
   connectionStyle: 'floating' | 'strict';
   lineStyle: 'bezier' | 'step' | 'straight';
   ignoreNetworkLoops: boolean;

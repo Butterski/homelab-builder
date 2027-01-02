@@ -33,7 +33,9 @@ function nodeChanges(rand: () => number, ids: string[]): NodeChange[] {
       });
     else if (roll < 0.65) changes.push({ type: 'remove', id: pick() });
     else if (roll < 0.75) changes.push({ type: 'replace', id: pick(), item: { id: 'r', position: { x: 1, y: 2 }, data: {} } });
-    else if (roll < 0.9) changes.push({ type: 'add', item: { id: `a${i}`, position: { x: 0, y: 0 }, data: {} }, index: rand() < 0.5 ? Math.floor(rand() * 5) : undefined });
+    else if (roll < 0.9) changes.push({ type: 'add', id: `a${i}`, item: { id: `a${i}`, position: { x: 0, y: 0 }, data: {} } });
+    else if (roll < 0.94) changes.push({ type: 'data', id: pick(), data: { seen: i }, replace: rand() < 0.5 });
+    else if (roll < 0.97) changes.push({ type: 'update', id: pick(), item: { hidden: true } });
     else changes.push({ type: 'position', id: pick() });
   }
   return changes;
@@ -45,7 +47,9 @@ describe('flow-changes', () => {
       const rand = random(seed);
       const before = nodes(8);
       const changes = nodeChanges(rand, before.map(node => node.id));
-      expect(applyNodeChanges(changes, before), `seed ${seed}`).toEqual(library.applyNodeChanges(changes, before));
+      expect(applyNodeChanges(changes, before), `seed ${seed}`).toEqual(
+        new library.NodeChangeset(changes).applyTo(before),
+      );
     }
   });
 
@@ -66,9 +70,9 @@ describe('flow-changes', () => {
       { type: 'select', id: 'e1', selected: true },
       { type: 'remove', id: 'e2' },
       { type: 'replace', id: 'e3', item: { id: 'e3', source: 'c', target: 'e' } },
-      { type: 'add', item: { id: 'e4', source: 'd', target: 'e' }, index: 0 },
+      { type: 'add', id: 'e4', item: { id: 'e4', source: 'd', target: 'e' } },
     ];
-    expect(applyEdgeChanges(changes, edges)).toEqual(library.applyEdgeChanges(changes, edges));
+    expect(applyEdgeChanges(changes, edges)).toEqual(new library.EdgeChangeset(changes).applyTo(edges));
   });
 
   it('adds a cable like React Flow, and never one that is there already', () => {

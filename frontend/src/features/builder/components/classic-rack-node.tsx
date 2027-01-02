@@ -1,6 +1,13 @@
 import { memo } from 'react';
 import { Ruler } from 'lucide-react';
-import { NodeToolbar, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import {
+  NodeToolbar,
+  Position,
+  useOptionsStore,
+  useViewportStore,
+  type NodeProps,
+  type ReactFlowState,
+} from '@xyflow/react';
 import type { HardwareSpec } from '../../../types';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { CLASSIC_RAIL_PX, CLASSIC_UNIT_PX, classicRackBox, isClassicRack, rackSizeOf } from '../lib/rack/geometry';
@@ -38,7 +45,7 @@ function pillSize(width: number): 'full' | 'short' | 'icon' {
 const ClassicRackNode = memo(
   function ClassicRackNode({ id, data, selected }: NodeProps) {
     const rack = data as unknown as ClassicRackData;
-    const editable = useStore(selectEditable) && !rack.fixedItems;
+    const editable = useOptionsStore(selectEditable) && !rack.fixedItems;
     const rackSize = rackSizeOf(rack.details);
     const usedU = rack.rackView?.used.front ?? 0;
     const heatBtu = rack.rackView?.heatBtu ?? 0;
@@ -47,7 +54,7 @@ const ClassicRackNode = memo(
     const rows = Array.from({ length: rackSize }, (_, index) => index + 1);
     const box = classicRackBox(rackSize);
     // Only a change of size renders the card, not every step of a zoom.
-    const pill = useStore(state => pillSize(box.width * state.transform[2]));
+    const pill = useViewportStore(state => pillSize(box.width * state.transform[2]));
 
     return (
       <div className="rack-node-container" style={{ ...box, borderColor: selected ? '#8b5cf6' : undefined }}>

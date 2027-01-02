@@ -1,3 +1,6 @@
+/* React Flow puts its styles in the layer `xyflow`: over Tailwind's reset, under our own. */
+@layer theme, base, xyflow, components, utilities;
+
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
@@ -1140,7 +1143,6 @@
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent) !important;
   border-radius: var(--radius-lg) !important;
   background: var(--card) !important;
-  box-shadow: 0 16px 44px color-mix(in srgb, #000 18%, transparent);
 }
 
 .react-flow__controls-button {

@@ -1,31 +1,25 @@
 import { useCallback } from 'react';
-import { useStoreApi, type Edge } from '@xyflow/react';
+import { useReactFlowStoreApi, type Edge, type ReactFlowStoreApi } from '@xyflow/react';
 
-type FlowStore = ReturnType<typeof useStoreApi>;
-
-/**
- * Cards whose handles are to be measured again, per canvas, until the next
- * frame. Keyed by the store's getState: `useStoreApi` hands every component a
- * wrapper object of its own, but they all share that function.
- */
-const pending = new WeakMap<FlowStore['getState'], { ids: Set<string>; scheduled: boolean }>();
+/** Cards whose handles are to be measured again, per canvas, until the next frame. */
+const pending = new WeakMap<ReactFlowStoreApi, { ids: Set<string>; scheduled: boolean }>();
 
 /**
  * Like React Flow's `useUpdateNodeInternals`, but every card asked for in one
  * frame is measured in a single store update. React Flow's own hook makes one
- * update per card, and every update runs the selectors of every card and
- * cable on the canvas: a thousand cards opening at once cost a million.
+ * update per card, and every update runs the selectors of all cards: a
+ * thousand cards opening at once cost a million.
  */
 export function useBatchedNodeInternals(): (ids: string | Iterable<string>) => void {
-  const store = useStoreApi();
-  return useCallback((ids: string | Iterable<string>) => scheduleNodeInternals(store, ids), [store]);
+  const stores = useReactFlowStoreApi();
+  return useCallback((ids: string | Iterable<string>) => scheduleNodeInternals(stores, ids), [stores]);
 }
 
-function scheduleNodeInternals(store: FlowStore, ids: string | Iterable<string>) {
-  let entry = pending.get(store.getState);
+function scheduleNodeInternals(stores: ReactFlowStoreApi, ids: string | Iterable<string>) {
+  let entry = pending.get(stores);
   if (!entry) {
     entry = { ids: new Set(), scheduled: false };
-    pending.set(store.getState, entry);
+    pending.set(stores, entry);
   }
   if (typeof ids === 'string') entry.ids.add(ids);
   else for (const id of ids) entry.ids.add(id);
@@ -36,7 +30,7 @@ function scheduleNodeInternals(store: FlowStore, ids: string | Iterable<string>)
     batch.scheduled = false;
     const wanted = new Set(batch.ids);
     batch.ids.clear();
-    const { domNode, updateNodeInternals } = store.getState();
+    const { domNode, updateNodeInternals } = stores.optionsStore.getState();
     if (!domNode) return;
     const updates = new Map<string, { id: string; nodeElement: HTMLDivElement; force: boolean }>();
     for (const element of domNode.querySelectorAll<HTMLDivElement>('.react-flow__node')) {

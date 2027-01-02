@@ -1,5 +1,13 @@
-import { memo, useCallback, useEffect, useState } from 'react';
-import { Handle, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import { memo, useEffect, useState } from 'react';
+import {
+  Handle,
+  Position,
+  useReactFlowStoreApi,
+  type NodeProps,
+  type NodesStore,
+  type ViewportStore,
+} from '@xyflow/react';
+import { useCardsAndView } from '../lib/flow-stores';
 import { connectionCount, useBatchedNodeInternals } from '../lib/node-internals';
 import { estimateNodeSize } from '../lib/layout/from-flow';
 import {
@@ -251,35 +259,28 @@ const NEAR_MARGIN = 300;
  * never measured is drawn in full, except in a large build, where it starts
  * far at its estimated size and is fitted into view first.
  */
-function drawnFar(state: ReactFlowState, id: string): boolean {
-  const node = state.nodeLookup.get(id);
+function drawnFar(cards: NodesStore, view: ViewportStore, id: string): boolean {
+  const node = cards.nodeLookup.get(id);
   const width = node?.measured?.width;
   const height = node?.measured?.height;
-  if (!node || !width || !height) return state.nodeLookup.size > FAR_START_CARDS;
-  const [tx, ty, zoom] = state.transform;
+  if (!node || !width || !height) return cards.nodeLookup.size > FAR_START_CARDS;
+  const [tx, ty, zoom] = view.transform;
   if (zoom < FAR_ZOOM) return true;
   // No size for the canvas yet (tests, a hidden tab): nothing is off screen.
-  if (!state.width || !state.height) return false;
+  if (!view.width || !view.height) return false;
   const left = node.internals.positionAbsolute.x * zoom + tx;
   const top = node.internals.positionAbsolute.y * zoom + ty;
   return (
     left + width * zoom < -NEAR_MARGIN ||
     top + height * zoom < -NEAR_MARGIN ||
-    left > state.width + NEAR_MARGIN ||
-    top > state.height + NEAR_MARGIN
+    left > view.width + NEAR_MARGIN ||
+    top > view.height + NEAR_MARGIN
   );
 }
 
 const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
-  const far = useStore(useCallback((state: ReactFlowState) => drawnFar(state, id), [id]));
-  // A far card keeps the size React Flow measured, so its handles, and the
-  // cables on them, stay where they are.
-  const measuredWidth = useStore(
-    useCallback((state: ReactFlowState) => state.nodeLookup.get(id)?.measured?.width, [id]),
-  );
-  const measuredHeight = useStore(
-    useCallback((state: ReactFlowState) => state.nodeLookup.get(id)?.measured?.height, [id]),
-  );
+  const far = useCardsAndView((cards, view) => drawnFar(cards, view, id));
+  const { nodesStore } = useReactFlowStoreApi();
   const [collapsed, setCollapsed] = useState(false);
   const nodeData = data as unknown as HardwareNodeData;
   const details = nodeData.details ?? {};
@@ -515,7 +516,7 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
               position={Position.Top}
               id="target-0"
               style={portStyle('target-0')}
-              className="node-flow-handle node-flow-handle-target bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all"
+              className="node-flow-handle node-flow-handle-target bg-muted-foreground! border! border-background! rounded-sm! hover:scale-125 transition-all"
               title={portTitle('target-0')}
             />
           )}
@@ -527,7 +528,7 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
               position={Position.Top}
               id={handle}
               style={{ left: `${topHandleLeft(handle)}%`, ...portStyle(handle) }}
-              className={`node-flow-handle node-flow-handle-target${handle === 'bmc' ? ' node-flow-handle-bmc' : ''} bg-muted-foreground! w-3 h-1.5 border! border-background! rounded-sm! hover:scale-125 transition-all`}
+              className={`node-flow-handle node-flow-handle-target${handle === 'bmc' ? ' node-flow-handle-bmc' : ''} bg-muted-foreground! border! border-background! rounded-sm! hover:scale-125 transition-all`}
               title={handle === 'bmc' ? 'BMC (management)' : interfaceName(handle)}
             />
           ))}
@@ -543,7 +544,7 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
                   type="source"
                   position={Position.Bottom}
                   style={{ left: `${portSpacing * (i + 1)}%`, ...portStyle(`eth${i}`) }}
-                  className="node-flow-handle bg-muted-foreground! size-2 border! border-background! rounded-sm! hover:scale-125 transition-all"
+                  className="node-flow-handle bg-muted-foreground! border! border-background! rounded-sm! hover:scale-125 transition-all"
                   title={portTitle(`eth${i}`)}
                 />
               ));
@@ -555,7 +556,7 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
               type="source"
               position={Position.Bottom}
               style={portStyle('eth0')}
-              className="node-flow-handle bg-muted-foreground! size-3 border-2! border-background! rounded-sm! hover:scale-125 transition-all"
+              className="node-flow-handle bg-muted-foreground! border-2! border-background! rounded-sm! hover:scale-125 transition-all"
               title={portTitle('eth0')}
             />
           )}
@@ -601,9 +602,12 @@ const DeviceCard = memo(({ id, data, selected }: NodeProps) => {
   );
 
   if (far) {
+    // A far card keeps the size React Flow measured, so its handles, and the
+    // cables on them, stay where they are.
+    const measured = nodesStore.getState().nodeLookup.get(id)?.measured;
     const size =
-      measuredWidth && measuredHeight
-        ? { width: measuredWidth, height: measuredHeight }
+      measured?.width && measured.height
+        ? { width: measured.width, height: measured.height }
         : estimateNodeSize({
             id,
             name: nodeData.label,

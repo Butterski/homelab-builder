@@ -7,10 +7,7 @@ import {
   getStraightPath,
   useReactFlow,
   useInternalNode,
-  useStore,
   type EdgeProps,
-  type Node,
-  type ReactFlowState,
 } from '@xyflow/react';
 import { Button } from '../../../components/ui/button';
 import { Cable, LockKeyhole, Radio, Settings2, Wifi, X } from 'lucide-react';
@@ -42,7 +39,6 @@ import { cn } from '../../../lib/utils';
 import { useHoveredNode } from '../lib/hovered-node';
 import { cableVlan, readPortConfig, type PortNode } from '../lib/port-config';
 import { SPEED_COLORS } from '../lib/link-speeds';
-import { getSmartEdge, svgDrawSmoothLinePath } from '@tisoap/react-flow-smart-edge';
 import type { EdgeParams, HardwareType } from '@/types';
 
 const WIRELESS_STANDARDS = ['Wi-Fi 4', 'Wi-Fi 5', 'Wi-Fi 6', 'Wi-Fi 6E', 'Wi-Fi 7', '4G LTE', '5G'] as const;
@@ -62,10 +58,6 @@ const HOVER_LINGER_MS = 160;
 
 /** Above the cables of a rack, which React Flow draws at the z of the devices in it (1000 more while selected). */
 const RACK_BADGE_Z = 2000;
-
-const NO_NODES: Node[] = [];
-const allNodes = (state: ReactFlowState) => state.nodes;
-const noNodes = () => NO_NODES;
 
 const POWER_COLOR = '#ef4444';
 const VLAN_MISMATCH_COLOR = '#f59e0b';
@@ -121,9 +113,6 @@ export function CustomEdge({
   const { deleteElements } = useReactFlow();
   const updateEdge = useBuilderStore(s => s.updateEdge);
   const edgePreferences = useBuilderStore(s => s.edgePreferences);
-  // Routing around devices needs every device; nothing else here does. A cable
-  // that read them all was rendered again on every frame of every drag.
-  const obstacles = useStore(edgePreferences.routingEngine === 'smart' ? allNodes : noNodes);
   const [isHovered, setIsHovered] = useState(false);
   const [radialOpen, setRadialOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -139,10 +128,10 @@ export function CustomEdge({
   };
   useEffect(() => () => window.clearTimeout(lingering.current), []);
 
+  const sourceNode = useInternalNode(source);
+  const targetNode = useInternalNode(target);
   // Glow when either connected node is selected
-  const selectedEnd = useStore(state =>
-    state.nodeLookup.get(source)?.selected ? 'source' : state.nodeLookup.get(target)?.selected ? 'target' : null,
-  );
+  const selectedEnd = sourceNode?.selected ? 'source' : targetNode?.selected ? 'target' : null;
   const isNodeSelected = selectedEnd !== null;
   const isHighlighted = selected || isNodeSelected;
   // The provider's line on a cable to the Internet node, the bond on a member of a
@@ -153,8 +142,6 @@ export function CustomEdge({
   const bond = badge?.bondShown ? badge.bond : undefined;
   const bondPartner = !!badge?.bond && !badge.bondShown;
 
-  const sourceNode = useInternalNode(source);
-  const targetNode = useInternalNode(target);
   // An end on a device in a rack runs inside the rack along its channels and
   // trays (lib/rack/cables.ts); only the part between racks and cards is drawn
   // in the cable's own style. What it needs of its racks comes in its data.
@@ -246,29 +233,7 @@ export function CustomEdge({
     return { svgPathString: fallbackPath, edgeCenterX: flX, edgeCenterY: flY };
   };
 
-  // 3. Smart routing goes around devices; when it is boxed in, or in direct
-  // mode, the cable takes the plain path.
-  const smartPath =
-    edgePreferences.routingEngine === 'smart' && !rackRoute?.inside
-      ? getSmartEdge({
-          sourceX: sx,
-          sourceY: sy,
-          sourcePosition: sourcePos,
-          targetX: tx,
-          targetY: ty,
-          targetPosition: targetPos,
-          nodes: obstacles,
-          options: {
-            nodePadding: 20,
-            drawEdge: edgePreferences.lineStyle === 'bezier' ? svgDrawSmoothLinePath : undefined,
-          },
-        })
-      : null;
-  const outside = rackRoute?.inside
-    ? null
-    : smartPath && !(smartPath instanceof Error)
-      ? smartPath
-      : getFallbackPathObj();
+  const outside = rackRoute?.inside ? null : getFallbackPathObj();
   const drawn = rackCablePath(
     rackRoute,
     outside && { path: outside.svgPathString, labelX: outside.edgeCenterX, labelY: outside.edgeCenterY },

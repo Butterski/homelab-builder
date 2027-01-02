@@ -1,6 +1,6 @@
 /*
- * applyNodeChanges, applyEdgeChanges and addEdge as @xyflow/react 12 has them
- * (MIT License, Copyright (c) 2019-2025 webkid GmbH).
+ * What the changesets of @xyflow/react 13 do to nodes and edges, and its
+ * addEdge (MIT License, Copyright (c) 2019-2026 webkid GmbH).
  *
  * The builder store needs these three functions on every page, because the
  * sidebar reads the store. Importing them from @xyflow/react pulled the whole
@@ -10,70 +10,83 @@
  */
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from '@xyflow/react';
 
-type Change = { type: string; id?: string; item?: unknown; index?: number };
+type Element = { id: string; data?: unknown };
+/** The fields of every kind of change; which of them one carries follows from its type. */
+type Change = {
+  type: string;
+  id: string;
+  item?: unknown;
+  data?: object;
+  replace?: boolean;
+  selected?: boolean;
+  position?: unknown;
+  dragging?: boolean;
+  dimensions?: { width: number; height: number };
+  setAttributes?: boolean | 'width' | 'height';
+  resizing?: boolean;
+};
 
-function applyChanges<T extends { id: string }>(changes: Change[], elements: T[]): T[] {
-  const updated: T[] = [];
-  const byId = new Map<string, Change[]>();
-  const added: Change[] = [];
+function applyChanges<T extends Element>(changes: readonly Change[], elements: T[]): T[] {
+  const queued = new Map<string, Change[]>();
+  const added = new Map<string, T>();
   for (const change of changes) {
     if (change.type === 'add') {
-      added.push(change);
-    } else if (change.type === 'remove' || change.type === 'replace') {
-      // A removal or a replacement makes every other change of that element moot.
-      byId.set(change.id!, [change]);
-    } else {
-      const queued = byId.get(change.id!);
-      if (queued) queued.push(change);
-      else byId.set(change.id!, [change]);
+      added.set(change.id, change.item as T);
+      continue;
     }
+    const list = queued.get(change.id);
+    if (list) list.push(change);
+    else queued.set(change.id, [change]);
   }
-  for (const element of elements) {
-    const queued = byId.get(element.id);
-    if (!queued) {
+  const updated: T[] = [];
+  const take = (element: T) => {
+    const list = queued.get(element.id);
+    if (!list) {
       updated.push(element);
-      continue;
+      return;
     }
-    if (queued[0].type === 'remove') continue;
-    if (queued[0].type === 'replace') {
-      updated.push({ ...(queued[0].item as T) });
-      continue;
-    }
+    if (list.some(change => change.type === 'remove')) return;
     // One shallow copy per element; its changes are applied to that copy.
-    const copy = { ...element };
-    for (const change of queued) applyChange(change, copy as Record<string, unknown>);
+    let copy: T = { ...element };
+    for (const change of list) {
+      if (change.type === 'replace') copy = { ...(change.item as T) };
+      else applyChange(change, copy as Record<string, unknown>);
+    }
     updated.push(copy);
+  };
+  for (const element of elements) {
+    added.delete(element.id);
+    take(element);
   }
-  for (const change of added) {
-    if (change.index !== undefined) updated.splice(change.index, 0, { ...(change.item as T) });
-    else updated.push({ ...(change.item as T) });
-  }
+  for (const element of added.values()) take(element);
   return updated;
 }
 
 function applyChange(change: Change, element: Record<string, unknown>) {
-  const value = change as Record<string, unknown>;
   switch (change.type) {
     case 'select':
-      element.selected = value.selected;
+      element.selected = change.selected;
       break;
     case 'position':
-      if (typeof value.position !== 'undefined') element.position = value.position;
-      if (typeof value.dragging !== 'undefined') element.dragging = value.dragging;
+      if (change.position !== undefined) element.position = change.position;
+      if (change.dragging !== undefined) element.dragging = change.dragging;
       break;
     case 'dimensions': {
-      const dimensions = value.dimensions as { width: number; height: number } | undefined;
-      if (typeof dimensions !== 'undefined') {
+      const { dimensions, setAttributes } = change;
+      if (dimensions) {
         element.measured = { ...dimensions };
-        const attributes = value.setAttributes;
-        if (attributes) {
-          if (attributes === true || attributes === 'width') element.width = dimensions.width;
-          if (attributes === true || attributes === 'height') element.height = dimensions.height;
-        }
+        if (setAttributes === true || setAttributes === 'width') element.width = dimensions.width;
+        if (setAttributes === true || setAttributes === 'height') element.height = dimensions.height;
       }
-      if (typeof value.resizing === 'boolean') element.resizing = value.resizing;
+      if (typeof change.resizing === 'boolean') element.resizing = change.resizing;
       break;
     }
+    case 'update':
+      Object.assign(element, change.item);
+      break;
+    case 'data':
+      element.data = change.replace ? change.data : { ...(element.data as object | undefined), ...change.data };
+      break;
   }
 }
 

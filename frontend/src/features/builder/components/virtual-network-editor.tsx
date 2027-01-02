@@ -212,7 +212,7 @@ function Editor({ hostId }: { hostId: string }) {
             edges={edges}
             nodeTypes={nodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.2 }}
+            fitViewOptions={{ padding: '8%' }}
             connectionMode={ConnectionMode.Loose}
             deleteKeyCode={null}
             onNodeClick={(_, node) => {

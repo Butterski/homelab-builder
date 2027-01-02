@@ -10,8 +10,8 @@ const zoom = vi.hoisted(() => ({ value: 1 }));
 const switched = vi.hoisted(() => vi.fn());
 
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) =>
-    selector({ nodesDraggable: editable.value, transform: [0, 0, zoom.value] }),
+  useOptionsStore: (selector: (state: unknown) => unknown) => selector({ nodesDraggable: editable.value }),
+  useViewportStore: (selector: (state: unknown) => unknown) => selector({ transform: [0, 0, zoom.value] }),
   // React Flow draws a toolbar in its own layer above nodes and cables; here it is drawn in place.
   NodeToolbar: ({ children, isVisible }: { children: React.ReactNode; isVisible?: boolean }) =>
     isVisible ? <div data-testid="node-toolbar">{children}</div> : null,

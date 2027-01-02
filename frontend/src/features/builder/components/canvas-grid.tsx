@@ -1,6 +1,6 @@
-import { useStore, type ReactFlowState } from '@xyflow/react';
+import { useViewportStore, type ViewportStore } from '@xyflow/react';
 
-const viewportTransform = (state: ReactFlowState) => state.transform;
+const viewportTransform = (state: ViewportStore) => state.transform;
 
 /** Always the positive remainder, so the grid never slides off its edge. */
 const wrap = (value: number, step: number) => ((value % step) + step) % step;
@@ -25,7 +25,7 @@ type CanvasGridProps = {
  * moves the layer, and it is painted again when the zoom changes.
  */
 export function CanvasGrid({ gap = 20, color = '#a1a1aa', opacity = 0.25 }: CanvasGridProps) {
-  const [x, y, zoom] = useStore(viewportTransform);
+  const [x, y, zoom] = useViewportStore(viewportTransform);
   const step = gap * zoom;
   // A dot is half a canvas unit in radius. Zoomed out it would be a fraction of
   // a pixel: it keeps its smallest size and gets as faint as the area it lost,

@@ -15,8 +15,8 @@ afterEach(() => {
 
 // A Handle reports where it is put and on which side, as React Flow reads it.
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) =>
-    selector({ nodeLookup: new Map(), edges: [], transform: [0, 0, flow.zoom], width: 0, height: 0 }),
+  useViewportStore: (selector: (state: unknown) => unknown) =>
+    selector({ transform: [0, 0, flow.zoom], width: 0, height: 0 }),
   Handle: ({
     id,
     position,

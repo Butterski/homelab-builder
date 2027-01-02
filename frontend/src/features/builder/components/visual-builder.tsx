@@ -11,13 +11,15 @@ import {
   Panel,
   ConnectionMode,
   ControlButton,
-  useStore,
-  useStoreApi,
-  type ReactFlowState,
+  useReactFlowStoreApi,
+  useViewportStore,
+  type EdgeChangeset,
+  type NodeChangeset,
+  type ViewportStore,
 } from '@xyflow/react';
 import { toast } from 'sonner';
 import { Maximize } from 'lucide-react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 import type { EventData, Step } from 'react-joyride';
 import { useBuilderStore } from '../store/builder-store';
 import { useShallow } from 'zustand/react/shallow';
@@ -374,7 +376,7 @@ const sameContext = (a: CardContext, b: CardContext) =>
   a.classicUnits === b.classicUnits;
 
 /** Whether the canvas is zoomed out so far that cards are drawn far (FAR_ZOOM). */
-const zoomedFarOut = (state: ReactFlowState) => state.transform[2] < FAR_ZOOM;
+const zoomedFarOut = (state: ViewportStore) => state.transform[2] < FAR_ZOOM;
 
 /**
  * What React Flow is given for a node of the store, with the classes that mark
@@ -538,7 +540,7 @@ const Flow = React.memo(function Flow() {
   const canvasMoving = useCanvasMoving(reactFlowWrapper);
   // Zone and site labels keep a readable size at any zoom: the layer carries the
   // zoom in a CSS variable, written only when it changes, with no render.
-  const flowStore = useStoreApi();
+  const { viewportStore } = useReactFlowStoreApi();
   const zoneLayer = useRef<HTMLDivElement | null>(null);
   const zoneZoom = useRef(0);
   const showZoneZoom = useCallback((zoom: number) => {
@@ -548,16 +550,16 @@ const Flow = React.memo(function Flow() {
   }, []);
   // Any change of the zoom, by hand or by fitView; other store updates compare one number.
   useEffect(
-    () => flowStore.subscribe(state => showZoneZoom(state.transform[2])),
-    [flowStore, showZoneZoom],
+    () => viewportStore.subscribe(state => showZoneZoom(state.transform[2])),
+    [viewportStore, showZoneZoom],
   );
   const zoneLayerRef = useCallback(
     (element: HTMLDivElement | null) => {
       zoneLayer.current = element;
       zoneZoom.current = 0;
-      if (element) showZoneZoom(flowStore.getState().transform[2]);
+      if (element) showZoneZoom(viewportStore.getState().transform[2]);
     },
-    [flowStore, showZoneZoom],
+    [viewportStore, showZoneZoom],
   );
   const { updatePreferences } = useAuth();
   const projectName = useBuilderStore(state => state.projectName);
@@ -733,7 +735,7 @@ const Flow = React.memo(function Flow() {
   );
   // What rack cards and the panels in them show, once per graph; cabled ports once per array of cables.
   // A device a proposal removes stands as a ghost: drawn, but not counted in its rack.
-  const farOut = useStore(zoomedFarOut);
+  const farOut = useViewportStore(zoomedFarOut);
   const racks = useMemo(() => {
     const removed = new Set(
       (previewNodes ?? []).filter(node => node.data.proposalDiff === 'removed').map(node => node.id),
@@ -1254,7 +1256,7 @@ const Flow = React.memo(function Flow() {
           top + bounds.height * zoom <= canvas.clientHeight - 96;
         if (visible) return;
       }
-      void fitView({ nodes: wanted, padding: 0.35, duration: LAYOUT_GLIDE_MS, maxZoom: 1.1 });
+      void fitView({ nodes: wanted, padding: '13%', duration: LAYOUT_GLIDE_MS, maxZoom: 1.1 });
     });
     return () => cancelAnimationFrame(frame);
   }, [previewFocus, previewFocusMeasured, fitView, getNodesBounds, getViewport]);
@@ -1356,7 +1358,6 @@ const Flow = React.memo(function Flow() {
     setEdgePreferences({ [key]: val });
     void updatePreferences({
       edgePreferences: {
-        routingEngine: edgePreferences.routingEngine,
         connectionStyle: edgePreferences.connectionStyle,
         lineStyle: edgePreferences.lineStyle,
         ignoreNetworkLoops: edgePreferences.ignoreNetworkLoops,
@@ -1810,8 +1811,8 @@ const Flow = React.memo(function Flow() {
   // the selectors of every card and cable: the handlers keep their identity
   // across renders of this component (a poll of the server renders it).
   const handleNodesChange = useCallback(
-    (changes: Parameters<typeof onNodesChange>[0]) => {
-      const own = changes.filter(
+    (changes: NodeChangeset) => {
+      const own = [...changes].filter(
         change => !('id' in change) || !String(change.id).startsWith('network-zone-'),
       );
       // During a review only the sizes React Flow measures are kept.
@@ -1821,8 +1822,8 @@ const Flow = React.memo(function Flow() {
     [reviewingProposal, applyPreviewNodeChanges, onNodesChange],
   );
   const handleEdgesChange = useCallback(
-    (changes: Parameters<typeof onEdgesChange>[0]) => {
-      if (!reviewingProposal) onEdgesChange(changes);
+    (changes: EdgeChangeset) => {
+      if (!reviewingProposal) onEdgesChange([...changes]);
     },
     [reviewingProposal, onEdgesChange],
   );
@@ -1953,6 +1954,8 @@ const Flow = React.memo(function Flow() {
             nodesConnectable={!reviewingProposal}
             elementsSelectable={!reviewingProposal}
             connectionMode={ConnectionMode.Loose}
+            // A selected cable stays under the cards it runs behind.
+            elevateEdgesOnSelect={false}
             fitView
             // A wide build has to fit on the screen as a whole.
             minZoom={0.15}

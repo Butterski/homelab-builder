@@ -18,7 +18,10 @@ afterEach(() => {
 });
 
 vi.mock('@xyflow/react', () => ({
-  useStore: (selector: (state: unknown) => unknown) => selector(flow.state),
+  useReactFlowStoreApi: () => {
+    const store = { getState: () => flow.state, subscribe: () => () => {} };
+    return { nodesStore: store, viewportStore: store };
+  },
   Handle: ({ id, title, style }: { id?: string; title?: string; style?: React.CSSProperties }) => (
     <div data-testid="handle" data-handle-id={id} title={title} style={style} />
   ),

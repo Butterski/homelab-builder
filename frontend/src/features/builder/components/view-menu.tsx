@@ -94,20 +94,6 @@ export function ViewMenu({ preferences, onChange, fullInterface, onFullInterface
         </label>
 
         <DropdownMenuSeparator />
-        <DropdownMenuLabel className={GROUP_LABEL}>Cable routing</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={preferences.routingEngine}
-          onValueChange={value => onChange('routingEngine', value as EdgePreferences['routingEngine'])}
-        >
-          <DropdownMenuRadioItem value="smart" onSelect={event => event.preventDefault()}>
-            Smart (avoids cards)
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="direct" onSelect={event => event.preventDefault()}>
-            Direct (straight over)
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-
-        <DropdownMenuSeparator />
         <DropdownMenuLabel className={GROUP_LABEL}>Connection pins</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={preferences.connectionStyle}

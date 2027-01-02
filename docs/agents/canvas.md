@@ -12,7 +12,8 @@ Main sources in `frontend/src/features/builder/`: `components/visual-builder.tsx
 - **Panels over the canvas are solid.** A `backdrop-filter` is worked out again for each frame the canvas moves.
 - **Cards far away are drawn far.** Below `FAR_ZOOM`, or well off the screen, a card is only its frame and name, at the size React Flow measured and with all its handles, so cables keep their ends and nothing is measured again. A build of more than `FAR_START_CARDS` cards starts that way.
 - **Worked out once per graph.** The badges of lines and bonds, what each rack shows, simple mode and the outlines of the sites are computed in `Flow` and reach cards and cables in their data. A card or cable does not read the store for them. The number of cables at a card comes from `connectionCount` (`lib/node-internals.ts`), which counts once per array of cables.
-- **The store does not import React Flow.** The sidebar reads the store on every page, and `@xyflow/react` would bring about 170 KB into the entry script. `lib/flow-changes.ts` is a copy of the three functions the store needs, tested against the installed library.
+- **The store does not import React Flow.** The sidebar reads the store on every page, and `@xyflow/react` would bring about 250 KB into the entry script. `lib/flow-changes.ts` is a copy of the three functions the store needs, tested against the installed library. The canvas hands the store plain arrays of changes, not React Flow's changesets.
+- **Our styles win over React Flow's.** Its stylesheet sits in the cascade layer `xyflow`, between Tailwind's `base` and `components` (the first line of `index.css` sets the order). Any utility class on a handle therefore takes effect, also a size.
 - **A dialog loads when it opens.** The large dialogs over the canvas are `React.lazy` and mounted only while their store says open. Those of the library (Proxmox, inventory) are not. `useCloseDialogsOnLeave` closes them when the builder unmounts. A panel does not close itself in an unmount effect, because StrictMode mounts it twice and it would close as it opens.
 - **What floats over the canvas follows the canvas, not the window.** The rack view can leave the canvas 360 px wide, so the header, the library and the shortcut bar use container queries and the header's measured height. What floats carries `data-hide-export="true"`, or it ends up in an exported diagram.
 - **The canvas header** holds only what is used while editing: the project menu, Addresses, Traffic, Table, Polish and View. Everything else goes into the project menu, because the header has to fit beside the resource dashboard with the assistant panel open on a Full HD screen.
@@ -47,13 +48,11 @@ Show state by colour, weight and shape. Motion that ends is fine (the reveal of 
 
 React Flow reports a drag as a change of `nodes` on every move of the pointer. Whatever reads all nodes renders that often: `useBuilderStore()` without a selector, React Flow's `useNodes()`. A selector runs on every change even when its component does not render, so it has to be cheap: `state.hasUnsavedChanges()` serialises the whole build.
 
-Take one value with a selector and several with `useShallow`. In a cable use `useInternalNode`, or `useStore` with a selector that returns a plain value. A node object handed to React Flow stays the same object for as long as nothing in it changed (`drawnNode` in `visual-builder.tsx`), or `memo` on the card is worth nothing. `workspaceStorage` writes to `localStorage` only what differs.
+Take one value with a selector and several with `useShallow`. React Flow keeps its cards, cables, view and options in stores of their own, so read the one that holds the value: a selector of `useNodesStore` does not run while the view moves. What depends on both the cards and the view uses `useCardsAndView` (`lib/flow-stores.ts`). In a cable use `useInternalNode`, which listens to that one card. A node object handed to React Flow stays the same object for as long as nothing in it changed (`drawnNode` in `visual-builder.tsx`), or `memo` on the card is worth nothing. `workspaceStorage` writes to `localStorage` only what differs.
 
-### Pitfall 46: `useStoreApi` is a new object in every component
+### Pitfall 46: Handles are measured in one batch
 
-React Flow's `useStoreApi()` hands each component its own wrapper around one store. Code that batches work per canvas keys on `store.getState`, which all wrappers share, as `lib/node-internals.ts` does. Keyed on the wrapper, every card had a batch of its own, and opening 1000 cards made 1500 store updates.
-
-To have the handles of a card measured again, use `useBatchedNodeInternals` from that file, never React Flow's `useUpdateNodeInternals`. That one makes a store update per card, and each update runs the selectors of every card and cable.
+To have the handles of a card measured again, use `useBatchedNodeInternals` from `lib/node-internals.ts`, never React Flow's `useUpdateNodeInternals`. That one makes a store update per card, and each update runs the selectors of every card: opening 1000 cards made 1500 of them.
 
 ### Pitfall 57: One rule can restyle the whole page
 

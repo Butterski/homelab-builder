@@ -8,7 +8,7 @@ import {
   type Node,
   type NodeTypes,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 import { cn } from '../../../lib/utils';
 import { CanvasGrid } from '../../builder/components/canvas-grid';
 import { useCanvasMoving } from '../../builder/hooks/use-canvas-moving';
@@ -33,7 +33,7 @@ const edgeTypes = { custom: CustomEdge };
 
 /** As long as `.is-arranging` in index.css lets the cards glide. */
 const GLIDE_MS = 460;
-const FIT = { padding: 0.12, duration: 350 };
+const FIT = { padding: '5%', duration: 350 } as const;
 
 const GOALS = Object.keys(GOAL_LABELS) as Goal[];
 const BUDGETS: Array<{ id: Budget; label: string }> = [

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { Background, ReactFlow, ReactFlowProvider, type NodeTypes } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 import { SeoMeta } from '../../../components/seo/seo-meta';
 import { HardwareNode } from '../../builder/components/hardware-node';
 import { RackNode } from '../../builder/components/rack-node';
@@ -37,7 +37,7 @@ function ArticleVisualCanvas({ spec }: { spec: VisualSpec }) {
         zoomOnDoubleClick={false}
         preventScrolling
         fitView
-        fitViewOptions={{ padding: 0.18 }}
+        fitViewOptions={{ padding: '8%' }}
         proOptions={{ hideAttribution: true }}
         className="article-real-builder-flow"
       >
