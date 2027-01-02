@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // The notes of 1.4 stay the ones shown, whatever version the app is at later.
-vi.mock('@/lib/version', () => ({ APP_VERSION: '1.4.0', APP_VERSION_LABEL: 'v1.4' }));
+vi.mock('@/lib/version', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/version')>()),
+  APP_VERSION: '1.4.0',
+}));
 vi.mock('@/lib/api', () => ({
   api: { get: mocks.get, post: mocks.post },
   ApiError: class ApiError extends Error {},

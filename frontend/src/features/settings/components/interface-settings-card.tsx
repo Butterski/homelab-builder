@@ -28,7 +28,7 @@ const CARDS = [
   {
     style: 'classic',
     label: 'Classic',
-    note: 'The larger cards of versions up to 1.7, with every detail on a line of its own.',
+    note: 'The larger cards of versions up to 1.7.0, with every detail on a line of its own.',
   },
 ] as const;
 

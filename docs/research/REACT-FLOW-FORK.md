@@ -204,7 +204,7 @@ A build of 1000 devices, production builds on this server under load, median of 
 
 | | Open | Drag a card | Pan |
 |---|---|---|---|
-| 1.7, React Flow 12 | 9.2 s | 20.3 s | 53.6 s |
+| 1.7.0, React Flow 12 | 9.2 s | 20.3 s | 53.6 s |
 | The same code on React Flow 13 | 4.5 s | 13.8 s | 47.9 s |
 | Lanes and front panels on 13 | 3.5 s | 7.5 s | 9.2 s |
 

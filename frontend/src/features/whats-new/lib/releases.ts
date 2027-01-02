@@ -23,6 +23,49 @@ export type Release = {
 /** The release notes, newest first. */
 export const RELEASES: Release[] = [
   {
+    version: '1.7.1',
+    title: "What's new in 1.7.1",
+    lead: 'Cables you can follow from end to end, and devices drawn as their front panels.',
+    entries: [
+      {
+        id: 'cable-lanes',
+        title: 'Every cable has a lane',
+        body: 'Cables run side by side and go around the cards instead of under them. The width of a cable is its speed and its colour is its VLAN, and where two cross, one has a gap. A project you arranged earlier keeps its layout; run Polish once to make room for the lanes.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'cable-tracing',
+        title: 'See where a cable leads',
+        body: 'Point at a port, a cable or a device: its cables stay lit, the others step back, and a tag at each end names what is plugged in.',
+        show: { kind: 'canvas', types: ['switch'] },
+      },
+      {
+        id: 'cable-bends',
+        title: 'Put a cable where you want it',
+        body: 'Select a cable and pull it aside. It stays there, is saved with the project and moves along with its device. Polish gives every cable its own way again, and Ctrl+Z takes that back.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'cable-views',
+        title: 'Lanes, direct or tags',
+        body: 'View on the canvas chooses how cables are drawn: side by side in lanes, direct from port to port (curved, in right angles or straight), or as tags on the ports with no cables in the way.',
+        show: { kind: 'canvas', types: [] },
+      },
+      {
+        id: 'front-panels',
+        title: 'Devices as front panels',
+        body: 'A device shows its name, address, load and guests in a smaller card, with its ports along the edges. View chooses what the cards show. If you prefer the larger cards, choose Classic under Interface in Settings.',
+        show: { kind: 'route', to: '/settings' },
+      },
+      {
+        id: 'canvas-speed',
+        title: 'Quicker with large projects',
+        body: 'In our test with a thousand devices, a project opens in less than half the time it took in 1.7.0, and so does dragging a card. Moving the view takes about a sixth.',
+        show: { kind: 'canvas', types: [] },
+      },
+    ],
+  },
+  {
     version: '1.7.0',
     title: "What's new in 1.7",
     lead: 'Racks drawn the way they are built, and a rack view to work on one up close.',

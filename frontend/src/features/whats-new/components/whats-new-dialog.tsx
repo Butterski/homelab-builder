@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useBuilderStore } from '@/features/builder/store/builder-store';
-import { APP_VERSION } from '@/lib/version';
+import { APP_VERSION, shortVersion } from '@/lib/version';
 import { cn } from '@/lib/utils';
 import type { WhatsNewNotice } from '../api/whats-new';
 import { noticeFocusIds, noticeLines } from '../lib/notices';
@@ -50,9 +50,6 @@ export default function WhatsNewNotes({
 type RailItem =
   | { id: string; label: string; kind: 'projects' }
   | { id: string; label: string; kind: 'entry'; entry: ReleaseEntry; release: Release };
-
-/** major.minor of a release: "1.4.0" is 1.4. */
-const shortVersion = (version: string) => version.split('.').slice(0, 2).join('.');
 
 function WhatsNewDialog({
   releases,

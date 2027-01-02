@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
 ![HLBuilder](docs/hlbuilder-1.png)
-![The canvas of a homelab with two sites, PoE devices and a rack drawn to scale](docs/image.png)
+![The canvas of a homelab: a rack drawn to scale, and every cable in a lane of its own](docs/image.png)
 
 ![Planning a homelab in HLBuilder](docs/homelabbuilder.gif)
 
@@ -17,7 +17,7 @@ HLBuilder is a comprehensive, interactive web application designed to simplify t
 The core of the application is a visual canvas powered by **ReactFlow**.
 - **Drag-and-drop hardware nodes**: Routers, switches, servers, NAS, Mini-PCs, SBCs (like Raspberry Pi), UPS, game consoles, and more.
 - **Cables you can follow**: Every cable has a lane of its own, goes around the cards and shows its speed by its width and its VLAN by its colour. Point at a port, a cable or a device and everything else steps back, with a tag at each end saying what is plugged in. Pull a cable aside by hand and it stays there. **View** also offers direct cables (curved, right angles or straight) and tags on the ports instead of cables.
-- **Devices as front panels**: A card shows the device's name, address, load and guests, with its ports along the edge, lit in the colour of their VLAN. **View** chooses what is on the cards; **Settings** keeps the larger cards of the versions up to 1.7.
+- **Devices as front panels**: A card shows the device's name, address, load and guests, with its ports along the edge, lit in the colour of their VLAN. **View** chooses what is on the cards; **Settings** keeps the larger cards of the versions up to 1.7.0.
 - **Nested Virtualization**: Define Virtual Machines (VMs), Containers, or LXCs directly on compute nodes, and wire them in a host's virtual network. See [docs/VIRTUAL-NETWORKS.md](./docs/VIRTUAL-NETWORKS.md).
 - **Polish**: One click arranges the canvas with a layout engine written for it: internet at the top, every device under the port it is plugged into, a rack moved as one block, no overlapping cards, and the cables of the network tree drawn without a crossing. Two styles (Hierarchy and Compact), shown on your own build before anything moves; one `Ctrl+Z` undoes it.
 - **Saves by itself, stays current**: The canvas is saved to PostgreSQL as you work and says honestly whether it is saved. A failed save is retried, changes made in another tab arrive without a reload, and an edit that lost against a newer version is one Undo away.

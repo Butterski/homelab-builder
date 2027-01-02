@@ -241,7 +241,7 @@ const POOL_HINT_NODE_TYPES: HardwareType[] = [
 ];
 
 /**
- * A device as the card of the versions up to 1.7: everything about it, one
+ * A device as the card of the versions up to 1.7.0: everything about it, one
  * labelled line each. Settings offers it, and a classic rack is a column of them.
  */
 export const ClassicCard = memo(({ id, data, selected }: NodeProps) => {
