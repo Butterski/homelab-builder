@@ -1,6 +1,7 @@
 import { simplifyRoute } from '../layout/route';
 import type { Point, Side } from '../layout/types';
 import type { Box, BoxGrid } from './box-grid';
+import { BESIDE, CLEAR, STUB } from './distances';
 
 // The way of one cable around the cards, before cables that share a way are
 // put side by side (lanes.ts). Every run is horizontal or vertical.
@@ -14,12 +15,6 @@ export interface CableEnd extends Point {
   width?: number;
 }
 
-/** A cable leaves its port straight for this long. */
-export const STUB = 12;
-/** No cable comes closer to a card than this. */
-export const CLEAR = 7;
-/** Where a cable likes to run beside a card. */
-export const BESIDE = 16;
 /** What a bend costs, as a length of cable. */
 const BEND = 60;
 /** How far outside the rectangle of its two ends a way is looked for, first and when that fails. */

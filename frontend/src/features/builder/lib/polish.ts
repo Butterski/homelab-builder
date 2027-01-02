@@ -1,9 +1,6 @@
 import { toast } from 'sonner';
-import { plural } from '../../../lib/format';
 import { useBuilderStore } from '../store/builder-store';
-import { laneCrossings } from './cables/measure';
-import { LAYOUT_STYLES, type CableMode, type LayoutMetrics, type LayoutStyle } from './layout';
-import type { LayoutGraph } from './layout/types';
+import { LAYOUT_STYLES, type LayoutStyle } from './layout';
 
 const STYLE_KEY = 'hlb-polish-style';
 
@@ -27,25 +24,11 @@ function rememberPolishStyle(style: LayoutStyle): void {
 }
 
 /**
- * What an arranged canvas looks like, in a few words: "No crossings", "3
- * crossings, 1 cable over a card". Empty with tags, where no cable is drawn.
- */
-export function describeCables(graph: LayoutGraph, metrics: LayoutMetrics, cables: CableMode): string {
-  if (cables === 'tags') return '';
-  // Lanes are kept clear of every card, and cross elsewhere than direct cables do.
-  const crossings = cables === 'lanes' ? laneCrossings(graph) : metrics.treeCrossings + metrics.otherCrossings;
-  const hits = cables === 'lanes' ? 0 : metrics.treeCableHits + metrics.otherCableHits;
-  const parts = [crossings === 0 ? 'No crossings' : plural(crossings, 'crossing')];
-  if (hits > 0) parts.push(plural(hits, 'cable over a card', 'cables over a card'));
-  return parts.join(', ');
-}
-
-/**
  * Arranges the open canvas and says what happened. Works from anywhere (the
  * toolbar, the command palette): the positions are written in the store, the
  * canvas animates on its own.
  */
-export function polishCanvas(style: LayoutStyle = lastPolishStyle()): void {
+export async function polishCanvas(style: LayoutStyle = lastPolishStyle()): Promise<void> {
   const store = useBuilderStore.getState();
   if (store.proposalPreview) {
     toast.info('Finish reviewing the proposal before polishing the layout.');
@@ -63,6 +46,8 @@ export function polishCanvas(style: LayoutStyle = lastPolishStyle()): void {
   }
 
   const label = LAYOUT_STYLES.find(entry => entry.id === style)?.label ?? style;
+  // Counting crossings takes the cable router, which the canvas has loaded and other pages do not need.
+  const { describeCables } = await import('./cables/describe');
   const description = describeCables(result.arranged, result.metrics, store.edgePreferences.cables) || undefined;
   if (result.moved === 0) {
     toast.success(`Already tidy (${label})`, { description });

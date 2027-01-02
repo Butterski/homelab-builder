@@ -8,6 +8,8 @@ import { strokeOf } from './cable-stroke';
 
 /** The word beside a cable stands this far over its port, clear of the power cables that come in there. */
 const TEXT_UP = 23;
+/** On a cable that comes in from the side it stands between the port and the cable. */
+const TEXT_LOW = 3;
 /** How near a run the pointer has to be, in canvas pixels: about half of `.cable-hit`. */
 const GRAB = 7;
 
@@ -36,12 +38,14 @@ export const LaneEdge = memo(function LaneEdge({ id }: { id: string }) {
     if (run !== null) bend(event, cable, run);
   };
   const leaf = cable.ends.find(end => end.side === 'top');
+  const beside = leaf && (leaf === cable.ends[0] ? points[1] : points[points.length - 2]);
+  const textUp = leaf && beside && leaf.y - beside.y > TEXT_UP + 9 ? TEXT_UP : TEXT_LOW;
 
   return (
     <>
       <path className="cable" d={isTagged ? cable.legs : cable.path} style={strokeOf(look)} />
       {look.text && leaf && !isTagged && (
-        <text className="cable-text" data-warn={look.mismatch || undefined} x={leaf.x + 5} y={leaf.y - TEXT_UP}>
+        <text className="cable-text" data-warn={look.mismatch || undefined} x={leaf.x + 5} y={leaf.y - textUp}>
           {look.text}
         </text>
       )}

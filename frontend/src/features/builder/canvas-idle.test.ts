@@ -73,4 +73,11 @@ describe('an idle canvas', () => {
       expect(source, file).toMatch(/onMoveStart=\{canvasMoving\.onMoveStart\}/);
     }
   });
+
+  it('has no endless animation, blur or glow on its cables and cards', () => {
+    for (const file of ['cables.css', 'panel-card.css']) {
+      const css = readFileSync(join(src, 'features/builder/components', file), 'utf-8');
+      expect(css, file).not.toMatch(/\binfinite\b|backdrop-filter|drop-shadow|box-shadow|blur\(/);
+    }
+  });
 });

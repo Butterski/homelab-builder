@@ -6,7 +6,7 @@ import { isComputeNode } from '../../../lib/hardware-config';
 import { cn } from '../../../lib/utils';
 import type { HardwareType, VirtualMachine } from '../../../types';
 import { BrandIcon } from '../../icons/components/brand-icon';
-import { deviceCategoryOf } from '../lib/device-categories';
+import { deviceCategoryOf, deviceKind } from '../lib/device-categories';
 import { useDrawnFar } from '../lib/drawn-far';
 import { handleName, nicNumber, topHandleLeft } from '../lib/interface-handles';
 import { useBatchedNodeInternals } from '../lib/node-internals';
@@ -39,6 +39,7 @@ export const PanelCard = memo(
     const hidden = useBuilderStore(state => state.edgePreferences.hiddenCardRows);
     const isFar = useDrawnFar(id);
     const card = panelCard(device, { hidden, simpleMode, isLine });
+    const about = card.namesKind ? deviceKind(type, details) : card.model;
     const issue = useIssue(id, card.meters.some(meter => meter.part > 1));
     const look = TYPE_CONFIG[type] ?? FALLBACK_CONFIG;
     const Icon = type === 'device' ? deviceCategoryOf(details).icon : look.icon;
@@ -89,10 +90,10 @@ export const PanelCard = memo(
               )}
             </div>
 
-            {(card.address || card.about) && (
+            {(card.address || about) && (
               <p className="panel-card-line">
                 {card.address && <span className="panel-card-address">{card.address}</span>}
-                <span title={card.about}>{card.about}</span>
+                <span title={about}>{about}</span>
               </p>
             )}
             {[card.figures, card.network, card.ipv6, card.parts].map(

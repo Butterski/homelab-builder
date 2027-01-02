@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
-import { EdgeToolbar, useEdgesStore, useOptionsStore, useReactFlowStoreApi, useViewportStore, ViewportPortal } from '@xyflow/react';
+import { EdgeToolbar, useEdgesStore, useOptionsStore, useReactFlow, useReactFlowStoreApi, useViewportStore, ViewportPortal } from '@xyflow/react';
 import { RotateCcw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '../../../components/ui/button';
@@ -54,7 +54,8 @@ const sameTrace = (a: Trace | null, b: Trace | null) => JSON.stringify(a) === JS
 /** Follows the pointer and the keyboard over the canvas. One listener for all of it, so no cable or card has its own. */
 function useCableTracing() {
   const canvas = useCanvasCables();
-  const { connectionStore } = useReactFlowStoreApi();
+  const { connectionStore, viewportStore } = useReactFlowStoreApi();
+  const { setCenter } = useReactFlow();
   const pane = useOptionsStore(state => state.domNode);
   useEffect(() => {
     if (!pane) return;
@@ -98,7 +99,16 @@ function useCableTracing() {
     pane.addEventListener(
       'focusin',
       event => {
-        if (event.target instanceof Element && event.target.matches(':focus-visible')) trace(at(event.target));
+        if (!(event.target instanceof Element) || !event.target.matches(':focus-visible')) return;
+        trace(at(event.target));
+        // React Flow brings a card into view when the keyboard reaches it, but not a cable.
+        const cable = canvas.store.getState().cables.get(event.target.closest<SVGElement>('.react-flow__edge')?.dataset.id ?? '');
+        if (!cable || cable.inside) return;
+        const { x, y } = middleOf(cable.points);
+        const { transform, width, height } = viewportStore.getState();
+        const [left, top, zoom] = transform;
+        const isInView = x * zoom + left > 0 && x * zoom + left < width && y * zoom + top > 0 && y * zoom + top < height;
+        if (!isInView) void setCenter(x, y, { zoom });
       },
       options,
     );
@@ -111,7 +121,7 @@ function useCableTracing() {
       unfollow();
       pane.removeAttribute('data-tracing');
     };
-  }, [canvas, connectionStore, pane]);
+  }, [canvas, connectionStore, viewportStore, setCenter, pane]);
 }
 
 // ─── What is drawn over the cables ──────────────────────────────────────────
@@ -131,7 +141,7 @@ function ShownCables() {
   );
   const selected = useSelectedCable();
   return (
-    <svg className="cable-overlay">
+    <svg className="cable-overlay" data-hide-export="true">
       {shown.map(({ id, whole, look, ends }) => (
         <g key={id}>
           <path className="cable cable-halo" d={whole} strokeWidth={look.width + 6} />
@@ -255,7 +265,7 @@ function TracedTags() {
   if (traced.length === 0 || (!isOne && zoom < FAR_ZOOM)) return null;
   const tags = tagsOf(traced, (cable, end) => isOne || (end.device !== device && !cable.look.power));
   return (
-    <div className="cable-tags" style={{ '--tag-scale': isOne ? Math.max(1, 1 / zoom) : 1 } as CSSProperties}>
+    <div className="cable-tags" data-hide-export="true" style={{ '--tag-scale': isOne ? Math.max(1, 1 / zoom) : 1 } as CSSProperties}>
       {tags.map(tag => (
         <Tag key={tag.port} tag={tag} />
       ))}

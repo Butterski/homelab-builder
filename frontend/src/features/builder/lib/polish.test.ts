@@ -12,7 +12,8 @@ import { toast } from 'sonner';
 import { useBuilderStore } from '../store/builder-store';
 import type { LayoutMetrics } from './layout';
 import type { LayoutGraph } from './layout/types';
-import { describeCables, lastPolishStyle, polishCanvas } from './polish';
+import { describeCables } from './cables/describe';
+import { lastPolishStyle, polishCanvas } from './polish';
 
 const metrics = (extra: Partial<LayoutMetrics> = {}): LayoutMetrics => ({
   overlaps: 0,
@@ -38,7 +39,7 @@ describe('polishCanvas', () => {
     localStorage.clear();
   });
 
-  it('arranges in the style asked for, remembers it and offers Undo', () => {
+  it('arranges in the style asked for, remembers it and offers Undo', async () => {
     const undo = vi.fn();
     const polishLayout = vi.fn().mockReturnValue({
       positions: [{ id: 'a', x: 0, y: 0 }],
@@ -50,7 +51,7 @@ describe('polishCanvas', () => {
     storeWith({ proposalPreview: null, polishLayout, undo });
     expect(lastPolishStyle()).toBe('hierarchy');
 
-    polishCanvas('compact');
+    await polishCanvas('compact');
 
     expect(polishLayout).toHaveBeenCalledWith('compact');
     expect(lastPolishStyle()).toBe('compact');
@@ -65,35 +66,35 @@ describe('polishCanvas', () => {
     expect(undo).toHaveBeenCalledTimes(1);
 
     // Without a style the button uses the one from last time.
-    polishCanvas();
+    await polishCanvas();
     expect(polishLayout).toHaveBeenLastCalledWith('compact');
   });
 
-  it('says so when nothing had to move, without an Undo that would undo something else', () => {
+  it('says so when nothing had to move, without an Undo that would undo something else', async () => {
     storeWith({
       proposalPreview: null,
       polishLayout: () => ({ positions: [{ id: 'a', x: 0, y: 0 }], metrics: metrics(), arranged: NOTHING, usedEstimates: false, moved: 0 }),
     });
-    polishCanvas('hierarchy');
+    await polishCanvas('hierarchy');
     expect(toast.success).toHaveBeenCalledWith('Already tidy (Hierarchy)', { description: 'No crossings' });
   });
 
-  it('explains why nothing happens on an empty canvas, during a review, or without a project', () => {
+  it('explains why nothing happens on an empty canvas, during a review, or without a project', async () => {
     storeWith({
       proposalPreview: null,
       polishLayout: () => ({ positions: [], metrics: metrics(), arranged: NOTHING, usedEstimates: false, moved: 0 }),
     });
-    polishCanvas('hierarchy');
+    await polishCanvas('hierarchy');
     expect(toast.info).toHaveBeenLastCalledWith('Add hardware before polishing the layout.');
 
     const polishLayout = vi.fn();
     storeWith({ proposalPreview: { proposal: {} }, polishLayout });
-    polishCanvas('hierarchy');
+    await polishCanvas('hierarchy');
     expect(polishLayout).not.toHaveBeenCalled();
     expect(toast.info).toHaveBeenLastCalledWith('Finish reviewing the proposal before polishing the layout.');
 
     storeWith({ proposalPreview: null, polishLayout: () => null });
-    polishCanvas('hierarchy');
+    await polishCanvas('hierarchy');
     expect(toast.error).toHaveBeenCalledWith('Open a project before polishing its layout.');
   });
 

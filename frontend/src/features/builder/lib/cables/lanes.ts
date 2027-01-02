@@ -1,13 +1,11 @@
 import type { Point } from '../layout/types';
-import { CLEAR, STUB } from './around';
 import type { Box, BoxGrid } from './box-grid';
+import { CLEAR, PITCH, STUB } from './distances';
 
 // Cables that share a way are put side by side, each in a lane of its own, in
 // the order that makes them cross least. One pass handles the runs along one
 // axis; router.ts makes three.
 
-/** Room between two lanes, when there is enough of it. */
-export const PITCH = 6;
 /** Lanes closer than this read as one line: a channel too narrow for it is left crowded. */
 const MIN_PITCH = 2;
 /** Lanes are pressed together down to this share of their pitch before their order is given up. */

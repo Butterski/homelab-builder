@@ -1,3 +1,5 @@
+import type { HardwareType } from '../../../types';
+import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
 import { BellRing, Cctv, CircleDot, Plug, Printer, Smartphone, Speaker, Tablet, Thermometer, Tv } from 'lucide-react';
 
 /** The kinds a generic device can be; details.category holds the id. Mirrors the enum in topology_ops.go. */
@@ -24,3 +26,7 @@ export function deviceCategoryOf(details: unknown): (typeof DEVICE_CATEGORIES)[n
     details && typeof details === 'object' ? (details as { category?: unknown }).category : undefined;
   return DEVICE_CATEGORIES.find(category => category.id === id) ?? OTHER;
 }
+
+/** What a device is called when nobody said which model it is: "Camera", "Mini PC". */
+export const deviceKind = (type: HardwareType, details: unknown): string =>
+  type === 'device' ? deviceCategoryOf(details).label : hardwareTypeName(type);

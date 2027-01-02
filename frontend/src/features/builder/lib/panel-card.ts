@@ -1,10 +1,8 @@
-import type { CardRow, HardwareNode, HardwareSpec, HardwareType, VirtualMachine } from '../../../types';
+import type { CardRow, HardwareNode, VirtualMachine } from '../../../types';
 import { addressModeLabel, addressModeOf } from '../../../lib/address-mode';
 import { formatMemory, plural } from '../../../lib/format';
 import { hasNetworkPorts, isComputeNode, isNetworkNode, isPowerSource, nodeHasDynamicPorts } from '../../../lib/hardware-config';
-import { hardwareTypeName } from '../../../lib/hardware-taxonomy';
 import { tableSeats, tableSwitchPorts } from '../../gaming/lib/table';
-import { deviceCategoryOf } from './device-categories';
 import { secondaryHandles } from './host-interfaces';
 import { getNodePortCount } from './port-count';
 import { powerInputCount, powerOutputCount } from './power-ports';
@@ -35,8 +33,9 @@ export interface PanelCard {
   width: number;
   height: number;
   address: string;
-  /** Model, or what kind of device it is. */
-  about: string;
+  model: string;
+  /** Nobody said which model: the card says what kind of device it is. */
+  namesKind: boolean;
   /** PoE, power, seats, a host's own size, the provider's line. */
   figures: string;
   /** What it does for a network: roles, its LAN, the addresses it hands out. */
@@ -94,11 +93,6 @@ const sentence = (...parts: Array<string | false | null | undefined>) => parts.f
 /** RAM in the details is GB below 1000 and MB from there. */
 const ramText = (value: unknown) => formatMemory(number(value) < 1000 ? number(value) * 1024 : number(value));
 const diskText = (gb: number) => (gb >= 1000 ? `${Math.round(gb / 100) / 10} TB` : `${Math.round(gb)} GB`);
-
-/** What a device is, when nobody said which model. */
-function kindOf(type: HardwareType, details: HardwareSpec): string {
-  return type === 'device' ? deviceCategoryOf(details).label : hardwareTypeName(type);
-}
 
 function addressOf({ type, ip, details }: PanelDevice): string {
   if (!isNetworkNode(type) || type === 'internet') return '';
@@ -165,7 +159,8 @@ export function panelCard(device: PanelDevice, { hidden = [], simpleMode = false
 
   const meters = shows('load') ? metersOf(device) : [];
   const address = shows('address') ? addressOf(device) : '';
-  const about = shows('model') ? details.model || kindOf(type, details) : '';
+  const model = shows('model') ? (details.model ?? '') : '';
+  const namesKind = shows('model') && !model;
   const figures = shows('load') ? figuresText(device, meters.length > 0, isLine) : '';
   const network = shows('address') ? networkText(device) : '';
   const ipv6 = shows('address') && isNetworkNode(type) ? (details.ipv6 ?? '') : '';
@@ -181,7 +176,7 @@ export function panelCard(device: PanelDevice, { hidden = [], simpleMode = false
   const namesPorts = shows('ports') && (isSpread || sockets > 0);
   const namesInlets = shows('ports') && (secondary.length > 0 || inlets > 1);
 
-  const lines = [address || about, figures, network, ipv6, parts, hasTags].filter(Boolean).length;
+  const lines = [address || model || namesKind, figures, network, ipv6, parts, hasTags].filter(Boolean).length;
   const height =
     BORDER +
     (namesInlets ? 26 : 16) +
@@ -196,7 +191,8 @@ export function panelCard(device: PanelDevice, { hidden = [], simpleMode = false
     width: Math.max(WIDTH, (isSpread ? ports + 1 : 0) * PORT_PITCH, sockets > 0 ? (sockets + 1) * PORT_PITCH : 0),
     height,
     address,
-    about,
+    model,
+    namesKind,
     figures,
     network,
     ipv6,

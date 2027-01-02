@@ -1,6 +1,4 @@
-import { PITCH } from '../cables/lanes';
-import { STUB } from '../cables/around';
-import { EXIT_PITCH } from '../cables/exits';
+import { EXIT_PITCH, PITCH, STUB } from '../cables/distances';
 import { TAG_MAX_PX, tagLength } from '../cables/tags';
 import type { CableMode } from './types';
 import type { Link, LinkEnd, UnitGraph } from './units';

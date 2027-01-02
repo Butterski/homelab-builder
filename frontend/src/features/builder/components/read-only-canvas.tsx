@@ -24,6 +24,7 @@ import { CanvasGrid } from './canvas-grid';
 import { CustomEdge } from './custom-edge';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
 import type { Point } from '../lib/layout';
+import { onNodePointerIn, onNodePointerOut } from '../lib/hovered-node';
 import { flowOfBuild } from '../lib/shared-flow';
 
 const nodeTypes = { hardware: HardwareNode, rack: RackCardNode };
@@ -117,6 +118,9 @@ export function SharedCanvas({ nodes, edges, editable, onNodesChange, onEdgesCha
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={editable ? onConnect : undefined}
+        // With these a card takes the pointer also where nothing can be selected, so its cables are traced.
+        onNodeMouseEnter={onNodePointerIn}
+        onNodeMouseLeave={onNodePointerOut}
         nodesDraggable={editable}
         nodesConnectable={editable}
         elementsSelectable={editable}

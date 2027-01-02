@@ -246,6 +246,8 @@ const POOL_HINT_NODE_TYPES: HardwareType[] = [
  */
 export const ClassicCard = memo(({ id, data, selected }: NodeProps) => {
   const far = useDrawnFar(id);
+  const [wasDrawn, setWasDrawn] = useState(!far);
+  if (!far && !wasDrawn) setWasDrawn(true);
   const { nodesStore } = useReactFlowStoreApi();
   const [collapsed, setCollapsed] = useState(false);
   const nodeData = data as unknown as HardwareNodeData;
@@ -559,10 +561,11 @@ export const ClassicCard = memo(({ id, data, selected }: NodeProps) => {
 
   if (far) {
     // A far card keeps the size React Flow measured, so its handles, and the
-    // cables on them, stay where they are.
+    // cables on them, stay where they are. What was measured before this card
+    // was drawn in full may be the front panel it replaced.
     const measured = nodesStore.getState().nodeLookup.get(id)?.measured;
     const size =
-      measured?.width && measured.height
+      wasDrawn && measured?.width && measured.height
         ? { width: measured.width, height: measured.height }
         : classicCardSize({
             id,

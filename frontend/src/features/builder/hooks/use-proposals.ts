@@ -87,7 +87,7 @@ export function useProposals(buildId: string | undefined) {
         {
           description: 'It is one undo step (Ctrl+Z).',
           action: { label: 'Undo', onClick: () => useBuilderStore.getState().undo() },
-          ...(added > 0 ? { cancel: { label: 'Polish layout', onClick: () => polishCanvas() } } : {}),
+          ...(added > 0 ? { cancel: { label: 'Polish layout', onClick: () => void polishCanvas() } } : {}),
         },
       );
       return true;

@@ -65,6 +65,7 @@ import { useAuth } from '../../auth/hooks/use-auth';
 
 import { CanvasGrid } from './canvas-grid';
 import { useCanvasMoving } from '../hooks/use-canvas-moving';
+import { inlineCableStyles } from '../lib/cables/inline-styles';
 import { CableLayer } from './cable-layer';
 import { CustomEdge } from './custom-edge';
 import { isGamingKind } from '../../gaming/lib/kind';
@@ -580,6 +581,7 @@ const Flow = React.memo(function Flow() {
     toast.info(`Exporting ${format.toUpperCase()}...`);
 
     const op = format === 'png' ? toPng : toSvg;
+    const restoreCables = inlineCableStyles(elem);
     op(elem, {
       backgroundColor: 'transparent',
       filter: (node: HTMLElement) => {
@@ -608,7 +610,8 @@ const Flow = React.memo(function Flow() {
       .catch(err => {
         console.error('Failed to export image', err);
         toast.error('Failed to export image.');
-      });
+      })
+      .finally(restoreCables);
   }, [projectName]);
 
   const [runTour, setRunTour] = useState(false);

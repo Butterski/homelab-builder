@@ -435,7 +435,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           run: () => {
             if (!onCanvas) return;
             onOpenChange(false);
-            polishCanvas(style.id);
+            void polishCanvas(style.id);
           },
         }),
       ),

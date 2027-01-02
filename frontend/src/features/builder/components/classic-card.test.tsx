@@ -374,8 +374,11 @@ describe('ClassicCard zoomed out', () => {
   const measured = { measured: { width: 260, height: 180 }, internals: { positionAbsolute: { x: 0, y: 0 } } };
 
   it('draws only the frame and name, at the size it was measured, with every handle', () => {
-    flow.state = { nodeLookup: new Map([['sw-1', measured]]), edges: [], transform: [0, 0, 0.2], width: 1600, height: 1000 };
-    const { container } = render(card({ label: 'Core switch', type: 'switch', ip: '10.0.0.2', details: { ports: 8 } }));
+    const device = { label: 'Core switch', type: 'switch', ip: '10.0.0.2', details: { ports: 8 } };
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), edges: [], transform: [0, 0, 1], width: 1600, height: 1000 };
+    const { container, rerender } = render(card(device));
+    flow.state = { ...flow.state, transform: [0, 0, 0.2] };
+    rerender(card({ ...device }));
 
     expect(screen.getByText(/core switch/i)).toBeInTheDocument();
     expect(screen.queryByText('10.0.0.2')).not.toBeInTheDocument();
@@ -386,6 +389,12 @@ describe('ClassicCard zoomed out', () => {
     expect(screen.getAllByTestId('handle').map(handle => handle.getAttribute('data-handle-id'))).toEqual([
       'target-0', 'eth0', 'eth1', 'eth2', 'eth3', 'eth4', 'eth5', 'eth6', 'eth7', 'pwr-in-0',
     ]);
+  });
+
+  it('does not take over the size of the front panel it replaces', () => {
+    flow.state = { nodeLookup: new Map([['sw-1', measured]]), edges: [], transform: [0, 0, 0.2], width: 1600, height: 1000 };
+    const { container } = render(card({ label: 'Core switch', type: 'switch', ip: '10.0.0.2', details: { ports: 8 } }));
+    expect((container.querySelector('.hardware-node-far') as HTMLElement).style.width).toBe('220px');
   });
 
   it('draws a card off the screen far and one on it in full', () => {

@@ -1,6 +1,7 @@
 import { simplifyRoute } from '../layout/route';
 import type { Point } from '../layout/types';
-import { STUB, isUpright, type CableEnd } from './around';
+import { isUpright, type CableEnd } from './around';
+import { STUB } from './distances';
 
 // A cable the user bent by hand. Its corners are stored with the cable,
 // relative to the port it leaves, so a bend moves along with that device and

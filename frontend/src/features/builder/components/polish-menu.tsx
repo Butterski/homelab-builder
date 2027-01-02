@@ -12,7 +12,8 @@ import {
   type LayoutStyle,
 } from '../lib/layout';
 import { layoutGraphFromFlow } from '../lib/layout/from-flow';
-import { describeCables, lastPolishStyle, polishCanvas } from '../lib/polish';
+import { describeCables } from '../lib/cables/describe';
+import { lastPolishStyle, polishCanvas } from '../lib/polish';
 import { useBuilderStore } from '../store/builder-store';
 import { LayoutThumbnail } from './layout-thumbnail';
 
@@ -62,7 +63,7 @@ export const PolishMenu = memo(function PolishMenu() {
   const apply = (style: LayoutStyle) => {
     setOpen(false);
     setUsual(style);
-    polishCanvas(style);
+    void polishCanvas(style);
   };
 
   return (
@@ -70,7 +71,7 @@ export const PolishMenu = memo(function PolishMenu() {
       <Button
         variant="outline"
         size="sm"
-        onClick={() => polishCanvas(usual)}
+        onClick={() => void polishCanvas(usual)}
         title={`Arrange the canvas (${usualLabel})`}
         className="builder-control-button h-10 rounded-r-none px-3"
       >

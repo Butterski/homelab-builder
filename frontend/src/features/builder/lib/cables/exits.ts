@@ -1,5 +1,6 @@
 import type { Point } from '../layout/types';
 import { isUpright, type CableEnd } from './around';
+import { EXIT_PITCH } from './distances';
 
 /** A cable with the parts of it that run inside racks. */
 export interface CableWithLegs {
@@ -10,9 +11,6 @@ export interface CableWithLegs {
   /** From `b` to the port of a device in a rack; empty for a card. */
   to: Point[];
 }
-
-/** How far apart cables leave a rack at one height. */
-export const EXIT_PITCH = 5;
 
 /** One end of a cable at the side of a rack. */
 interface Exit {

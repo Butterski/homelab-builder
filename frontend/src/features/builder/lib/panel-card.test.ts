@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VirtualMachine } from '../../../types';
+import { deviceKind } from './device-categories';
 import { panelCard, type PanelDevice } from './panel-card';
 
 const device = (type: PanelDevice['type'], details: PanelDevice['details'] = {}, extra: Partial<PanelDevice> = {}): PanelDevice => ({
@@ -13,9 +14,10 @@ const guests = (count: number): VirtualMachine[] =>
 
 describe('what a front panel says', () => {
   it('names a device by its model, or by what it is', () => {
-    expect(panelCard(device('switch', { model: 'USW-Pro-24' })).about).toBe('USW-Pro-24');
-    expect(panelCard(device('device', { category: 'camera' })).about).toBe('Camera');
-    expect(panelCard(device('pc')).about).toBe('PC');
+    expect(panelCard(device('switch', { model: 'USW-Pro-24' }))).toMatchObject({ model: 'USW-Pro-24', namesKind: false });
+    expect(panelCard(device('pc'))).toMatchObject({ model: '', namesKind: true });
+    expect(deviceKind('device', { category: 'camera' })).toBe('Camera');
+    expect(deviceKind('minipc', {})).toBe('Mini PC');
   });
 
   it('shows the address, the mode that has none, or that there is none', () => {
