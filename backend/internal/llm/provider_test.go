@@ -687,3 +687,43 @@ func TestOpenCodeGo_SendsItsIdentifyingHeaders(t *testing.T) {
 		t.Errorf("empty session id should send no header, got %q", got)
 	}
 }
+
+func TestAIAPINetwork_PresetAndRequests(t *testing.T) {
+	preset, ok := PresetByID(ProviderAIAPINetwork)
+	if !ok || preset.CustomBaseURL || preset.BaseURL != "https://api.aiapi.network/v1" || !preset.KeyRequired || preset.DefaultModel == "" {
+		t.Fatalf("unexpected preset: %+v", preset)
+	}
+
+	// Credentials of another service on the server must not reach this one.
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+	t.Setenv("OPENAI_ORG_ID", "openai-org")
+	t.Setenv("OPENAI_PROJECT_ID", "openai-project")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Other-Service: secret")
+
+	log := &recorded{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"gpt-6.1-terra","object":"model"},{"id":"deepseek-v4.1-flash","object":"model"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	// The preset's address is fixed, so the stand-in server is wired in directly.
+	provider := newOpenAICompatible(Config{
+		Provider: ProviderAIAPINetwork, Model: preset.DefaultModel, APIKey: "aiapi-key", BaseURL: server.URL + "/v1",
+		HTTPClient: SafeHTTPClient(true),
+	}, preset)
+	ids, err := provider.ListModels(context.Background())
+	if err != nil || strings.Join(ids, ",") != "deepseek-v4.1-flash,gpt-6.1-terra" {
+		t.Fatalf("list models: %v, %v", ids, err)
+	}
+	header := log.last(t).Header
+	if got := header.Get("Authorization"); got != "Bearer aiapi-key" {
+		t.Errorf("authorization %q", got)
+	}
+	for _, name := range []string{"OpenAI-Organization", "OpenAI-Project", "X-Other-Service"} {
+		if got := header.Get(name); got != "" {
+			t.Errorf("header %s leaked: %q", name, got)
+		}
+	}
+}

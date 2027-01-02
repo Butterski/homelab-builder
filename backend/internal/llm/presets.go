@@ -8,6 +8,7 @@ const (
 	ProviderOpenRouter       = "openrouter"
 	ProviderOllama           = "ollama"
 	ProviderOpenCodeGo       = "opencode_go"
+	ProviderAIAPINetwork     = "aiapi_network"
 	ProviderOpenAICompatible = "openai_compatible"
 )
 
@@ -57,6 +58,12 @@ var Presets = []Preset{
 		BaseURL: "https://opencode.ai/inference/go/v1", KeyRequired: true,
 		KeyHelpURL: "https://opencode.ai/console",
 		Note:       "Needs an OpenCode Go subscription. Pick a model that supports tool calling. Usage counts against the plan's 5-hour, weekly and monthly limits.",
+	},
+	{
+		ID: ProviderAIAPINetwork, Label: "AI API (aiapi.network)", DefaultModel: "deepseek-v4.1-flash",
+		BaseURL: "https://api.aiapi.network/v1", KeyRequired: true,
+		KeyHelpURL: "https://aiapi.network/keys",
+		Note:       "Pick a chat model that supports tool calling. The list also has image, video and audio models.",
 	},
 	{
 		ID: ProviderOllama, Label: "Ollama (local models)",
