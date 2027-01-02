@@ -22,7 +22,8 @@ import { placeUnplaced, rackContents } from '../../builder/lib/rack/occupancy';
 import { gamingSetupSteps } from '../../gaming/lib/setup-steps';
 import { diskSizes, storagePoolsOf } from '../../builder/lib/storage';
 import { formatCapacity, poolLayoutLabel, poolTolerance, poolUsableGb } from '../../builder/lib/pool-layouts';
-import { BOND_MODES, interfaceName, nicNumber, secondaryHandles } from '../../builder/lib/host-interfaces';
+import { BOND_MODES, secondaryHandles } from '../../builder/lib/host-interfaces';
+import { interfaceName, nicNumber } from '../../builder/lib/interface-handles';
 
 /**
  * The setup guide of a build, worked out from the build itself: which cable

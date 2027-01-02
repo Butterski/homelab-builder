@@ -55,8 +55,8 @@ import {
   powerOutputLeft,
 } from '../lib/power-ports';
 import { defaultRole, readPortConfig, readVlans } from '../lib/port-config';
-import { interfaceName, secondaryHandles } from '../lib/host-interfaces';
-import { topHandleLeft } from '../lib/interface-handles';
+import { secondaryHandles } from '../lib/host-interfaces';
+import { interfaceName, topHandleLeft } from '../lib/interface-handles';
 import { BrandIcon } from '../../icons/components/brand-icon';
 import { plural } from '../../../lib/format';
 import { FALLBACK_CONFIG, POWER_COLOR, ROLE_COLORS, TYPE_CONFIG } from './device-look';

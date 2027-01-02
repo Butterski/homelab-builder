@@ -3,13 +3,14 @@ import { rawRouteOf } from './metrics';
 import { HANDLE_GAP } from './route';
 import { typeOrder, type DownLink, type Feeder, type Forest } from './structure';
 import type { LayoutStyle, Point, Rect } from './types';
+import type { CableRoom } from './cable-room';
 import { exitHeight, type Link, type LinkEnd, type Unit, type UnitGraph } from './units';
 
 /** Distances a style keeps, in pixels. */
 interface Spacing {
   /** Between cards side by side. */
   gapX: number;
-  /** From the bottom of a parent to the top of its children. */
+  /** From the bottom of a parent to the top of its children, at least (`CableRoom`). */
   gapY: number;
   /** Between cards above each other that are not parent and child. */
   cardGapY: number;
@@ -30,8 +31,6 @@ const SPACING: Record<LayoutStyle, Spacing> = {
 const CABLE_MARGIN = 6;
 /** How far around a NAT or firewall branch nothing else may be placed (its outline is drawn there). */
 const ZONE_PADDING = 40;
-/** Where a cable leaves a rack and the top of a card beside it: just enough for a clean bend. */
-const SIDE_ROW_DROP = 44;
 /** How wide the grid of loose devices is when the networks above it are narrower. */
 const MIN_SHELF_WIDTH = 1200;
 /** In a big family, this many leaves side by side are enough to fold them into two rows. */
@@ -39,6 +38,8 @@ const MIN_FOLD = 3;
 
 /** Between the column a cable drops in beside a rack and the next port of its parent. */
 const PORT_CLEARANCE = 10;
+/** Cables that leave the side of a rack this close to each other are spread around one height. */
+const SHARED_EXIT = 10;
 
 /**
  * Where a cable comes down into an end: over the handle of a card, or in the
@@ -216,6 +217,7 @@ export function place(
   graph: UnitGraph,
   forest: Forest,
   style: LayoutStyle,
+  room: CableRoom,
   sides: FeederSides,
   foldWidth = Infinity,
 ): Map<string, Point> {
@@ -247,8 +249,9 @@ export function place(
 
   // Hubs of similar height at one level share the line their devices start on,
   // so the tiers of a network line up across its branches. Racks and leaves
-  // never move that line.
-  const sharedHeight = new Map<string, number>();
+  // never move that line. It is this far below the top of each hub.
+  const childLine = new Map<string, number>();
+  const ownLine = (id: string) => unit(id).height + Math.max(spacing.gapY, room.under(id));
   const levels = new Map<number, string[]>();
   for (const id of graph.order) {
     if (kids(id).length === 0 || unit(id).isRack || docked.has(id)) continue;
@@ -262,10 +265,12 @@ export function place(
     for (let i = 0; i < heights.length; i++) {
       const last = i + 1 === heights.length || heights[i + 1] - heights[first] > spacing.baseline;
       if (!last) continue;
-      for (let j = first; j <= i; j++) lineFor.set(heights[j], heights[i]);
+      const group = heights.slice(first, i + 1);
+      const line = Math.max(...ids.filter(id => group.includes(unit(id).height)).map(ownLine));
+      for (const height of group) lineFor.set(height, line);
       first = i + 1;
     }
-    for (const id of ids) sharedHeight.set(id, lineFor.get(unit(id).height) as number);
+    for (const id of ids) childLine.set(id, lineFor.get(unit(id).height) as number);
   }
 
   const cardItem = (id: string, x: number, y: number): Item => ({
@@ -277,8 +282,11 @@ export function place(
     my: spacing.cardGapY / 2,
   });
 
-  /** The runs of a cable as obstacles, with both of its units at their place in `shape`. */
-  const cableItems = (link: Link, shape: Shape): Item[] => {
+  /**
+   * The runs of a cable as obstacles, with both of its units at their place in
+   * `shape`. `spread` is how far off its port it may leave a rack.
+   */
+  const cableItems = (link: Link, shape: Shape, spread = 0): Item[] => {
     const route = rawRouteOf(link, shape.at);
     return segmentsOf(route).map(segment => {
       const box = segmentBox(segment);
@@ -288,7 +296,7 @@ export function place(
         width: box.width,
         height: box.height,
         mx: CABLE_MARGIN,
-        my: CABLE_MARGIN,
+        my: CABLE_MARGIN + spread,
       };
     });
   };
@@ -489,6 +497,8 @@ export function place(
       ends: LinkEnd[];
       /** How high the cables of the group leave the rack, at the lowest: on either side until its side is known. */
       port: number;
+      /** How many cables leave the rack there, its own and those of other groups. */
+      cables: number;
       row: Shape;
       box: Rect;
     }
@@ -502,6 +512,7 @@ export function place(
           ids: [],
           ends: [],
           port: -Infinity,
+          cables: 0,
           row: { at: new Map(), items: [] },
           box: { x: 0, y: 0, width: 0, height: 0 },
         };
@@ -542,9 +553,14 @@ export function place(
         ? { side: 'right' as const, y: feed.right.exit.y }
         : { side: 'left' as const, y: feed.left.exit.y }
       : null;
-    for (const group of groups) {
-      group.row = rowOf(group.ids, snapUp(y + group.port + SIDE_ROW_DROP));
+    const hang = (group: Group, port: number, cables: number) => {
+      group.port = port;
+      group.cables = cables;
+      group.row = rowOf(group.ids, snapUp(y + port + room.beside(cables)));
       group.box = boundsOf(group.row.items);
+    };
+    for (const group of groups) {
+      hang(group, group.port, group.ids.length);
       const side: 'right' | 'left' =
         straightOut(group) ??
         (group.box.y >= busyUntil.right
@@ -563,11 +579,7 @@ export function place(
       sideOf.set(group, clear);
       // On a side where it leaves through a tray, the group stands higher.
       const port = portOn(group, clear);
-      if (port !== group.port) {
-        group.port = port;
-        group.row = rowOf(group.ids, snapUp(y + port + SIDE_ROW_DROP));
-        group.box = boundsOf(group.row.items);
-      }
+      if (port !== group.port) hang(group, port, group.ids.length);
       busyUntil[clear] = Math.max(busyUntil[clear], group.box.y + group.box.height + spacing.gapY);
       load[clear] += group.box.width + spacing.gapX;
     }
@@ -575,6 +587,10 @@ export function place(
     for (const group of groups) {
       const side = sideOf.get(group) as 'left' | 'right';
       highest[side] = Math.min(highest[side], group.port);
+      // Groups that leave through one tray need room for all their cables.
+      const sharing = groups.filter(other => sideOf.get(other) === side && Math.abs(other.port - group.port) < SHARED_EXIT);
+      const cables = sharing.reduce((sum, other) => sum + other.ids.length, 0);
+      if (cables > group.cables) hang(group, group.port, cables);
     }
     leavesFrom.set(id, highest);
 
@@ -597,7 +613,7 @@ export function place(
         }
         merge(shape, group.row);
         const cables = group.ids.flatMap(child =>
-          cableItems((forest.parentLink.get(child) as DownLink).link, shape),
+          cableItems((forest.parentLink.get(child) as DownLink).link, shape, room.spread(group.cables)),
         );
         shape.items.push(...cables);
         obstacles.push(...group.row.items, ...cables);
@@ -663,7 +679,7 @@ export function place(
     if (children.length === 0) return shape;
     if (self.isRack) return rackFamily(id, y, shape);
 
-    const top = snapUp(y + (sharedHeight.get(id) ?? self.height) + spacing.gapY);
+    const top = snapUp(y + (childLine.get(id) ?? ownLine(id)));
     const row = rowOf(children, top);
 
     // The ports in use end up over the children they lead to. With one child
@@ -675,8 +691,13 @@ export function place(
       ports.push(link.upper.at.x);
       anchors.push((row.at.get(child) as Point).x + entryColumns(link.lower)[0]);
     }
-    const x = middle(anchors) - middle(ports);
-    moveShape(shape, sideEntryFit(children, row, children.length === 1 ? x : snap(x)));
+    const middleX = middle(anchors) - middle(ports);
+    const x = sideEntryFit(children, row, children.length === 1 ? middleX : snap(middleX));
+    // A hub that does not stand over the middle of its devices sends more than half of its cables one way.
+    const toLeft = ports.filter((port, i) => anchors[i] < x + port).length;
+    const missing = y + self.height + room.oneWay(id, Math.max(toLeft, children.length - toLeft)) - top;
+    if (missing > 0) moveShape(row, 0, snapUp(missing));
+    moveShape(shape, x);
     merge(shape, row);
     for (const child of children) {
       shape.items.push(...cableItems((forest.parentLink.get(child) as DownLink).link, shape));
@@ -702,7 +723,7 @@ export function place(
     const ports: number[] = [];
     const anchors: number[] = [];
     for (const feeder of above) {
-      append(row, subtree(feeder.root, ceiling - spacing.gapY - unit(feeder.root).height));
+      append(row, subtree(feeder.root, ceiling - ownLine(feeder.root)));
       ports.push((row.at.get(feeder.root) as Point).x + feeder.feed.upper.at.x);
       anchors.push(at.x + entryColumns(feeder.feed.lower)[0]);
     }

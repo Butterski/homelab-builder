@@ -6,8 +6,8 @@ import { hardwareTypeName } from '@/lib/hardware-taxonomy';
 import { isNetworkNode, nodeHasDynamicPorts } from '@/lib/hardware-config';
 import { getNodePortCount } from '@/features/builder/lib/port-count';
 import { cableVlan, defaultRole, readPortConfig, vlanSet } from '@/features/builder/lib/port-config';
-import { interfaceName, secondaryHandles } from '@/features/builder/lib/host-interfaces';
-import { isSecondaryHandle } from '@/features/builder/lib/interface-handles';
+import { secondaryHandles } from '@/features/builder/lib/host-interfaces';
+import { interfaceName, isSecondaryHandle } from '@/features/builder/lib/interface-handles';
 import {
   POWER_IN_PREFIX,
   POWER_OUT_PREFIX,

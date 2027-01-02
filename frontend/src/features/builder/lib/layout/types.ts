@@ -66,8 +66,17 @@ export interface LayoutGraph {
   edges: LayoutEdge[];
 }
 
+/**
+ * How the canvas draws cables, as far as the layout has to leave room for it:
+ * `lanes` side by side, `tags` as labels that hang from both ports, `direct`
+ * as lines that may share their way.
+ */
+export type CableMode = 'lanes' | 'direct' | 'tags';
+
 export interface LayoutOptions {
   style: LayoutStyle;
+  /** Default `direct`. */
+  cables?: CableMode;
 }
 
 /** What a layout looks like in numbers. All of it is computed from the routes the canvas draws. */

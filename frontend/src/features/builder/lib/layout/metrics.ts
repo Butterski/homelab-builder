@@ -50,7 +50,7 @@ function choiceOf(end: LinkEnd, exits: RackExit, at: Map<string, Point>): ExitCh
 }
 
 /** Both ends of a cable placed: the part between units runs from `from.point` to `to.point`. */
-function placeLink(link: Link, at: Map<string, Point>): { from: PlacedEnd; to: PlacedEnd } {
+export function placeLink(link: Link, at: Map<string, Point>): { from: PlacedEnd; to: PlacedEnd } {
   const { from, to } = link;
   const common =
     from.rack && to.rack ? commonSide(choiceOf(from, from.rack, at), choiceOf(to, to.rack, at)) : null;

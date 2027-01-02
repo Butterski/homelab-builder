@@ -1,18 +1,10 @@
 import type { HardwareNode, HardwareSpec, HardwareType, HostBond } from '../../../types';
+import { MULTI_NIC_TYPES } from './interface-handles';
 import type { CableEnds } from './port-config';
 
 // Extra network interfaces of a host: data NICs beyond the uplink and a
 // management port (BMC). The backend mirrors these rules in
 // services/host_interfaces.go and topology_ports.go (ValidHandles).
-
-export const MULTI_NIC_TYPES: ReadonlySet<HardwareType> = new Set<HardwareType>([
-  'server',
-  'server_v2',
-  'nas',
-  'pc',
-  'minipc',
-  'sbc',
-]);
 
 export const MAX_NICS = 4;
 
@@ -37,18 +29,6 @@ export function secondaryHandles(type: HardwareType, details: unknown): string[]
   for (let n = 1; n < nicCount(details); n++) handles.push(`nic-${n}`);
   if (hasBmc(details)) handles.push('bmc');
   return handles;
-}
-
-/** The 1-based NIC number of `target-0` or `nic-N`; 0 for anything else. */
-export function nicNumber(handle: string): number {
-  if (handle === 'target-0') return 1;
-  const match = /^nic-(\d+)$/.exec(handle);
-  return match ? Number(match[1]) + 1 : 0;
-}
-
-/** A human name of an interface handle. */
-export function interfaceName(handle: string): string {
-  return handle === 'bmc' ? 'BMC' : `NIC ${nicNumber(handle)}`;
 }
 
 /**

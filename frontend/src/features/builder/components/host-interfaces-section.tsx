@@ -6,15 +6,8 @@ import { Input } from '../../../components/ui/input';
 import { TickBox } from '../../../components/ui/tick-box';
 import { ADDRESS_MODES, isIPv4Address, type AddressMode } from '../../../lib/address-mode';
 import { useBuilderStore } from '../store/builder-store';
-import {
-  BOND_MODES,
-  MAX_NICS,
-  interfaceName,
-  nicCount,
-  hasBmc,
-  secondaryHandles,
-  withNicCount,
-} from '../lib/host-interfaces';
+import { BOND_MODES, MAX_NICS, nicCount, hasBmc, secondaryHandles, withNicCount } from '../lib/host-interfaces';
+import { interfaceName } from '../lib/interface-handles';
 import { FIELD_LABEL, SECTION_HEADING } from './panel-styles';
 
 const selectClass =

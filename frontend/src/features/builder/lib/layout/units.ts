@@ -82,6 +82,8 @@ export interface UnitGraph {
   links: Link[];
   /** Which unit a node belongs to. */
   unitOf: Map<string, string>;
+  /** What each node is called, and what it is. */
+  devices: Map<string, Pick<LayoutNode, 'name' | 'type'>>;
 }
 
 /** The handle on top of a card. Power inputs sit on top too; every other handle is on the bottom edge. */
@@ -250,7 +252,7 @@ export function buildUnits(graph: LayoutGraph): UnitGraph {
     links.push({ id: edge.id, medium: edge.medium, from, to });
   }
 
-  return { units, order: [...units.keys()].sort(), links, unitOf };
+  return { units, order: [...units.keys()].sort(), links, unitOf, devices: byId };
 }
 
 /** The lowest a cable on this end leaves its unit, whichever side it takes. */

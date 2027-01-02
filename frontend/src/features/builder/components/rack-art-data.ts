@@ -3,7 +3,7 @@ import type { HardwareComponent, HardwareNode, HardwareSpec, HardwareType, Virtu
 import { isComputeNode } from '../../../lib/hardware-config';
 import { getHostLoad } from '../lib/resource-usage';
 import { defaultRole, readPortConfig, readVlans, type PortSettings } from '../lib/port-config';
-import { MULTI_NIC_TYPES, interfaceName } from '../lib/host-interfaces';
+import { handleName } from '../lib/interface-handles';
 import { POWER_IN_PREFIX, POWER_OUT_PREFIX } from '../lib/power-ports';
 import {
   mountOf,
@@ -143,15 +143,6 @@ const STAGGER_PITCH_PX = 9;
 export function staggeredPorts(handles: readonly PanelHandle[]): boolean {
   const outputs = handles.filter(handle => handle.side === 'bottom');
   return outputs.length > 1 && outputs[1].x - outputs[0].x < STAGGER_PITCH_PX;
-}
-
-/** What a handle of a device of `type` is called: "eth5", "uplink", "NIC 2", "BMC", "PSU 1", "socket 3". */
-export function handleName(type: HardwareType | string, handle: string): string {
-  if (handle.startsWith(POWER_IN_PREFIX)) return `PSU ${Number(handle.slice(POWER_IN_PREFIX.length)) + 1}`;
-  if (handle.startsWith(POWER_OUT_PREFIX)) return `socket ${Number(handle.slice(POWER_OUT_PREFIX.length)) + 1}`;
-  if (handle === 'target-0') return MULTI_NIC_TYPES.has(type as HardwareType) ? 'NIC 1' : 'uplink';
-  if (handle === 'bmc' || handle.startsWith('nic-')) return interfaceName(handle);
-  return handle;
 }
 
 /** The tooltip of a handle on its own panel: what is plugged into it (portInfoOf), else its name. */

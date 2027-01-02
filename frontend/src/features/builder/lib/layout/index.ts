@@ -1,5 +1,6 @@
 import { cardsOf, measureLayout, routeOf } from './metrics';
 import { place, type FeederSides } from './place';
+import { roomFor, type CableRoom } from './cable-room';
 import { boundsOf } from './geometry';
 import { buildForest, type Forest } from './structure';
 import type {
@@ -13,7 +14,7 @@ import type {
 } from './types';
 import { buildUnits, type UnitGraph } from './units';
 
-export type { LayoutMetrics, LayoutResult, LayoutStyle } from './types';
+export type { CableMode, LayoutMetrics, LayoutResult, LayoutStyle } from './types';
 
 export const LAYOUT_STYLES: Array<{ id: LayoutStyle; label: string; description: string }> = [
   {
@@ -53,7 +54,8 @@ export function computeLayout(graph: LayoutGraph, options: LayoutOptions): Layou
     return { positions: [], metrics: EMPTY_METRICS, usedEstimates: false };
   }
   const forest = buildForest(units);
-  const fold = chooseFoldWidth(units, forest, options.style);
+  const room = roomFor(units, options.cables ?? 'direct');
+  const fold = chooseFoldWidth(units, forest, options.style, room);
   const foldWidth = fold.foldWidth;
 
   // A feeder (a UPS, a second modem) stands beside what it feeds. Which side is
@@ -65,7 +67,7 @@ export function computeLayout(graph: LayoutGraph, options: LayoutOptions): Layou
   for (const feeder of forest.feeders) {
     if (feeder.crown) continue;
     sides.set(feeder.root, 'right');
-    const otherAt = place(units, forest, options.style, sides, foldWidth);
+    const otherAt = place(units, forest, options.style, room, sides, foldWidth);
     const otherMetrics = measureLayout(units, forest, otherAt);
     if (secondaryCost(otherMetrics) < secondaryCost(metrics)) {
       at = otherAt;
@@ -108,11 +110,11 @@ interface Fold {
 }
 
 /** The least folding that gives the drawing a readable shape, or failing that the best shape on offer. */
-function chooseFoldWidth(units: UnitGraph, forest: Forest, style: LayoutStyle): Fold {
+function chooseFoldWidth(units: UnitGraph, forest: Forest, style: LayoutStyle, cables: CableRoom): Fold {
   const room = ROOM[style];
   let best: (Fold & { shape: number }) | null = null;
   for (const foldWidth of FOLD_WIDTHS) {
-    const at = place(units, forest, style, new Map(), foldWidth);
+    const at = place(units, forest, style, cables, new Map(), foldWidth);
     const outline = boundsOf(cardsOf(units, at));
     const shape = outline.width / Math.max(outline.height, 1);
     if (outline.width <= room.width || shape <= room.shape) return { foldWidth, at };

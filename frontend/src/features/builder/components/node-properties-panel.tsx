@@ -18,7 +18,7 @@ import { PowerFields } from './power-fields';
 import { PortSettingsEditor } from './port-settings-editor';
 import { HostInterfacesSection } from './host-interfaces-section';
 import { HoldsDataField } from '../../backups/components/holds-data-field';
-import { MULTI_NIC_TYPES } from '../lib/host-interfaces';
+import { MULTI_NIC_TYPES } from '../lib/interface-handles';
 import { DeviceKindField, InternetLineFields } from './device-fields';
 import { NodeAssetField } from '../../inventory/components/node-asset-field';
 import {
